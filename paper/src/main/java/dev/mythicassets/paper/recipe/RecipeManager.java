@@ -225,7 +225,7 @@ public final class RecipeManager implements Listener {
         if (stack == null) {
             return null;
         }
-        return isCustomRef(spec) ? new RecipeChoice.ExactChoice(stack) : new RecipeChoice.MaterialChoice(stack.getType());
+        return isCustomRef(spec) ? RecipeChoice.exactChoice(stack) : new RecipeChoice.MaterialChoice(stack.getType());
     }
 
     private ItemStack resolveItemStack(String spec, int amount, AssetRegistrySnapshot snapshot) {

@@ -81,7 +81,9 @@ public final class PaperItemFactory {
         AssetId modelKey = def.itemModelKey();
         meta.setItemModel(new NamespacedKey(modelKey.namespace(), modelKey.path()));
         if (def.customModelData() != null && def.customModelData() > 0) {
-            meta.setCustomModelData(def.customModelData());
+            org.bukkit.inventory.meta.components.CustomModelDataComponent cmd = meta.getCustomModelDataComponent();
+            cmd.setFloats(List.of(def.customModelData().floatValue()));
+            meta.setCustomModelDataComponent(cmd);
         }
 
         if (def.displayName() != null && !def.displayName().isEmpty()) {
