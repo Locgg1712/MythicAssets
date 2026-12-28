@@ -1,0 +1,982 @@
+package dev.mythicassets.core.loader;
+
+import dev.mythicassets.core.MythicAssetsCore;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.AttributeSpec;
+import dev.mythicassets.core.model.BehaviorSpec;
+import dev.mythicassets.core.model.CustomBlockDefinition;
+import dev.mythicassets.core.model.EquipmentDefinition;
+import dev.mythicassets.core.model.EquipmentRef;
+import dev.mythicassets.core.model.ErrorCodes;
+import dev.mythicassets.core.model.FontImageDefinition;
+import dev.mythicassets.core.model.FoodSpec;
+import dev.mythicassets.core.model.FurnitureDefinition;
+import dev.mythicassets.core.model.HudDefinition;
+import dev.mythicassets.core.model.ItemDefinition;
+import dev.mythicassets.core.model.PackDefinition;
+import dev.mythicassets.core.model.PotionSpec;
+import dev.mythicassets.core.model.RecipeDefinition;
+import dev.mythicassets.core.model.SoundDefinition;
+import dev.mythicassets.core.model.ValidationIssue;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.DuplicateKeyException;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * Safe YAML loader for {@code packs/<dir>/pack.yml}.
+ * Rejects duplicate keys, unknown fields, invalid IDs, invalid materials, traversal paths,
+ * and collects all issues in a single pass.
+ */
+public final class PackLoader {
+
+    private static final Set<String> TOP_LEVEL_KEYS = Set.of(
+        "schema", "namespace", "items", "font_images", "huds",
+        "sounds", "equipment", "blocks", "furniture", "recipes"
+    );
+    private static final Set<String> ITEM_KEYS = Set.of(
+        "material", "name", "display_name", "lore", "texture", "model",
+        "custom_model_data", "max_durability", "unbreakable", "glow", "hide_flags",
+        "dye_color", "enchantments", "attributes", "food", "equipment", "behaviors", "category"
+    );
+    private static final Set<String> FONT_KEYS = Set.of("texture", "ascent", "height", "symbol");
+    private static final Set<String> HUD_KEYS = Set.of("type", "template", "color", "overlay", "update_ticks", "enabled");
+    private static final Set<String> SOUND_KEYS = Set.of("files", "subtitle", "stream", "volume", "pitch");
+    private static final Set<String> EQUIPMENT_KEYS = Set.of("humanoid", "humanoid_leggings", "wings");
+    private static final Set<String> BLOCK_KEYS = Set.of(
+        "item", "base_block", "texture", "model", "hardness", "light_level",
+        "drop_self", "custom_drop", "place_sound", "break_sound"
+    );
+    private static final Set<String> FURNITURE_KEYS = Set.of(
+        "item", "hitbox_width", "hitbox_height", "scale_x", "scale_y", "scale_z",
+        "offset_y", "rotatable", "sittable", "light_level", "solid", "place_sound", "break_sound"
+    );
+    private static final Set<String> RECIPE_KEYS = Set.of(
+        "type", "result", "amount", "pattern", "key", "ingredients",
+        "template", "base", "addition", "experience", "cooking_time"
+    );
+
+    public record LoadOutcome(List<PackDefinition> packs, List<ValidationIssue> issues) {
+    }
+
+    private final MaterialCatalog materialCatalog;
+
+    public PackLoader(MaterialCatalog materialCatalog) {
+        this.materialCatalog = materialCatalog == null ? DefaultMaterialCatalog.INSTANCE : materialCatalog;
+    }
+
+    public LoadOutcome loadAll(Path packsDir) {
+        List<PackDefinition> packs = new ArrayList<>();
+        List<ValidationIssue> issues = new ArrayList<>();
+
+        if (packsDir == null || !Files.isDirectory(packsDir)) {
+            return new LoadOutcome(packs, issues);
+        }
+
+        List<Path> packDirs;
+        try (Stream<Path> stream = Files.list(packsDir)) {
+            packDirs = stream
+                .filter(Files::isDirectory)
+                .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                .toList();
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, packsDir.toString(), "", "Không thể đọc thư mục packs: " + ex.getMessage()));
+            return new LoadOutcome(packs, issues);
+        }
+
+        Map<String, String> seenItemIds = new LinkedHashMap<>();
+        Map<String, String> seenFontIds = new LinkedHashMap<>();
+        Map<String, String> seenSoundIds = new LinkedHashMap<>();
+        Map<String, String> seenEquipmentIds = new LinkedHashMap<>();
+        Map<String, String> seenBlockIds = new LinkedHashMap<>();
+        Map<String, String> seenFurnitureIds = new LinkedHashMap<>();
+        Map<String, String> seenRecipeIds = new LinkedHashMap<>();
+
+        for (Path dir : packDirs) {
+            Path packYml = dir.resolve("pack.yml");
+            if (!Files.isRegularFile(packYml)) {
+                continue;
+            }
+            String sourceLabel = "packs/" + dir.getFileName() + "/pack.yml";
+            PackDefinition def = loadSinglePack(
+                dir, packYml, sourceLabel, issues,
+                seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
+                seenBlockIds, seenFurnitureIds, seenRecipeIds
+            );
+            if (def != null) {
+                packs.add(def);
+            }
+        }
+
+        return new LoadOutcome(packs, issues);
+    }
+
+    @SuppressWarnings("unchecked")
+    private PackDefinition loadSinglePack(
+        Path packDir,
+        Path packYml,
+        String source,
+        List<ValidationIssue> issues,
+        Map<String, String> seenItemIds,
+        Map<String, String> seenFontIds,
+        Map<String, String> seenSoundIds,
+        Map<String, String> seenEquipmentIds,
+        Map<String, String> seenBlockIds,
+        Map<String, String> seenFurnitureIds,
+        Map<String, String> seenRecipeIds
+    ) {
+        Map<String, Object> root;
+        try (InputStream in = Files.newInputStream(packYml)) {
+            LoaderOptions opts = new LoaderOptions();
+            opts.setAllowDuplicateKeys(false);
+            opts.setAllowRecursiveKeys(false);
+            opts.setMaxAliasesForCollections(50);
+            Yaml yaml = new Yaml(new SafeConstructor(opts));
+            Object loaded = yaml.load(in);
+            if (loaded == null) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "", "File pack.yml rỗng."));
+                return null;
+            }
+            if (!(loaded instanceof Map<?, ?> map)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "", "Gốc pack.yml phải là YAML mapping."));
+                return null;
+            }
+            root = (Map<String, Object>) map;
+        } catch (DuplicateKeyException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_DUPLICATE_KEY, source, "", "Khóa YAML bị trùng: " + ex.getMessage()));
+            return null;
+        } catch (YAMLException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "", "Lỗi cú pháp YAML: " + ex.getMessage()));
+            return null;
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, source, "", "Không thể đọc file: " + ex.getMessage()));
+            return null;
+        }
+
+        checkUnknownKeys(root, TOP_LEVEL_KEYS, source, "", issues);
+
+        int schema = asInt(root.get("schema"), -1);
+        if (schema != MythicAssetsCore.SCHEMA_VERSION) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_SCHEMA_INVALID, source, "schema",
+                "Chỉ hỗ trợ schema: " + MythicAssetsCore.SCHEMA_VERSION + " (nhận: " + root.get("schema") + ")"
+            ));
+        }
+
+        String namespace = asString(root.get("namespace"));
+        if (namespace == null || !isValidNamespace(namespace)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_ID_INVALID, source, "namespace",
+                "Namespace không hợp lệ: " + namespace + " (chỉ cho phép [a-z0-9_.-]+)"
+            ));
+            return null;
+        }
+
+        Map<AssetId, ItemDefinition> items = parseItems(packDir, namespace, source, root.get("items"), issues, seenItemIds);
+        Map<AssetId, FontImageDefinition> fonts = parseFonts(packDir, namespace, source, root.get("font_images"), issues, seenFontIds);
+        Map<AssetId, HudDefinition> huds = parseHuds(namespace, source, root.get("huds"), issues);
+        Map<AssetId, SoundDefinition> sounds = parseSounds(packDir, namespace, source, root.get("sounds"), issues, seenSoundIds);
+        Map<AssetId, EquipmentDefinition> equipment = parseEquipment(packDir, namespace, source, root.get("equipment"), issues, seenEquipmentIds);
+        Map<AssetId, CustomBlockDefinition> blocks = parseBlocks(packDir, namespace, source, root.get("blocks"), issues, seenBlockIds);
+        Map<AssetId, FurnitureDefinition> furniture = parseFurniture(namespace, source, root.get("furniture"), issues, seenFurnitureIds);
+        Map<AssetId, RecipeDefinition> recipes = parseRecipes(namespace, source, root.get("recipes"), issues, seenRecipeIds);
+
+        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, ItemDefinition> parseItems(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, ItemDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "items", "Mục items phải là mapping."));
+            return out;
+        }
+
+        List<String> keys = sortedKeys(section);
+        for (String key : keys) {
+            String field = "items." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null) {
+                continue;
+            }
+            if (!checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            Object entryObj = section.get(key);
+            if (!(entryObj instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Định nghĩa item phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, ITEM_KEYS, source, field, issues);
+
+            String material = asString(entry.get("material"));
+            if (material == null || !materialCatalog.isValidMaterial(material)) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_MATERIAL_INVALID, source, field + ".material",
+                    "Material không hợp lệ: " + material + " cho " + id.asString()
+                ));
+            }
+
+            String texture = asString(entry.get("texture"));
+            String modelRaw = asString(entry.get("model"));
+            boolean hasTexture = texture != null && !texture.isBlank();
+            boolean hasModel = modelRaw != null && !modelRaw.isBlank();
+
+            AssetId modelId = null;
+            if (hasTexture == hasModel) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_SCHEMA_INVALID, source, field,
+                    "Item " + id.asString() + " phải khai báo đúng một trong hai trường: texture hoặc model."
+                ));
+            } else if (hasTexture) {
+                if (!validateAssetPath(texture, source, field + ".texture", issues)) {
+                    texture = null;
+                } else {
+                    Path png = resolveSafe(packDir, "textures/" + texture + ".png");
+                    if (png == null || !Files.isRegularFile(png)) {
+                        issues.add(ValidationIssue.error(
+                            ErrorCodes.E_TEXTURE_MISSING, source, field + ".texture",
+                            "Không tìm thấy textures/" + texture + ".png cho " + id.asString()
+                        ));
+                    }
+                }
+            } else {
+                try {
+                    modelId = modelRaw.contains(":") ? AssetId.parse(modelRaw) : AssetId.of(namespace, modelRaw);
+                    if (modelId.namespace().equals(namespace)) {
+                        Path modelJson = resolveSafe(packDir, "models/" + modelId.path() + ".json");
+                        if (modelJson == null || !Files.isRegularFile(modelJson)) {
+                            issues.add(ValidationIssue.error(
+                                ErrorCodes.E_MODEL_MISSING, source, field + ".model",
+                                "Không tìm thấy models/" + modelId.path() + ".json cho " + id.asString()
+                            ));
+                        }
+                    }
+                } catch (IllegalArgumentException ex) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_ID_INVALID, source, field + ".model",
+                        "Model ID không hợp lệ: " + modelRaw + " (" + ex.getMessage() + ")"
+                    ));
+                }
+            }
+
+            String displayName = asString(entry.get("name"));
+            if (displayName == null) {
+                displayName = asString(entry.get("display_name"));
+            }
+            List<String> lore = asStringList(entry.get("lore"));
+            Integer customModelData = entry.containsKey("custom_model_data") ? asInt(entry.get("custom_model_data"), 0) : null;
+            Integer maxDurability = entry.containsKey("max_durability") ? asInt(entry.get("max_durability"), 0) : null;
+            boolean unbreakable = asBoolean(entry.get("unbreakable"), false);
+            boolean glow = asBoolean(entry.get("glow"), false);
+            boolean hideFlags = asBoolean(entry.get("hide_flags"), false);
+            String dyeColor = asString(entry.get("dye_color"));
+            String category = asString(entry.get("category"));
+
+            Map<String, Integer> enchants = new LinkedHashMap<>();
+            if (entry.get("enchantments") instanceof Map<?, ?> enchMap) {
+                for (Map.Entry<?, ?> e : enchMap.entrySet()) {
+                    String enchKey = asString(e.getKey());
+                    int lvl = asInt(e.getValue(), 1);
+                    if (enchKey != null && lvl > 0) {
+                        enchants.put(enchKey, lvl);
+                    }
+                }
+            }
+
+            List<AttributeSpec> attributes = parseAttributes(entry.get("attributes"));
+            FoodSpec food = parseFood(entry.get("food"));
+            EquipmentRef equipRef = parseEquipmentRef(namespace, entry.get("equipment"), source, field + ".equipment", issues);
+            List<BehaviorSpec> behaviors = parseBehaviors(entry.get("behaviors"), source, field + ".behaviors", issues);
+
+            out.put(id, new ItemDefinition(
+                id,
+                material == null ? "STONE" : material,
+                displayName,
+                lore,
+                texture,
+                modelId,
+                customModelData,
+                maxDurability,
+                unbreakable,
+                glow,
+                hideFlags,
+                dyeColor,
+                enchants,
+                attributes,
+                food,
+                equipRef,
+                behaviors,
+                category,
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, FontImageDefinition> parseFonts(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, FontImageDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "font_images", "Mục font_images phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "font_images." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Font image phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, FONT_KEYS, source, field, issues);
+            String texture = asString(entry.get("texture"));
+            if (texture == null || !validateAssetPath(texture, source, field + ".texture", issues)) {
+                continue;
+            }
+            Path png = resolveSafe(packDir, "textures/" + texture + ".png");
+            if (png == null || !Files.isRegularFile(png)) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_TEXTURE_MISSING, source, field + ".texture",
+                    "Không tìm thấy textures/" + texture + ".png cho font " + id.asString()
+                ));
+            }
+            int ascent = asInt(entry.get("ascent"), 7);
+            int height = asInt(entry.get("height"), 8);
+            String symbol = asString(entry.get("symbol"));
+            out.put(id, new FontImageDefinition(id, texture, ascent, height, symbol, source));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, HudDefinition> parseHuds(
+        String namespace, String source, Object raw, List<ValidationIssue> issues
+    ) {
+        Map<AssetId, HudDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "huds", "Mục huds phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "huds." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "HUD phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, HUD_KEYS, source, field, issues);
+            HudDefinition.HudType type = HudDefinition.HudType.ACTIONBAR;
+            String typeRaw = asString(entry.get("type"));
+            if (typeRaw != null) {
+                try {
+                    type = HudDefinition.HudType.valueOf(typeRaw.trim().toUpperCase());
+                } catch (IllegalArgumentException ex) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + ".type", "Loại HUD không hợp lệ: " + typeRaw));
+                }
+            }
+            out.put(id, new HudDefinition(
+                id,
+                type,
+                asString(entry.get("template")),
+                asString(entry.get("color")),
+                asString(entry.get("overlay")),
+                asInt(entry.get("update_ticks"), 20),
+                asBoolean(entry.get("enabled"), true),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, SoundDefinition> parseSounds(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, SoundDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "sounds", "Mục sounds phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "sounds." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Sound phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, SOUND_KEYS, source, field, issues);
+            List<String> files = asStringList(entry.get("files"));
+            if (files.isEmpty()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SOUND_MISSING, source, field + ".files", "Sound " + id.asString() + " cần ít nhất một file .ogg."));
+            } else {
+                for (String soundFile : files) {
+                    String normalized = soundFile.endsWith(".ogg") ? soundFile.substring(0, soundFile.length() - 4) : soundFile;
+                    if (!validateAssetPath(normalized, source, field + ".files", issues)) {
+                        continue;
+                    }
+                    Path ogg = resolveSafe(packDir, "sounds/" + normalized + ".ogg");
+                    if (ogg == null || !Files.isRegularFile(ogg)) {
+                        issues.add(ValidationIssue.error(
+                            ErrorCodes.E_SOUND_MISSING, source, field + ".files",
+                            "Không tìm thấy sounds/" + normalized + ".ogg cho " + id.asString()
+                        ));
+                    }
+                }
+            }
+            out.put(id, new SoundDefinition(
+                id,
+                files.stream().map(f -> f.endsWith(".ogg") ? f.substring(0, f.length() - 4) : f).toList(),
+                asString(entry.get("subtitle")),
+                asBoolean(entry.get("stream"), false),
+                asDouble(entry.get("volume"), 1.0),
+                asDouble(entry.get("pitch"), 1.0),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, EquipmentDefinition> parseEquipment(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, EquipmentDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "equipment", "Mục equipment phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "equipment." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Equipment phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, EQUIPMENT_KEYS, source, field, issues);
+
+            String humanoid = asString(entry.get("humanoid"));
+            String leggings = asString(entry.get("humanoid_leggings"));
+            String wings = asString(entry.get("wings"));
+            if (humanoid == null && leggings == null && wings == null) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_EQUIPMENT_MISSING, source, field, "Equipment " + id.asString() + " cần ít nhất một texture layer."));
+            }
+            verifyOptionalTexture(packDir, humanoid, source, field + ".humanoid", id, issues);
+            verifyOptionalTexture(packDir, leggings, source, field + ".humanoid_leggings", id, issues);
+            verifyOptionalTexture(packDir, wings, source, field + ".wings", id, issues);
+            out.put(id, new EquipmentDefinition(id, humanoid, leggings, wings, source));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, CustomBlockDefinition> parseBlocks(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, CustomBlockDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "blocks", "Mục blocks phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "blocks." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Block phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, BLOCK_KEYS, source, field, issues);
+            String itemRaw = asString(entry.get("item"));
+            AssetId itemId = itemRaw != null ? parseRefId(namespace, itemRaw, source, field + ".item", issues) : id;
+            if (itemId == null) {
+                continue;
+            }
+            String baseBlock = asString(entry.get("base_block"));
+            if (baseBlock != null && !materialCatalog.isValidMaterial(baseBlock)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, field + ".base_block", "base_block không hợp lệ: " + baseBlock));
+            }
+            String texture = asString(entry.get("texture"));
+            if (texture != null) {
+                verifyOptionalTexture(packDir, texture, source, field + ".texture", id, issues);
+            }
+            String modelRaw = asString(entry.get("model"));
+            AssetId modelId = modelRaw != null ? parseRefId(namespace, modelRaw, source, field + ".model", issues) : null;
+            String customDropRaw = asString(entry.get("custom_drop"));
+            AssetId customDrop = customDropRaw != null ? parseRefId(namespace, customDropRaw, source, field + ".custom_drop", issues) : null;
+            out.put(id, new CustomBlockDefinition(
+                id, itemId, baseBlock, texture, modelId,
+                asDouble(entry.get("hardness"), 1.5),
+                asInt(entry.get("light_level"), 0),
+                asBoolean(entry.get("drop_self"), true),
+                customDrop,
+                asString(entry.get("place_sound")),
+                asString(entry.get("break_sound")),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, FurnitureDefinition> parseFurniture(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, FurnitureDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "furniture", "Mục furniture phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "furniture." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Furniture phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, FURNITURE_KEYS, source, field, issues);
+            String itemRaw = asString(entry.get("item"));
+            AssetId itemId = itemRaw != null ? parseRefId(namespace, itemRaw, source, field + ".item", issues) : id;
+            if (itemId == null) {
+                continue;
+            }
+            double w = asDouble(entry.get("hitbox_width"), 1.0);
+            double h = asDouble(entry.get("hitbox_height"), 1.0);
+            if (w <= 0 || h <= 0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_FURNITURE_INVALID, source, field, "hitbox_width và hitbox_height phải > 0."));
+            }
+            out.put(id, new FurnitureDefinition(
+                id, itemId, w, h,
+                asDouble(entry.get("scale_x"), 1.0),
+                asDouble(entry.get("scale_y"), 1.0),
+                asDouble(entry.get("scale_z"), 1.0),
+                asDouble(entry.get("offset_y"), 0.0),
+                asBoolean(entry.get("rotatable"), true),
+                asBoolean(entry.get("sittable"), false),
+                asInt(entry.get("light_level"), 0),
+                asBoolean(entry.get("solid"), false),
+                asString(entry.get("place_sound")),
+                asString(entry.get("break_sound")),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, RecipeDefinition> parseRecipes(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, RecipeDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "recipes", "Mục recipes phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "recipes." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Recipe phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, RECIPE_KEYS, source, field, issues);
+            String typeRaw = asString(entry.get("type"));
+            RecipeDefinition.RecipeType type;
+            try {
+                type = RecipeDefinition.RecipeType.valueOf((typeRaw == null ? "SHAPED" : typeRaw).trim().toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field + ".type", "Loại recipe không hợp lệ: " + typeRaw));
+                continue;
+            }
+            String result = asString(entry.get("result"));
+            if (result == null || result.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field + ".result", "Recipe thiếu result."));
+                continue;
+            }
+            List<String> pattern = asStringList(entry.get("pattern"));
+            Map<Character, String> keyMap = new LinkedHashMap<>();
+            if (entry.get("key") instanceof Map<?, ?> rawKey) {
+                for (Map.Entry<?, ?> e : rawKey.entrySet()) {
+                    String k = asString(e.getKey());
+                    String v = asString(e.getValue());
+                    if (k != null && k.length() == 1 && v != null) {
+                        keyMap.put(k.charAt(0), v);
+                    }
+                }
+            }
+            List<String> ingredients = asStringList(entry.get("ingredients"));
+            if (type == RecipeDefinition.RecipeType.SHAPED && (pattern.isEmpty() || keyMap.isEmpty())) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field, "SHAPED recipe cần cả pattern và key."));
+                continue;
+            }
+            if (type == RecipeDefinition.RecipeType.SHAPELESS && ingredients.isEmpty()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field, "SHAPELESS recipe cần danh sách ingredients."));
+                continue;
+            }
+            out.put(id, new RecipeDefinition(
+                id, type, result, asInt(entry.get("amount"), 1),
+                pattern, keyMap, ingredients,
+                asString(entry.get("template")),
+                asString(entry.get("base")),
+                asString(entry.get("addition")),
+                (float) asDouble(entry.get("experience"), 0.0),
+                asInt(entry.get("cooking_time"), 200),
+                source
+            ));
+        }
+        return out;
+    }
+
+    private List<AttributeSpec> parseAttributes(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<AttributeSpec> out = new ArrayList<>();
+        for (Object elem : list) {
+            if (elem instanceof Map<?, ?> m) {
+                String attr = asString(m.get("attribute"));
+                if (attr != null && !attr.isBlank()) {
+                    out.add(new AttributeSpec(
+                        attr,
+                        asDouble(m.get("amount"), 0.0),
+                        asString(m.get("operation")),
+                        asString(m.get("slot"))
+                    ));
+                }
+            }
+        }
+        return out;
+    }
+
+    private FoodSpec parseFood(Object raw) {
+        if (!(raw instanceof Map<?, ?> m)) {
+            return null;
+        }
+        return new FoodSpec(
+            asInt(m.get("nutrition"), 1),
+            (float) asDouble(m.get("saturation"), 0.5),
+            asBoolean(m.get("can_always_eat"), false)
+        );
+    }
+
+    private EquipmentRef parseEquipmentRef(
+        String namespace, Object raw, String source, String field, List<ValidationIssue> issues
+    ) {
+        if (!(raw instanceof Map<?, ?> m)) {
+            return null;
+        }
+        String idRaw = asString(m.get("id"));
+        String slot = asString(m.get("slot"));
+        if (idRaw == null || slot == null) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_EQUIPMENT_MISSING, source, field, "equipment cần cả id và slot."));
+            return null;
+        }
+        AssetId equipId = parseRefId(namespace, idRaw, source, field + ".id", issues);
+        if (equipId == null) {
+            return null;
+        }
+        return new EquipmentRef(equipId, slot, asString(m.get("equip_sound")));
+    }
+
+    private List<BehaviorSpec> parseBehaviors(Object raw, String source, String field, List<ValidationIssue> issues) {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<BehaviorSpec> out = new ArrayList<>();
+        int idx = 0;
+        for (Object elem : list) {
+            if (!(elem instanceof Map<?, ?> m)) {
+                idx++;
+                continue;
+            }
+            String triggerRaw = asString(m.get("trigger"));
+            BehaviorSpec.Trigger trigger;
+            try {
+                trigger = BehaviorSpec.Trigger.valueOf((triggerRaw == null ? "RIGHT_CLICK" : triggerRaw).trim().toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + "[" + idx + "].trigger", "Trigger không hợp lệ: " + triggerRaw));
+                idx++;
+                continue;
+            }
+            List<PotionSpec> effects = new ArrayList<>();
+            if (m.get("effects") instanceof List<?> effList) {
+                for (Object effObj : effList) {
+                    if (effObj instanceof Map<?, ?> em) {
+                        String eff = asString(em.get("effect"));
+                        if (eff != null && !eff.isBlank()) {
+                            effects.add(new PotionSpec(
+                                eff,
+                                asInt(em.get("duration_ticks"), 60),
+                                asInt(em.get("amplifier"), 0),
+                                asBoolean(em.get("ambient"), false),
+                                asBoolean(em.get("particles"), true)
+                            ));
+                        }
+                    }
+                }
+            }
+            out.add(new BehaviorSpec(
+                trigger,
+                asLong(m.get("cooldown_ms"), 0L),
+                asString(m.get("sound")),
+                asString(m.get("message")),
+                asString(m.get("command")),
+                effects,
+                asBoolean(m.get("cancel_event"), false),
+                asBoolean(m.get("consume_item"), false)
+            ));
+            idx++;
+        }
+        return out;
+    }
+
+    private void verifyOptionalTexture(
+        Path packDir, String texture, String source, String field, AssetId id, List<ValidationIssue> issues
+    ) {
+        if (texture == null || texture.isBlank()) {
+            return;
+        }
+        if (!validateAssetPath(texture, source, field, issues)) {
+            return;
+        }
+        Path png = resolveSafe(packDir, "textures/" + texture + ".png");
+        if (png == null || !Files.isRegularFile(png)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_TEXTURE_MISSING, source, field,
+                "Không tìm thấy textures/" + texture + ".png cho " + id.asString()
+            ));
+        }
+    }
+
+    private boolean checkUniqueId(
+        Map<String, String> seen, AssetId id, String source, String field, List<ValidationIssue> issues
+    ) {
+        String existing = seen.putIfAbsent(id.asString(), source);
+        if (existing != null) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_ID_DUPLICATE, source, field,
+                "Trùng ID " + id.asString() + " (đã khai báo tại " + existing + ")"
+            ));
+            return false;
+        }
+        return true;
+    }
+
+    private static void checkUnknownKeys(
+        Map<String, Object> map, Set<String> allowed, String source, String prefix, List<ValidationIssue> issues
+    ) {
+        for (String key : map.keySet()) {
+            if (!allowed.contains(key)) {
+                String field = prefix.isEmpty() ? key : prefix + "." + key;
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_UNKNOWN_FIELD, source, field,
+                    "Trường không được hỗ trợ: " + field
+                ));
+            }
+        }
+    }
+
+    private static AssetId safeId(String namespace, String path, String source, String field, List<ValidationIssue> issues) {
+        try {
+            return AssetId.of(namespace, path);
+        } catch (IllegalArgumentException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_ID_INVALID, source, field, "ID không hợp lệ: " + ex.getMessage()));
+            return null;
+        }
+    }
+
+    private static AssetId parseRefId(String defaultNs, String raw, String source, String field, List<ValidationIssue> issues) {
+        try {
+            return raw.contains(":") ? AssetId.parse(raw) : AssetId.of(defaultNs, raw);
+        } catch (IllegalArgumentException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_ID_INVALID, source, field, "Tham chiếu ID không hợp lệ: " + raw));
+            return null;
+        }
+    }
+
+    private static boolean validateAssetPath(String relPath, String source, String field, List<ValidationIssue> issues) {
+        try {
+            AssetId.of("minecraft", relPath);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_ID_INVALID, source, field, "Đường dẫn tài nguyên không hợp lệ: " + relPath));
+            return false;
+        }
+    }
+
+    private static boolean isValidNamespace(String ns) {
+        try {
+            AssetId.of(ns, "check");
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    public static Path resolveSafe(Path root, String relativePath) {
+        if (root == null || relativePath == null || relativePath.isBlank()) {
+            return null;
+        }
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path resolved = normalizedRoot.resolve(relativePath).normalize();
+        if (!resolved.startsWith(normalizedRoot)) {
+            return null;
+        }
+        return resolved;
+    }
+
+    private static List<String> sortedKeys(Map<?, ?> map) {
+        List<String> keys = new ArrayList<>();
+        for (Object k : map.keySet()) {
+            if (k != null) {
+                keys.add(String.valueOf(k));
+            }
+        }
+        keys.sort(String::compareTo);
+        return keys;
+    }
+
+    private static String asString(Object o) {
+        return o == null ? null : String.valueOf(o);
+    }
+
+    private static List<String> asStringList(Object o) {
+        if (!(o instanceof List<?> list)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
+    }
+
+    private static int asInt(Object o, int fallback) {
+        if (o instanceof Number n) {
+            return n.intValue();
+        }
+        if (o instanceof String s) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
+    private static long asLong(Object o, long fallback) {
+        if (o instanceof Number n) {
+            return n.longValue();
+        }
+        if (o instanceof String s) {
+            try {
+                return Long.parseLong(s.trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
+    private static double asDouble(Object o, double fallback) {
+        if (o instanceof Number n) {
+            return n.doubleValue();
+        }
+        if (o instanceof String s) {
+            try {
+                return Double.parseDouble(s.trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean asBoolean(Object o, boolean fallback) {
+        if (o instanceof Boolean b) {
+            return b;
+        }
+        if (o instanceof String s) {
+            return Boolean.parseBoolean(s.trim());
+        }
+        return fallback;
+    }
+}

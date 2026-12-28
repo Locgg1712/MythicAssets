@@ -21,6 +21,8 @@ dependencies {
     testImplementation(localJars)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation("org.mockito:mockito-core:5.20.0")
+    testImplementation("org.mockito:mockito-junit-jupiter:5.20.0")
 }
 
 tasks.processResources {
@@ -44,7 +46,14 @@ tasks.jar {
             if (file.isDirectory) file else zipTree(file)
         }
     }) {
-        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "module-info.class")
+        exclude(
+            "META-INF/*.SF",
+            "META-INF/*.DSA",
+            "META-INF/*.RSA",
+            "module-info.class",
+            "com/google/gson/**",
+            "com/google/errorprone/**"
+        )
     }
 }
 
@@ -69,7 +78,7 @@ tasks.register("printLocalClasspath") {
 
 val verifyPluginJar = tasks.register("verifyPluginJar") {
     group = "verification"
-    description = "Verifies packaged plugin JAR contains core/runtime classes and excludes Paper/ItemsAdder classes."
+    description = "Verifies packaged plugin JAR contains core/runtime classes and excludes Paper/ItemsAdder/Gson classes."
     dependsOn(tasks.jar)
     doLast {
         val jarFile = tasks.jar.get().archiveFile.get().asFile
@@ -80,9 +89,10 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
             "plugin.yml",
             "dev/mythicassets/paper/MythicAssetsPlugin.class",
             "dev/mythicassets/core/model/AssetId.class",
+            "dev/mythicassets/core/zip/DeterministicPackBuilder.class",
             "org/yaml/snakeyaml/Yaml.class"
         )
-        val forbiddenPrefixes = listOf("io/papermc/", "org/bukkit/", "dev/lone/")
+        val forbiddenPrefixes = listOf("io/papermc/", "org/bukkit/", "dev/lone/", "com/google/gson/")
 
         ZipFile(jarFile).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toSet()

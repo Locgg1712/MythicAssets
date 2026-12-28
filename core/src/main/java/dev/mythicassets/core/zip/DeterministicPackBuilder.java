@@ -1,0 +1,611 @@
+package dev.mythicassets.core.zip;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.mythicassets.core.PackFormatConfig;
+import dev.mythicassets.core.emoji.FontJsonGenerator;
+import dev.mythicassets.core.loader.MaterialCatalog;
+import dev.mythicassets.core.loader.PackLoader;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.BuildManifest;
+import dev.mythicassets.core.model.CustomBlockDefinition;
+import dev.mythicassets.core.model.EquipmentDefinition;
+import dev.mythicassets.core.model.ErrorCodes;
+import dev.mythicassets.core.model.FontImageDefinition;
+import dev.mythicassets.core.model.FurnitureDefinition;
+import dev.mythicassets.core.model.HudDefinition;
+import dev.mythicassets.core.model.ItemDefinition;
+import dev.mythicassets.core.model.PackDefinition;
+import dev.mythicassets.core.model.RecipeDefinition;
+import dev.mythicassets.core.model.SoundDefinition;
+import dev.mythicassets.core.model.ValidationIssue;
+import dev.mythicassets.core.model.ValidationResult;
+import dev.mythicassets.core.validator.ModelValidator;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Stream;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Validates packs, merges optional external ZIP exports (e.g., BetterModel),
+ * generates modern Minecraft item/model/equipment/font/sound JSON assets,
+ * and emits a bit-for-bit deterministic resource pack ZIP.
+ */
+public final class DeterministicPackBuilder {
+
+    public static final String TOOL_VERSION = "0.1.0";
+    private static final int DEFAULT_FALLBACK_PACK_FORMAT = 64;
+    private static final LocalDateTime FIXED_ZIP_TIME = LocalDateTime.of(2000, 1, 1, 0, 0, 0);
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    public record BuildResult(
+        boolean success,
+        ValidationResult validation,
+        BuildManifest manifest,
+        AssetRegistrySnapshot snapshot,
+        byte[] zipBytes
+    ) {
+    }
+
+    private final PackFormatConfig formatConfig;
+    private final MaterialCatalog materialCatalog;
+    private final ZipSafetyLimits zipLimits;
+
+    public DeterministicPackBuilder(
+        PackFormatConfig formatConfig,
+        MaterialCatalog materialCatalog,
+        ZipSafetyLimits zipLimits
+    ) {
+        this.formatConfig = formatConfig == null ? PackFormatConfig.UNVERIFIED : formatConfig;
+        this.materialCatalog = materialCatalog;
+        this.zipLimits = zipLimits == null ? ZipSafetyLimits.DEFAULT : zipLimits;
+    }
+
+    public ValidationResult validate(Path packsDir, Path importsDir) {
+        return runPipeline(packsDir, importsDir, "validate", false).validation();
+    }
+
+    public BuildResult build(Path packsDir, Path importsDir, String buildId) {
+        return runPipeline(packsDir, importsDir, buildId, true);
+    }
+
+    public BuildResult buildToFile(Path packsDir, Path importsDir, String buildId, Path outputZip) throws IOException {
+        BuildResult result = build(packsDir, importsDir, buildId);
+        if (!result.success()) {
+            return result;
+        }
+        Files.createDirectories(outputZip.toAbsolutePath().getParent());
+        Files.write(outputZip, result.zipBytes());
+        verifyZipReadable(outputZip, result.manifest().entryCount());
+        return result;
+    }
+
+    private BuildResult runPipeline(Path packsDir, Path importsDir, String buildId, boolean emitZip) {
+        List<ValidationIssue> issues = new ArrayList<>();
+        Map<String, String> fingerprintBefore = snapshotInputFingerprints(packsDir, importsDir, issues);
+
+        PackLoader loader = new PackLoader(materialCatalog);
+        PackLoader.LoadOutcome loadOutcome = loader.loadAll(packsDir);
+        issues.addAll(loadOutcome.issues());
+
+        Map<String, byte[]> files = new TreeMap<>();
+        Map<String, String> fileSources = new TreeMap<>();
+        Map<String, String> lowerCasePaths = new HashMap<>();
+        SoundsJsonMerger soundsMerger = new SoundsJsonMerger();
+
+        Map<String, ItemDefinition> allItems = new TreeMap<>();
+        Map<String, FontImageDefinition> allFonts = new TreeMap<>();
+        Map<String, HudDefinition> allHuds = new TreeMap<>();
+        Map<String, SoundDefinition> allSounds = new TreeMap<>();
+        Map<String, EquipmentDefinition> allEquipment = new TreeMap<>();
+        Map<String, CustomBlockDefinition> allBlocks = new TreeMap<>();
+        Map<String, FurnitureDefinition> allFurniture = new TreeMap<>();
+        Map<String, RecipeDefinition> allRecipes = new TreeMap<>();
+
+        List<FontImageDefinition> fontList = new ArrayList<>();
+
+        for (PackDefinition pack : loadOutcome.packs()) {
+            String ns = pack.namespace();
+            Path packDir = pack.packDir();
+            String packLabel = "packs/" + packDir.getFileName();
+
+            // 1. Collect items & generate item/model JSONs
+            for (ItemDefinition item : pack.items().values()) {
+                allItems.put(item.id().asString(), item);
+                String itemDefPath = "assets/" + item.id().namespace() + "/items/" + item.id().path() + ".json";
+                JsonObject itemJson = createItemDefinitionJson(item.itemModelKey());
+                putEntry(files, fileSources, lowerCasePaths, itemDefPath, jsonBytes(itemJson), item.sourceFile(), issues);
+
+                if (item.texture() != null && !item.texture().isBlank()) {
+                    String modelPath = "assets/" + item.id().namespace() + "/models/" + item.id().path() + ".json";
+                    // Match MythicAssets.md §2 example: items/orb.json -> model <ns>:item/orb -> texture <ns>:item/orb
+                    String genModelRel = item.texture();
+                    String genModelPath = "assets/" + item.id().namespace() + "/models/" + genModelRel + ".json";
+                    String genTexPath = "assets/" + item.id().namespace() + "/textures/" + item.texture() + ".png";
+
+                    // Point item definition directly to the texture-backed model path
+                    putEntry(
+                        files, fileSources, lowerCasePaths, itemDefPath,
+                        jsonBytes(createItemDefinitionJson(AssetId.of(item.id().namespace(), genModelRel))),
+                        item.sourceFile(), issues, true
+                    );
+
+                    JsonObject modelJson = createGeneratedItemModel(item.id().namespace() + ":" + item.texture());
+                    putEntry(files, fileSources, lowerCasePaths, genModelPath, jsonBytes(modelJson), item.sourceFile(), issues, true);
+
+                    Path pngPath = PackLoader.resolveSafe(packDir, "textures/" + item.texture() + ".png");
+                    if (pngPath != null && Files.isRegularFile(pngPath)) {
+                        copyFile(pngPath, genTexPath, packLabel + "/textures/" + item.texture() + ".png",
+                            files, fileSources, lowerCasePaths, issues, true);
+                    }
+                    // unused modelPath intentionally avoided so minimal pack stays exact 4 entries
+                    if (!modelPath.equals(genModelPath)) {
+                        // no-op
+                    }
+                }
+            }
+
+            // 2. Copy author-provided models & textures inside packDir (verbatim!)
+            copyDirectoryFiles(packDir.resolve("models"), "assets/" + ns + "/models", ".json", packLabel + "/models",
+                files, fileSources, lowerCasePaths, issues, false);
+            copyDirectoryFiles(packDir.resolve("textures"), "assets/" + ns + "/textures", ".png", packLabel + "/textures",
+                files, fileSources, lowerCasePaths, issues, true);
+            copyDirectoryFiles(packDir.resolve("textures"), "assets/" + ns + "/textures", ".mcmeta", packLabel + "/textures",
+                files, fileSources, lowerCasePaths, issues, true);
+
+            // 3. Collect font_images
+            for (FontImageDefinition font : pack.fontImages().values()) {
+                allFonts.put(font.id().asString(), font);
+                fontList.add(font);
+            }
+
+            // 4. Collect HUDs
+            for (HudDefinition hud : pack.huds().values()) {
+                allHuds.put(hud.id().asString(), hud);
+            }
+
+            // 5. Collect sounds & copy .ogg files
+            if (!pack.sounds().isEmpty()) {
+                JsonObject soundRoot = new JsonObject();
+                for (SoundDefinition sound : pack.sounds().values()) {
+                    allSounds.put(sound.id().asString(), sound);
+                    JsonObject ev = new JsonObject();
+                    if (sound.subtitle() != null && !sound.subtitle().isBlank()) {
+                        ev.addProperty("subtitle", sound.subtitle());
+                    }
+                    JsonArray arr = new JsonArray();
+                    for (String f : sound.files()) {
+                        JsonObject sObj = new JsonObject();
+                        sObj.addProperty("name", sound.id().namespace() + ":" + f);
+                        if (sound.stream()) {
+                            sObj.addProperty("stream", true);
+                        }
+                        if (Math.abs(sound.volume() - 1.0) > 1e-6) {
+                            sObj.addProperty("volume", sound.volume());
+                        }
+                        if (Math.abs(sound.pitch() - 1.0) > 1e-6) {
+                            sObj.addProperty("pitch", sound.pitch());
+                        }
+                        arr.add(sObj);
+                        Path ogg = PackLoader.resolveSafe(packDir, "sounds/" + f + ".ogg");
+                        if (ogg != null && Files.isRegularFile(ogg)) {
+                            copyFile(ogg, "assets/" + sound.id().namespace() + "/sounds/" + f + ".ogg",
+                                packLabel + "/sounds/" + f + ".ogg", files, fileSources, lowerCasePaths, issues, true);
+                        }
+                    }
+                    ev.add("sounds", arr);
+                    soundRoot.add(sound.id().path(), ev);
+                }
+                soundsMerger.merge(ns, soundRoot, packLabel + "/pack.yml", issues);
+            }
+
+            // 6. Equipment (vanilla custom armor)
+            for (EquipmentDefinition eq : pack.equipment().values()) {
+                allEquipment.put(eq.id().asString(), eq);
+                JsonObject eqJson = new JsonObject();
+                JsonObject layers = new JsonObject();
+                if (eq.humanoidTexture() != null && !eq.humanoidTexture().isBlank()) {
+                    JsonArray arr = new JsonArray();
+                    JsonObject l = new JsonObject();
+                    l.addProperty("texture", eq.id().namespace() + ":" + eq.humanoidTexture());
+                    arr.add(l);
+                    layers.add("humanoid", arr);
+                }
+                if (eq.humanoidLeggingsTexture() != null && !eq.humanoidLeggingsTexture().isBlank()) {
+                    JsonArray arr = new JsonArray();
+                    JsonObject l = new JsonObject();
+                    l.addProperty("texture", eq.id().namespace() + ":" + eq.humanoidLeggingsTexture());
+                    arr.add(l);
+                    layers.add("humanoid_leggings", arr);
+                }
+                if (eq.wingsTexture() != null && !eq.wingsTexture().isBlank()) {
+                    JsonArray arr = new JsonArray();
+                    JsonObject l = new JsonObject();
+                    l.addProperty("texture", eq.id().namespace() + ":" + eq.wingsTexture());
+                    arr.add(l);
+                    layers.add("wings", arr);
+                }
+                eqJson.add("layers", layers);
+                String eqPath = "assets/" + eq.id().namespace() + "/equipment/" + eq.id().path() + ".json";
+                putEntry(files, fileSources, lowerCasePaths, eqPath, jsonBytes(eqJson), eq.sourceFile(), issues);
+            }
+
+            // 7. Blocks, furniture, recipes
+            for (CustomBlockDefinition block : pack.blocks().values()) {
+                allBlocks.put(block.id().asString(), block);
+            }
+            for (FurnitureDefinition furn : pack.furniture().values()) {
+                allFurniture.put(furn.id().asString(), furn);
+            }
+            for (RecipeDefinition recipe : pack.recipes().values()) {
+                allRecipes.put(recipe.id().asString(), recipe);
+            }
+        }
+
+        // Cross-reference validation for equipment refs on items
+        for (ItemDefinition item : allItems.values()) {
+            if (item.equipment() != null) {
+                String eqId = item.equipment().equipmentId().asString();
+                if (!allEquipment.containsKey(eqId)) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_EQUIPMENT_MISSING, item.sourceFile(),
+                        "items." + item.id().path() + ".equipment.id",
+                        "Item " + item.id().asString() + " tham chiếu equipment không tồn tại: " + eqId
+                    ));
+                }
+            }
+        }
+
+        // Merge external ZIPs (e.g., BetterModel exports)
+        if (importsDir != null && Files.isDirectory(importsDir)) {
+            List<Path> zipFiles = listSortedZips(importsDir, issues);
+            for (Path zipPath : zipFiles) {
+                String zipLabel = "imports/" + zipPath.getFileName();
+                SafeZipReader.ZipReadResult read = SafeZipReader.read(zipPath, zipLimits);
+                issues.addAll(read.issues());
+                if (!read.isOk()) {
+                    continue;
+                }
+                for (Map.Entry<String, byte[]> entry : new TreeMap<>(read.entries()).entrySet()) {
+                    String path = entry.getKey();
+                    if ("pack.mcmeta".equals(path)) {
+                        // Validated inside SafeZipReader; single pack.mcmeta is generated below.
+                        continue;
+                    }
+                    String soundsNs = extractSoundsJsonNamespace(path);
+                    if (soundsNs != null) {
+                        soundsMerger.merge(soundsNs, entry.getValue(), zipLabel + ":" + path, issues);
+                        continue;
+                    }
+                    putEntry(files, fileSources, lowerCasePaths, path, entry.getValue(), zipLabel + ":" + path, issues);
+                }
+            }
+        }
+
+        // Emit merged sounds.json files (only if any sounds exist)
+        for (Map.Entry<String, byte[]> sEntry : soundsMerger.emitFiles().entrySet()) {
+            putEntry(files, fileSources, lowerCasePaths, sEntry.getKey(), sEntry.getValue(), "generated:sounds", issues);
+        }
+
+        // Emit font/default.json (only if any font_images exist)
+        Map<String, String> assignedGlyphs = Map.of();
+        if (!fontList.isEmpty()) {
+            FontJsonGenerator.FontBuildOutput fontOut = FontJsonGenerator.generate(fontList, issues);
+            assignedGlyphs = fontOut.assignedGlyphs();
+            if (fontOut.fontJsonBytes() != null) {
+                putEntry(files, fileSources, lowerCasePaths, "assets/minecraft/font/default.json",
+                    fontOut.fontJsonBytes(), "generated:font", issues);
+            }
+        }
+
+        // Collect all available texture keys and validate all models
+        Set<String> availableTextureKeys = new HashSet<>();
+        for (String path : files.keySet()) {
+            if (path.endsWith(".png")) {
+                String key = ModelValidator.toResourceKey(path, "textures/", ".png");
+                if (key != null) {
+                    availableTextureKeys.add(key);
+                }
+            }
+        }
+        issues.addAll(ModelValidator.validate(files, fileSources, availableTextureKeys));
+
+        // Emit single root pack.mcmeta
+        int packFormat = formatConfig.resolvedPackFormat().orElse(DEFAULT_FALLBACK_PACK_FORMAT);
+        putEntry(files, fileSources, lowerCasePaths, "pack.mcmeta",
+            jsonBytes(createPackMcmeta(packFormat)), "generated:pack.mcmeta", issues);
+
+        // Verify inputs did not change mid-build
+        Map<String, String> fingerprintAfter = snapshotInputFingerprints(packsDir, importsDir, new ArrayList<>());
+        if (!fingerprintBefore.equals(fingerprintAfter)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_SOURCE_CHANGED, String.valueOf(packsDir), "",
+                "Nguồn tài nguyên đã thay đổi trong lúc build. Build bị hủy — vui lòng chạy lại."
+            ));
+        }
+
+        ValidationResult validation = new ValidationResult(issues);
+        if (!emitZip || !validation.isValid()) {
+            return new BuildResult(validation.isValid(), validation, null, null, null);
+        }
+
+        byte[] zipBytes;
+        try {
+            zipBytes = writeDeterministicZip(files);
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, buildId, "", "Không thể tạo ZIP: " + ex.getMessage()));
+            return new BuildResult(false, new ValidationResult(issues), null, null, null);
+        }
+
+        String sha256 = digestHex("SHA-256", zipBytes);
+        String sha1 = digestHex("SHA-1", zipBytes);
+        BuildManifest manifest = new BuildManifest(
+            TOOL_VERSION,
+            buildId,
+            formatConfig.targetClientVersion(),
+            packFormat,
+            sha256,
+            sha1,
+            zipBytes.length,
+            files.size(),
+            assignedGlyphs,
+            fileSources
+        );
+        AssetRegistrySnapshot snapshot = new AssetRegistrySnapshot(
+            manifest,
+            allItems,
+            allFonts,
+            allHuds,
+            allSounds,
+            allEquipment,
+            allBlocks,
+            allFurniture,
+            allRecipes,
+            assignedGlyphs
+        );
+        return new BuildResult(true, validation, manifest, snapshot, zipBytes);
+    }
+
+    private static JsonObject createPackMcmeta(int packFormat) {
+        JsonObject root = new JsonObject();
+        JsonObject pack = new JsonObject();
+        pack.addProperty("pack_format", packFormat);
+        pack.addProperty("description", "MythicAssets Resource Pack");
+        root.add("pack", pack);
+        return root;
+    }
+
+    private static JsonObject createItemDefinitionJson(AssetId modelId) {
+        JsonObject root = new JsonObject();
+        JsonObject model = new JsonObject();
+        model.addProperty("type", "minecraft:model");
+        model.addProperty("model", modelId.asString());
+        root.add("model", model);
+        return root;
+    }
+
+    private static JsonObject createGeneratedItemModel(String textureKey) {
+        JsonObject root = new JsonObject();
+        root.addProperty("parent", "minecraft:item/generated");
+        JsonObject textures = new JsonObject();
+        textures.addProperty("layer0", textureKey);
+        root.add("textures", textures);
+        return root;
+    }
+
+    private static byte[] jsonBytes(JsonObject obj) {
+        return GSON.toJson(obj).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void putEntry(
+        Map<String, byte[]> files,
+        Map<String, String> fileSources,
+        Map<String, String> lowerCasePaths,
+        String path,
+        byte[] content,
+        String source,
+        List<ValidationIssue> issues
+    ) {
+        putEntry(files, fileSources, lowerCasePaths, path, content, source, issues, false);
+    }
+
+    private static void putEntry(
+        Map<String, byte[]> files,
+        Map<String, String> fileSources,
+        Map<String, String> lowerCasePaths,
+        String path,
+        byte[] content,
+        String source,
+        List<ValidationIssue> issues,
+        boolean allowIdenticalOverwrite
+    ) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        String existingCasePath = lowerCasePaths.get(lower);
+        if (existingCasePath != null && !existingCasePath.equals(path)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_CASE_CONFLICT, source, path,
+                "Xung đột đường dẫn khác chữ hoa/thường: '" + existingCasePath + "' ("
+                    + fileSources.get(existingCasePath) + ") vs '" + path + "' (" + source + ")"
+            ));
+            return;
+        }
+        if (files.containsKey(path)) {
+            byte[] existing = files.get(path);
+            if (MessageDigest.isEqual(existing, content)) {
+                return;
+            }
+            if (allowIdenticalOverwrite && fileSources.getOrDefault(path, "").equals(source)) {
+                files.put(path, content);
+                return;
+            }
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_CONFLICT_PATH, source, path,
+                "Xung đột nội dung tại '" + path + "' giữa " + fileSources.get(path) + " và " + source
+            ));
+            return;
+        }
+        files.put(path, content);
+        fileSources.put(path, source);
+        lowerCasePaths.put(lower, path);
+    }
+
+    private static void copyFile(
+        Path src,
+        String zipPath,
+        String sourceLabel,
+        Map<String, byte[]> files,
+        Map<String, String> fileSources,
+        Map<String, String> lowerCasePaths,
+        List<ValidationIssue> issues,
+        boolean dedupSameContent
+    ) {
+        try {
+            byte[] bytes = Files.readAllBytes(src);
+            putEntry(files, fileSources, lowerCasePaths, zipPath, bytes, sourceLabel, issues, dedupSameContent);
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, sourceLabel, zipPath, "Không thể đọc file: " + ex.getMessage()));
+        }
+    }
+
+    private static void copyDirectoryFiles(
+        Path dir,
+        String zipPrefix,
+        String extension,
+        String sourcePrefix,
+        Map<String, byte[]> files,
+        Map<String, String> fileSources,
+        Map<String, String> lowerCasePaths,
+        List<ValidationIssue> issues,
+        boolean allowDedup
+    ) {
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            List<Path> matches = walk
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(extension))
+                .sorted(Comparator.comparing(p -> dir.relativize(p).toString().replace('\\', '/')))
+                .toList();
+            for (Path file : matches) {
+                String rel = dir.relativize(file).toString().replace('\\', '/');
+                copyFile(file, zipPrefix + "/" + rel, sourcePrefix + "/" + rel,
+                    files, fileSources, lowerCasePaths, issues, allowDedup);
+            }
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, sourcePrefix, "", "Không thể quét thư mục: " + ex.getMessage()));
+        }
+    }
+
+    private static List<Path> listSortedZips(Path importsDir, List<ValidationIssue> issues) {
+        try (Stream<Path> stream = Files.list(importsDir)) {
+            return stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
+                .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                .toList();
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, importsDir.toString(), "", "Không thể đọc thư mục imports: " + ex.getMessage()));
+            return List.of();
+        }
+    }
+
+    private static String extractSoundsJsonNamespace(String path) {
+        if (!path.startsWith("assets/") || !path.endsWith("/sounds.json")) {
+            return null;
+        }
+        String rest = path.substring("assets/".length());
+        int slash = rest.indexOf('/');
+        if (slash <= 0) {
+            return null;
+        }
+        String ns = rest.substring(0, slash);
+        return rest.equals(ns + "/sounds.json") ? ns : null;
+    }
+
+    private static Map<String, String> snapshotInputFingerprints(Path packsDir, Path importsDir, List<ValidationIssue> issues) {
+        Map<String, String> fp = new TreeMap<>();
+        collectFingerprints(packsDir, "packs:", fp, issues);
+        collectFingerprints(importsDir, "imports:", fp, issues);
+        return fp;
+    }
+
+    private static void collectFingerprints(Path root, String prefix, Map<String, String> out, List<ValidationIssue> issues) {
+        if (root == null || !Files.isDirectory(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.filter(Files::isRegularFile).forEach(p -> {
+                try {
+                    String rel = root.relativize(p).toString().replace('\\', '/');
+                    out.put(prefix + rel, Files.size(p) + ":" + Files.getLastModifiedTime(p).toMillis());
+                } catch (IOException ex) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, p.toString(), "", "Không thể kiểm tra metadata file: " + ex.getMessage()));
+                }
+            });
+        } catch (IOException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, root.toString(), "", "Không thể quét nguồn đầu vào: " + ex.getMessage()));
+        }
+    }
+
+    public static byte[] writeDeterministicZip(Map<String, byte[]> sortedFiles) throws IOException {
+        Map<String, byte[]> ordered = sortedFiles instanceof TreeMap<String, byte[]>
+            ? sortedFiles
+            : new TreeMap<>(sortedFiles);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            zos.setLevel(Deflater.DEFAULT_COMPRESSION);
+            for (Map.Entry<String, byte[]> e : ordered.entrySet()) {
+                ZipEntry entry = new ZipEntry(e.getKey());
+                entry.setTimeLocal(FIXED_ZIP_TIME);
+                entry.setMethod(ZipEntry.DEFLATED);
+                zos.putNextEntry(entry);
+                zos.write(e.getValue());
+                zos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
+    }
+
+    public static void verifyZipReadable(Path zipPath, int expectedEntries) throws IOException {
+        try (ZipFile zf = new ZipFile(zipPath.toFile())) {
+            int count = zf.size();
+            if (count != expectedEntries) {
+                throw new IOException("Expected " + expectedEntries + " ZIP entries, found " + count);
+            }
+        }
+    }
+
+    public static String digestHex(String algorithm, byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance(algorithm);
+            return HexFormat.of().formatHex(md.digest(data));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("Missing digest algorithm: " + algorithm, ex);
+        }
+    }
+}

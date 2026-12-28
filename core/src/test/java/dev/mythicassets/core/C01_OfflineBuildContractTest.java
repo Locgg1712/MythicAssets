@@ -1,0 +1,55 @@
+package dev.mythicassets.core;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.mythicassets.core.loader.DefaultMaterialCatalog;
+import dev.mythicassets.core.zip.DeterministicPackBuilder;
+import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class C01_OfflineBuildContractTest {
+
+    @Test
+    void minimalShadowmancerFixtureProducesExactFourEntryZip(@TempDir Path tempDir) throws IOException {
+        Path packsDir = Path.of("..", "fixtures", "packs");
+        Path outZip = tempDir.resolve("pack.zip");
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+
+        DeterministicPackBuilder.BuildResult result = builder.buildToFile(packsDir, tempDir.resolve("imports"), "b-c01", outZip);
+        assertTrue(result.success(), () -> result.validation().formatReport());
+
+        Set<String> names = new TreeSet<>();
+        try (ZipFile zf = new ZipFile(outZip.toFile())) {
+            zf.stream().map(ZipEntry::getName).forEach(names::add);
+
+            assertEquals(Set.of(
+                "pack.mcmeta",
+                "assets/shadowmancer/items/orb.json",
+                "assets/shadowmancer/models/item/orb.json",
+                "assets/shadowmancer/textures/item/orb.png"
+            ), names);
+
+            String itemJsonStr = new String(zf.getInputStream(zf.getEntry("assets/shadowmancer/items/orb.json")).readAllBytes(), StandardCharsets.UTF_8);
+            JsonObject itemJson = JsonParser.parseString(itemJsonStr).getAsJsonObject();
+            assertEquals("shadowmancer:item/orb", itemJson.getAsJsonObject("model").get("model").getAsString());
+
+            String modelJsonStr = new String(zf.getInputStream(zf.getEntry("assets/shadowmancer/models/item/orb.json")).readAllBytes(), StandardCharsets.UTF_8);
+            JsonObject modelJson = JsonParser.parseString(modelJsonStr).getAsJsonObject();
+            assertEquals("shadowmancer:item/orb", modelJson.getAsJsonObject("textures").get("layer0").getAsString());
+        }
+    }
+}

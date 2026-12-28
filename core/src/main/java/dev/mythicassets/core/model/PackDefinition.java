@@ -1,0 +1,35 @@
+package dev.mythicassets.core.model;
+
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Parsed representation of a single pack directory containing {@code pack.yml}.
+ */
+public record PackDefinition(
+    int schema,
+    String namespace,
+    Path packDir,
+    Map<AssetId, ItemDefinition> items,
+    Map<AssetId, FontImageDefinition> fontImages,
+    Map<AssetId, HudDefinition> huds,
+    Map<AssetId, SoundDefinition> sounds,
+    Map<AssetId, EquipmentDefinition> equipment,
+    Map<AssetId, CustomBlockDefinition> blocks,
+    Map<AssetId, FurnitureDefinition> furniture,
+    Map<AssetId, RecipeDefinition> recipes
+) {
+    public PackDefinition {
+        Objects.requireNonNull(namespace, "namespace");
+        Objects.requireNonNull(packDir, "packDir");
+        items = items == null ? Map.of() : Map.copyOf(items);
+        fontImages = fontImages == null ? Map.of() : Map.copyOf(fontImages);
+        huds = huds == null ? Map.of() : Map.copyOf(huds);
+        sounds = sounds == null ? Map.of() : Map.copyOf(sounds);
+        equipment = equipment == null ? Map.of() : Map.copyOf(equipment);
+        blocks = blocks == null ? Map.of() : Map.copyOf(blocks);
+        furniture = furniture == null ? Map.of() : Map.copyOf(furniture);
+        recipes = recipes == null ? Map.of() : Map.copyOf(recipes);
+    }
+}

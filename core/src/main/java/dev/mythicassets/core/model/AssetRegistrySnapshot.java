@@ -1,0 +1,152 @@
+package dev.mythicassets.core.model;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Immutable, JSON-serializable snapshot of all active MythicAssets definitions.
+ */
+public final class AssetRegistrySnapshot {
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    private final BuildManifest manifest;
+    private final Map<String, ItemDefinition> items;
+    private final Map<String, FontImageDefinition> fontImages;
+    private final Map<String, HudDefinition> huds;
+    private final Map<String, SoundDefinition> sounds;
+    private final Map<String, EquipmentDefinition> equipment;
+    private final Map<String, CustomBlockDefinition> blocks;
+    private final Map<String, FurnitureDefinition> furniture;
+    private final Map<String, RecipeDefinition> recipes;
+    private final Map<String, String> fontGlyphs;
+
+    public AssetRegistrySnapshot(
+        BuildManifest manifest,
+        Map<String, ItemDefinition> items,
+        Map<String, FontImageDefinition> fontImages,
+        Map<String, HudDefinition> huds,
+        Map<String, SoundDefinition> sounds,
+        Map<String, EquipmentDefinition> equipment,
+        Map<String, CustomBlockDefinition> blocks,
+        Map<String, FurnitureDefinition> furniture,
+        Map<String, RecipeDefinition> recipes,
+        Map<String, String> fontGlyphs
+    ) {
+        this.manifest = manifest;
+        this.items = copyMap(items);
+        this.fontImages = copyMap(fontImages);
+        this.huds = copyMap(huds);
+        this.sounds = copyMap(sounds);
+        this.equipment = copyMap(equipment);
+        this.blocks = copyMap(blocks);
+        this.furniture = copyMap(furniture);
+        this.recipes = copyMap(recipes);
+        this.fontGlyphs = copyMap(fontGlyphs);
+    }
+
+    public static AssetRegistrySnapshot empty() {
+        return new AssetRegistrySnapshot(
+            null,
+            Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of()
+        );
+    }
+
+    public BuildManifest manifest() {
+        return manifest;
+    }
+
+    public Map<String, ItemDefinition> items() {
+        return items;
+    }
+
+    public Map<String, FontImageDefinition> fontImages() {
+        return fontImages;
+    }
+
+    public Map<String, HudDefinition> huds() {
+        return huds;
+    }
+
+    public Map<String, SoundDefinition> sounds() {
+        return sounds;
+    }
+
+    public Map<String, EquipmentDefinition> equipment() {
+        return equipment;
+    }
+
+    public Map<String, CustomBlockDefinition> blocks() {
+        return blocks;
+    }
+
+    public Map<String, FurnitureDefinition> furniture() {
+        return furniture;
+    }
+
+    public Map<String, RecipeDefinition> recipes() {
+        return recipes;
+    }
+
+    public Map<String, String> fontGlyphs() {
+        return fontGlyphs;
+    }
+
+    public ItemDefinition findItem(AssetId id) {
+        return items.get(id.asString());
+    }
+
+    public CustomBlockDefinition findBlockByItem(AssetId itemId) {
+        for (CustomBlockDefinition def : blocks.values()) {
+            if (def.itemId().equals(itemId)) {
+                return def;
+            }
+        }
+        return null;
+    }
+
+    public FurnitureDefinition findFurnitureByItem(AssetId itemId) {
+        for (FurnitureDefinition def : furniture.values()) {
+            if (def.itemId().equals(itemId)) {
+                return def;
+            }
+        }
+        return null;
+    }
+
+    public String toJson() {
+        return GSON.toJson(this);
+    }
+
+    public static AssetRegistrySnapshot fromJson(String json) {
+        AssetRegistrySnapshot raw = GSON.fromJson(json, AssetRegistrySnapshot.class);
+        if (raw == null) {
+            return empty();
+        }
+        return new AssetRegistrySnapshot(
+            raw.manifest,
+            raw.items,
+            raw.fontImages,
+            raw.huds,
+            raw.sounds,
+            raw.equipment,
+            raw.blocks,
+            raw.furniture,
+            raw.recipes,
+            raw.fontGlyphs
+        );
+    }
+
+    private static <V> Map<String, V> copyMap(Map<String, V> src) {
+        if (src == null || src.isEmpty()) {
+            return Map.of();
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(src));
+    }
+}
