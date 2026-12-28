@@ -1,0 +1,23 @@
+# MythicAssets Configuration
+
+pack:
+  target-client-version: "26.3"
+  # Leave null/0 to use the plugin default fallback until verified on your target client.
+  pack-format: 0
+
+delivery:
+  # Enable embedded JDK HTTP server to serve versioned packs (/packs/<build>/<sha1>.zip)
+  enabled: false
+  bind-host: "0.0.0.0"
+  port: 8085
+  # Public URL base reachable by players (e.g. "http://your.server.ip:8085")
+  public-base-url: ""
+  send-on-join: true
+  required: false
+  prompt: "MythicAssets Resource Pack"
+
+zip-limits:
+  max-files: 10000
+  max-total-mb: 256
+  max-single-mb: 32
+  max-compression-ratio: 100.0

@@ -36,12 +36,13 @@ jobs:
             */build/test-results/**/TEST-*.xml
           retention-days: 14
 
-      - name: Verify packaged JAR exists and has zero shaded Paper/ItemsAdder classes
+      - name: Verify packaged JAR has zero forbidden shaded classes
         run: |
           JAR=$(ls paper/build/libs/MythicAssets-*.jar | head -n 1)
           test -f "$JAR"
           echo "Checking $JAR"
-          FORBIDDEN=$(unzip -Z1 "$JAR" | grep -cE '^(io/papermc/|org/bukkit/|dev/lone/)' || true)
+          FORBIDDEN=$(unzip -Z1 "$JAR" | grep -cE '^(io/papermc/|org/bukkit/|dev/lone/|com/google/gson/)' || true)
           echo "Forbidden shaded entries: $FORBIDDEN"
           test "$FORBIDDEN" -eq 0
           unzip -p "$JAR" plugin.yml | grep -q "name: MythicAssets"
+          unzip -Z1 "$JAR" | grep -q '^config.yml$'

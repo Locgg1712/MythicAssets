@@ -2,7 +2,7 @@ name: MythicAssets
 version: '${version}'
 main: dev.mythicassets.paper.MythicAssetsPlugin
 api-version: '1.21'
-description: Standalone Paper plugin for validating, building, merging, and versioning custom item resource packs.
+description: Standalone Paper plugin for validating, building, merging, delivering, and versioning custom item resource packs.
 authors:
   - MythicAssets Contributors
 softdepend:
@@ -13,15 +13,18 @@ softdepend:
 
 commands:
   ma:
-    description: MythicAssets administration command
-    usage: /ma <validate|build|apply|rollback|give|inspect>
+    description: MythicAssets administration and player asset command
+    usage: /ma <validate|build|apply|rollback|give|inspect|gui|emoji|hud|playsound|repair|status|import>
     aliases:
       - mythicassets
-    permission: mythicassets.admin
+    permission: mythicassets.use
 
 permissions:
+  mythicassets.use:
+    description: Allows accessing the base /ma command (subcommands check their own permissions)
+    default: true
   mythicassets.admin:
-    description: Allows administrative MythicAssets operations (apply, rollback, and command access)
+    description: Allows administrative MythicAssets operations (apply, rollback, repair, status, import)
     default: op
   mythicassets.validate:
     description: Allows running /ma validate
@@ -30,8 +33,23 @@ permissions:
     description: Allows running /ma build
     default: op
   mythicassets.give:
-    description: Allows running /ma give
+    description: Allows running /ma give and spawning items from /ma gui
     default: op
   mythicassets.inspect:
     description: Allows running /ma inspect
+    default: op
+  mythicassets.playsound:
+    description: Allows running /ma playsound
+    default: op
+  mythicassets.gui:
+    description: Allows opening /ma gui browser
+    default: op
+  mythicassets.emoji:
+    description: Allows listing emojis with /ma emoji
+    default: op
+  mythicassets.emoji.chat:
+    description: "Allows :emoji: shortcode replacement in chat"
+    default: op
+  mythicassets.hud:
+    description: Allows toggling HUDs with /ma hud
     default: op

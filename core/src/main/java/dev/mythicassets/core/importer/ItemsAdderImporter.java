@@ -497,7 +497,8 @@ public final class ItemsAdderImporter {
                 counts.merge("recipes", 1, Integer::sum);
             }
         }
-        for (String sec : recRoot.keySet()) {
+        for (Object secObj : recRoot.keySet()) {
+            String sec = String.valueOf(secObj);
             if (!"crafting_table".equals(sec)) {
                 unsupported.add(new UnsupportedField(source, "recipes." + sec, "Loại recipe chưa hỗ trợ tự động"));
             }

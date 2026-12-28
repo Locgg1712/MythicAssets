@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.TreeSet;
@@ -23,7 +24,20 @@ class C01_OfflineBuildContractTest {
 
     @Test
     void minimalShadowmancerFixtureProducesExactFourEntryZip(@TempDir Path tempDir) throws IOException {
-        Path packsDir = Path.of("..", "fixtures", "packs");
+        Path packsDir = tempDir.resolve("packs");
+        Path src = Path.of("..", "fixtures", "packs", "shadowmancer");
+        Path dst = packsDir.resolve("shadowmancer");
+        try (var walk = Files.walk(src)) {
+            for (Path p : walk.toList()) {
+                Path target = dst.resolve(src.relativize(p));
+                if (Files.isDirectory(p)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.copy(p, target);
+                }
+            }
+        }
+
         Path outZip = tempDir.resolve("pack.zip");
         DeterministicPackBuilder builder = new DeterministicPackBuilder(
             PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT

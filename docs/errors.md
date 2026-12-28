@@ -1,10 +1,27 @@
-# Error Codes (Planned)
+# Error Codes
 
 | Code | Meaning |
 |---|---|
-| `E_TEXTURE_MISSING` | Referenced `textures/<path>.png` file was not found. |
-| `E_ID_INVALID` | Namespace or path violates `[a-z0-9_.-]+` / path traversal rules. |
+| `E_SCHEMA_INVALID` | Missing/unsupported schema version, invalid YAML type, or invalid XOR `texture`/`model`. |
 | `E_DUPLICATE_KEY` | Duplicate key detected in YAML configuration. |
-| `E_MATERIAL_INVALID` | Configured material does not exist in Paper's material registry. |
-| `E_CONFLICT_PATH` | Multiple input packs provide different content for the same path. |
-| `E_ZIP_UNSAFE` | Archive contains unsafe paths (`../`), duplicate entries, or exceeds limits. |
+| `E_UNKNOWN_FIELD` | Unsupported field encountered in strict `pack.yml` parsing. |
+| `E_ID_INVALID` | Namespace or path violates `[a-z0-9_.-]+` or traversal rules (`.`, `..`, `\`, leading `/`). |
+| `E_ID_DUPLICATE` | Two definitions share the same logical namespaced ID. |
+| `E_MATERIAL_INVALID` | Material does not exist in the active material catalog. |
+| `E_TEXTURE_MISSING` | Referenced PNG texture file was not found. |
+| `E_MODEL_MISSING` | Referenced JSON model file was not found. |
+| `E_MODEL_JSON_INVALID` | Model JSON syntax is malformed or not a JSON object. |
+| `E_MODEL_CYCLE` | Model parent inheritance forms a cycle (exact chain reported). |
+| `E_SOUND_MISSING` | Referenced `.ogg` audio file was not found. |
+| `E_SOUND_CONFLICT` | Two sources define the same sound event with differing content. |
+| `E_FONT_CONFLICT` | Duplicate explicit font symbol or exhausted PUA codepoint space. |
+| `E_EQUIPMENT_MISSING` | Equipment definition lacks layers or item references missing equipment ID. |
+| `E_RECIPE_INVALID` | Recipe lacks required type, result, pattern/key, or ingredients. |
+| `E_BLOCK_INVALID` | Custom block declares an invalid `base_block`. |
+| `E_FURNITURE_INVALID` | Furniture hitbox dimensions are non-positive. |
+| `E_CONFLICT_PATH` | Two pack sources provide different bytes for the same archive path. |
+| `E_CASE_CONFLICT` | Two archive paths collide case-insensitively. |
+| `E_ZIP_UNSAFE` | Imported ZIP contains unsafe path, duplicate entry, or exceeds byte/file/ratio limits. |
+| `E_OVERLAY_UNSUPPORTED` | Imported ZIP `pack.mcmeta` uses unsupported `overlays`. |
+| `E_SOURCE_CHANGED` | Input files changed during build; build aborted safely. |
+| `E_IO_ERROR` | Filesystem read/write failure during build or validation. |

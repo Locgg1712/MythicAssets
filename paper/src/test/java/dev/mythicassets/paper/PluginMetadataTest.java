@@ -18,7 +18,7 @@ class PluginMetadataTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void pluginYmlHasExpectedMetadataAndOpPermissions() throws IOException {
+    void pluginYmlAndConfigYmlHaveExpectedMetadataAndOpPermissions() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream("plugin.yml")) {
             assertNotNull(in, "plugin.yml must be on the classpath");
             Map<String, Object> yml = assertInstanceOf(Map.class, new Yaml().load(in));
@@ -41,11 +41,20 @@ class PluginMetadataTest {
                 "mythicassets.validate",
                 "mythicassets.build",
                 "mythicassets.give",
-                "mythicassets.inspect"
+                "mythicassets.inspect",
+                "mythicassets.playsound",
+                "mythicassets.gui",
+                "mythicassets.emoji",
+                "mythicassets.emoji.chat",
+                "mythicassets.hud"
             )) {
                 Map<String, Object> node = assertInstanceOf(Map.class, permissions.get(perm));
                 assertEquals("op", node.get("default"), "Permission must default to op: " + perm);
             }
+        }
+
+        try (InputStream cfg = getClass().getClassLoader().getResourceAsStream("config.yml")) {
+            assertNotNull(cfg, "config.yml must be bundled on the classpath");
         }
     }
 }

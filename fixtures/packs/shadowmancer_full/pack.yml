@@ -1,0 +1,127 @@
+schema: 1
+namespace: shadowmancer_full
+
+items:
+  orb:
+    material: BLAZE_ROD
+    name: "<light_purple>Orb of Shadowmancer :orb_icon:"
+    lore:
+      - "<gray>Focus relic of the Shadowmancer."
+    texture: item/orb
+    glow: true
+    category: shadowmancer
+
+  shadow_staff:
+    material: STICK
+    name: "<dark_purple><bold>Shadow Staff"
+    lore:
+      - "<gray>Channels void energy."
+    model: shadowmancer_full:item/shadow_staff
+    max_durability: 420
+    attributes:
+      - attribute: attack_damage
+        amount: 6.5
+        operation: ADD_NUMBER
+        slot: MAINHAND
+    behaviors:
+      - trigger: RIGHT_CLICK
+        cooldown_ms: 1500
+        sound: shadowmancer_full:shadow_burst_cast
+        message: "<light_purple>Shadow Burst cast!"
+        effects:
+          - effect: speed
+            duration_ticks: 80
+            amplifier: 1
+
+  shadow_helm:
+    material: LEATHER_HELMET
+    name: "<dark_purple>Shadowmancer Crown"
+    texture: item/shadow_helm
+    dye_color: "#4B0082"
+    max_durability: 300
+    equipment:
+      id: shadowmancer_full:shadow_armor
+      slot: HEAD
+
+  void_berry:
+    material: SWEET_BERRIES
+    name: "<light_purple>Void Berry"
+    texture: item/void_berry
+    food:
+      nutrition: 6
+      saturation: 8.0
+      can_always_eat: true
+    behaviors:
+      - trigger: EAT
+        sound: shadowmancer_full:shadow_burst_cast
+        effects:
+          - effect: night_vision
+            duration_ticks: 600
+            amplifier: 0
+
+  shadow_altar:
+    material: PAPER
+    name: "<dark_purple>Shadow Altar"
+    texture: item/altar
+
+  shadow_throne:
+    material: PAPER
+    name: "<dark_purple>Shadow Throne"
+    texture: item/throne
+
+equipment:
+  shadow_armor:
+    humanoid: armor/shadow_layer_1
+    humanoid_leggings: armor/shadow_layer_2
+
+font_images:
+  orb_icon:
+    texture: font/orb_icon
+    ascent: 7
+    height: 8
+
+huds:
+  shadow_status:
+    type: ACTIONBAR
+    template: ":orb_icon: <light_purple>HP {hp}/{max_hp} <gray>| Lv.{level}"
+    update_ticks: 20
+    enabled: false
+
+sounds:
+  shadow_burst_cast:
+    files:
+      - shadow_burst_cast
+    subtitle: "Shadow burst cast"
+    volume: 1.0
+    pitch: 1.0
+
+blocks:
+  shadow_altar:
+    item: shadowmancer_full:shadow_altar
+    base_block: BARRIER
+    hardness: 3.0
+    light_level: 10
+    drop_self: true
+
+furniture:
+  shadow_throne:
+    item: shadowmancer_full:shadow_throne
+    hitbox_width: 1.2
+    hitbox_height: 2.0
+    rotatable: true
+    sittable: true
+    light_level: 6
+    solid: true
+
+recipes:
+  orb_craft:
+    type: SHAPED
+    result: shadowmancer_full:orb
+    amount: 1
+    pattern:
+      - " A "
+      - "ABA"
+      - " A "
+    key:
+      A: AMETHYST_SHARD
+      B: BLAZE_ROD

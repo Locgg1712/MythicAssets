@@ -3,15 +3,17 @@ package dev.mythicassets.paper.api;
 import dev.mythicassets.core.model.AssetId;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.Collection;
 import java.util.Optional;
 
 /**
- * Planned public API for integrations such as MythicExpansion.
+ * Public service API registered via Bukkit {@code ServicesManager} for integrations
+ * such as MythicExpansion.
  */
 public interface MythicAssetsApi {
 
     /**
-     * Returns metadata/reference if the given logical item ID exists in the active registry.
+     * Returns metadata/view if the given logical item ID exists in the active registry.
      */
     Optional<ItemDefinitionView> find(AssetId id);
 
@@ -26,9 +28,29 @@ public interface MythicAssetsApi {
     Optional<AssetId> identify(ItemStack stack);
 
     /**
-     * Current active registry version identifier.
+     * Looks up the Unicode PUA glyph assigned to a font image ID.
+     */
+    Optional<String> findFontGlyph(AssetId id);
+
+    /**
+     * Replaces {@code :emoji:} and {@code :namespace:emoji:} shortcodes with assigned glyphs.
+     */
+    String replaceEmojis(String text);
+
+    /**
+     * Current active registry version identifier (build ID or {@code empty}).
      */
     String registryVersion();
+
+    /**
+     * Active build ID if a versioned build has been applied.
+     */
+    Optional<String> activeBuildId();
+
+    /**
+     * Lists all registered logical item IDs in the active registry.
+     */
+    Collection<AssetId> listItemIds();
 
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }

@@ -1,0 +1,242 @@
+package dev.mythicassets.paper.recipe;
+
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.RecipeDefinition;
+import dev.mythicassets.paper.item.PaperItemFactory;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.inventory.CraftingInventory;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.Recipe;
+import org.bukkit.inventory.RecipeChoice;
+import org.bukkit.inventory.ShapedRecipe;
+import org.bukkit.inventory.ShapelessRecipe;
+import org.bukkit.inventory.CookingRecipe;
+import org.bukkit.inventory.FurnaceRecipe;
+import org.bukkit.inventory.BlastingRecipe;
+import org.bukkit.inventory.SmokingRecipe;
+import org.bukkit.inventory.StonecuttingRecipe;
+import org.bukkit.inventory.SmithingTransformRecipe;
+import org.bukkit.plugin.Plugin;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+/**
+ * Registers custom recipes from {@link AssetRegistrySnapshot}, cleans them up on reload/rollback,
+ * and enforces PDC ingredient matching so vanilla items cannot spoof custom recipe ingredients.
+ */
+public final class RecipeManager implements Listener {
+
+    private final Plugin plugin;
+    private final PaperItemFactory itemFactory;
+    private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
+    private final Supplier<dev.mythicassets.core.emoji.EmojiReplacer> emojiSupplier;
+
+    private final List<NamespacedKey> registeredKeys = new ArrayList<>();
+    private final Map<NamespacedKey, RecipeDefinition> activeRecipes = new HashMap<>();
+
+    public RecipeManager(
+        Plugin plugin,
+        PaperItemFactory itemFactory,
+        Supplier<AssetRegistrySnapshot> snapshotSupplier,
+        Supplier<dev.mythicassets.core.emoji.EmojiReplacer> emojiSupplier
+    ) {
+        this.plugin = plugin;
+        this.itemFactory = itemFactory;
+        this.snapshotSupplier = snapshotSupplier;
+        this.emojiSupplier = emojiSupplier;
+    }
+
+    public void reloadRecipes() {
+        clearRecipes();
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null || snapshot.recipes().isEmpty()) {
+            return;
+        }
+        int loaded = 0;
+        for (RecipeDefinition def : snapshot.recipes().values()) {
+            ItemStack result = resolveItemStack(def.result(), def.resultAmount(), snapshot);
+            if (result == null) {
+                continue;
+            }
+            NamespacedKey key = new NamespacedKey(
+                plugin,
+                ("recipe_" + def.id().namespace() + "_" + def.id().path().replace('/', '_')).toLowerCase(Locale.ROOT)
+            );
+            Recipe recipe = buildBukkitRecipe(key, def, result, snapshot);
+            if (recipe != null) {
+                Bukkit.removeRecipe(key);
+                Bukkit.addRecipe(recipe);
+                registeredKeys.add(key);
+                activeRecipes.put(key, def);
+                loaded++;
+            }
+        }
+        plugin.getLogger().info("Registered " + loaded + " custom recipe(s).");
+    }
+
+    public void clearRecipes() {
+        for (NamespacedKey key : registeredKeys) {
+            Bukkit.removeRecipe(key);
+        }
+        registeredKeys.clear();
+        activeRecipes.clear();
+    }
+
+    @EventHandler
+    public void onPrepareCraft(PrepareItemCraftEvent event) {
+        Recipe recipe = event.getRecipe();
+        if (!(recipe instanceof org.bukkit.Keyed keyed)) {
+            return;
+        }
+        RecipeDefinition def = activeRecipes.get(keyed.getKey());
+        if (def == null) {
+            return;
+        }
+        CraftingInventory inv = event.getInventory();
+        ItemStack[] matrix = inv.getMatrix();
+        if (!matchesCustomIngredients(def, matrix, this::identifyId)) {
+            inv.setResult(null);
+        }
+    }
+
+    private Optional<AssetId> identifyId(ItemStack stack) {
+        return itemFactory.identify(stack);
+    }
+
+    public static boolean matchesCustomIngredients(
+        RecipeDefinition def,
+        ItemStack[] matrix,
+        java.util.function.Function<ItemStack, Optional<AssetId>> identifier
+    ) {
+        if (def.type() == RecipeDefinition.RecipeType.SHAPED) {
+            List<String> expectedCustom = new ArrayList<>();
+            for (String row : def.pattern()) {
+                for (int i = 0; i < row.length(); i++) {
+                    String spec = def.key().get(row.charAt(i));
+                    if (spec != null && isCustomRef(spec)) {
+                        expectedCustom.add(spec);
+                    }
+                }
+            }
+            return containsAllCustomIds(expectedCustom, matrix, identifier);
+        }
+        if (def.type() == RecipeDefinition.RecipeType.SHAPELESS) {
+            List<String> expectedCustom = def.ingredients().stream().filter(RecipeManager::isCustomRef).toList();
+            return containsAllCustomIds(expectedCustom, matrix, identifier);
+        }
+        return true;
+    }
+
+    private static boolean containsAllCustomIds(
+        List<String> expectedCustom,
+        ItemStack[] matrix,
+        java.util.function.Function<ItemStack, Optional<AssetId>> identifier
+    ) {
+        if (expectedCustom.isEmpty()) {
+            return true;
+        }
+        List<String> found = new ArrayList<>();
+        for (ItemStack slot : matrix) {
+            if (slot != null && !slot.isEmpty()) {
+                identifier.apply(slot).ifPresent(id -> found.add(id.asString()));
+            }
+        }
+        for (String req : expectedCustom) {
+            if (!found.remove(req)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isCustomRef(String spec) {
+        return spec.contains(":") && !spec.toLowerCase(Locale.ROOT).startsWith("minecraft:");
+    }
+
+    private Recipe buildBukkitRecipe(NamespacedKey key, RecipeDefinition def, ItemStack result, AssetRegistrySnapshot snapshot) {
+        return switch (def.type()) {
+            case SHAPED -> {
+                ShapedRecipe shaped = new ShapedRecipe(key, result);
+                shaped.shape(def.pattern().toArray(String[]::new));
+                for (Map.Entry<Character, String> e : def.key().entrySet()) {
+                    RecipeChoice choice = resolveChoice(e.getValue(), snapshot);
+                    if (choice == null) {
+                        yield null;
+                    }
+                    shaped.setIngredient(e.getKey(), choice);
+                }
+                yield shaped;
+            }
+            case SHAPELESS -> {
+                ShapelessRecipe shapeless = new ShapelessRecipe(key, result);
+                for (String ing : def.ingredients()) {
+                    RecipeChoice choice = resolveChoice(ing, snapshot);
+                    if (choice == null) {
+                        yield null;
+                    }
+                    shapeless.addIngredient(choice);
+                }
+                yield shapeless;
+            }
+            case FURNACE -> createCooking(new FurnaceRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
+            case BLASTING -> createCooking(new BlastingRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
+            case SMOKING -> createCooking(new SmokingRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
+            case STONECUTTING -> {
+                RecipeChoice in = resolveFirstChoice(def, snapshot);
+                yield in == null ? null : new StonecuttingRecipe(key, result, in);
+            }
+            case SMITHING -> {
+                RecipeChoice t = resolveChoice(def.template(), snapshot);
+                RecipeChoice b = resolveChoice(def.base(), snapshot);
+                RecipeChoice a = resolveChoice(def.addition(), snapshot);
+                yield (t == null || b == null || a == null) ? null : new SmithingTransformRecipe(key, result, t, b, a);
+            }
+        };
+    }
+
+    private static Recipe createCooking(CookingRecipe<?> recipe) {
+        return recipe;
+    }
+
+    private RecipeChoice resolveFirstChoice(RecipeDefinition def, AssetRegistrySnapshot snapshot) {
+        if (def.ingredients().isEmpty()) {
+            return null;
+        }
+        return resolveChoice(def.ingredients().get(0), snapshot);
+    }
+
+    private RecipeChoice resolveChoice(String spec, AssetRegistrySnapshot snapshot) {
+        if (spec == null || spec.isBlank()) {
+            return null;
+        }
+        ItemStack stack = resolveItemStack(spec, 1, snapshot);
+        if (stack == null) {
+            return null;
+        }
+        return isCustomRef(spec) ? new RecipeChoice.ExactChoice(stack) : new RecipeChoice.MaterialChoice(stack.getType());
+    }
+
+    private ItemStack resolveItemStack(String spec, int amount, AssetRegistrySnapshot snapshot) {
+        if (isCustomRef(spec)) {
+            try {
+                return itemFactory.createItem(snapshot, emojiSupplier.get(), AssetId.parse(spec), amount).orElse(null);
+            } catch (IllegalArgumentException ex) {
+                return null;
+            }
+        }
+        Material mat = Material.matchMaterial(spec);
+        return (mat == null || !mat.isItem()) ? null : new ItemStack(mat, amount);
+    }
+}

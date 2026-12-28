@@ -1,0 +1,469 @@
+package dev.mythicassets.paper.command;
+
+import dev.mythicassets.core.importer.ItemsAdderImporter;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.HudDefinition;
+import dev.mythicassets.core.model.ItemDefinition;
+import dev.mythicassets.core.model.ValidationResult;
+import dev.mythicassets.core.storage.BuildStore;
+import dev.mythicassets.core.zip.DeterministicPackBuilder;
+import dev.mythicassets.paper.MythicAssetsPlugin;
+import dev.mythicassets.paper.item.PaperItemFactory;
+import dev.mythicassets.paper.item.TextFormatter;
+import org.bukkit.Bukkit;
+import org.bukkit.SoundCategory;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerResourcePackStatusEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Full {@code /ma} command suite covering validation, async single-flight builds,
+ * atomic apply/rollback, safe give, inspect, GUI browser, emojis, HUDs, sounds,
+ * repair, status diagnostics, and ItemsAdder migration.
+ */
+public final class MaCommand implements CommandExecutor, TabCompleter {
+
+    private static final List<String> SUBCOMMANDS = List.of(
+        "validate", "build", "apply", "rollback", "give", "inspect",
+        "gui", "emoji", "hud", "playsound", "repair", "status", "import"
+    );
+
+    private final MythicAssetsPlugin plugin;
+
+    public MaCommand(MythicAssetsPlugin plugin) {
+        this.plugin = plugin;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 0) {
+            sender.sendMessage("MythicAssets v" + plugin.getPluginMeta().getVersion()
+                + " | Lệnh: /ma <" + String.join("|", SUBCOMMANDS) + ">");
+            return true;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        return switch (sub) {
+            case "validate" -> handleValidate(sender);
+            case "build" -> handleBuild(sender);
+            case "apply" -> handleApply(sender, args);
+            case "rollback" -> handleRollback(sender);
+            case "give" -> handleGive(sender, args);
+            case "inspect" -> handleInspect(sender);
+            case "gui" -> handleGui(sender, args);
+            case "emoji" -> handleEmoji(sender, args);
+            case "hud" -> handleHud(sender, args);
+            case "playsound" -> handlePlaySound(sender, args);
+            case "repair" -> handleRepair(sender, args);
+            case "status" -> handleStatus(sender);
+            case "import" -> handleImport(sender, args);
+            default -> {
+                sender.sendMessage("Lệnh con không hợp lệ: " + sub);
+                yield true;
+            }
+        };
+    }
+
+    private boolean handleValidate(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.validate")) {
+            return true;
+        }
+        sender.sendMessage("Đang kiểm tra packs...");
+        long gen = plugin.getLifecycleEpoch();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            ValidationResult result = plugin.createBuilder().validate(plugin.getPacksDir(), plugin.getImportsDir());
+            if (!plugin.isEpochActive(gen)) {
+                return;
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (result.isValid()) {
+                    sender.sendMessage("[MythicAssets] Hợp lệ — 0 lỗi (" + result.warnings().size() + " cảnh báo).");
+                } else {
+                    sender.sendMessage("[MythicAssets] Phát hiện " + result.errors().size() + " lỗi:\n" + result.formatReport());
+                }
+            });
+        });
+        return true;
+    }
+
+    private boolean handleBuild(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.build")) {
+            return true;
+        }
+        BuildStore store = plugin.getBuildStore();
+        if (!store.tryLockBuild()) {
+            sender.sendMessage("[MythicAssets] Đang có một tiến trình build khác chạy. Vui lòng đợi.");
+            return true;
+        }
+        String buildId = store.nextBuildId();
+        sender.sendMessage("[MythicAssets] Bắt đầu build " + buildId + "...");
+        long gen = plugin.getLifecycleEpoch();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                DeterministicPackBuilder.BuildResult result = plugin.createBuilder()
+                    .build(plugin.getPacksDir(), plugin.getImportsDir(), buildId);
+                if (!plugin.isEpochActive(gen)) {
+                    return;
+                }
+                if (!result.success()) {
+                    String report = result.validation().formatReport();
+                    Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(
+                        "[MythicAssets] Build bị hủy. Phiên bản đang chạy được giữ nguyên.\n" + report
+                    ));
+                    return;
+                }
+                BuildStore.StoredBuild saved = store.saveStaged(buildId, result);
+                if (!plugin.isEpochActive(gen)) {
+                    return;
+                }
+                Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(
+                    "[MythicAssets] Build thành công: " + saved.buildId()
+                        + " (" + saved.manifest().entryCount() + " file, "
+                        + saved.manifest().zipSizeBytes() + " bytes, SHA-256: "
+                        + saved.manifest().zipSha256().substring(0, 12) + "...). "
+                        + "Dùng /ma apply " + saved.buildId() + " để kích hoạt."
+                ));
+            } catch (Exception ex) {
+                if (plugin.isEpochActive(gen)) {
+                    Bukkit.getScheduler().runTask(plugin, () ->
+                        sender.sendMessage("[MythicAssets] Build thất bại: " + ex.getMessage())
+                    );
+                }
+            } finally {
+                store.unlockBuild();
+            }
+        });
+        return true;
+    }
+
+    private boolean handleApply(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Cú pháp: /ma apply <buildId>");
+            return true;
+        }
+        String buildId = args[1];
+        try {
+            BuildStore.StoredBuild applied = plugin.getBuildStore().apply(buildId);
+            plugin.activateBuildOnMainThread(applied);
+            sender.sendMessage("[MythicAssets] Đã kích hoạt build " + applied.buildId()
+                + " (items=" + applied.snapshot().items().size()
+                + ", fonts=" + applied.snapshot().fontImages().size()
+                + ", recipes=" + applied.snapshot().recipes().size() + ").");
+        } catch (Exception ex) {
+            sender.sendMessage("[MythicAssets] Không thể áp dụng build: " + ex.getMessage());
+        }
+        return true;
+    }
+
+    private boolean handleRollback(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        try {
+            Optional<BuildStore.StoredBuild> prev = plugin.getBuildStore().rollback();
+            if (prev.isEmpty()) {
+                sender.sendMessage("[MythicAssets] Không có build hợp lệ nào trước đó để rollback.");
+                return true;
+            }
+            plugin.activateBuildOnMainThread(prev.get());
+            sender.sendMessage("[MythicAssets] Đã rollback về build " + prev.get().buildId() + ".");
+        } catch (Exception ex) {
+            sender.sendMessage("[MythicAssets] Rollback thất bại: " + ex.getMessage());
+        }
+        return true;
+    }
+
+    private boolean handleGive(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.give")) {
+            return true;
+        }
+        if (args.length < 3) {
+            sender.sendMessage("Cú pháp: /ma give <player> <id> [amount]");
+            return true;
+        }
+        Player target = Bukkit.getPlayerExact(args[1]);
+        if (target == null) {
+            sender.sendMessage("[MythicAssets] Không tìm thấy người chơi online: " + args[1]);
+            return true;
+        }
+        AssetId id;
+        try {
+            id = AssetId.parse(args[2]);
+        } catch (IllegalArgumentException ex) {
+            sender.sendMessage("[MythicAssets] ID không hợp lệ: " + args[2]);
+            return true;
+        }
+        int amount = 1;
+        if (args.length >= 4) {
+            try {
+                amount = Integer.parseInt(args[3]);
+            } catch (NumberFormatException ex) {
+                sender.sendMessage("[MythicAssets] Số lượng không hợp lệ: " + args[3]);
+                return true;
+            }
+        }
+        PaperItemFactory.GiveResult res = plugin.getItemFactory().giveItemSafely(
+            target, plugin.getActiveSnapshot(), plugin.getEmojiReplacer(), id, amount
+        );
+        sender.sendMessage("[MythicAssets] " + res.message());
+        return true;
+    }
+
+    private boolean handleInspect(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.inspect")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        Optional<AssetId> idOpt = plugin.getItemFactory().identify(hand);
+        if (idOpt.isEmpty()) {
+            sender.sendMessage("[MythicAssets] Vật phẩm trên tay không phải item MythicAssets (" + hand.getType() + ").");
+            return true;
+        }
+        AssetId id = idOpt.get();
+        ItemMeta meta = hand.getItemMeta();
+        String modelStr = (meta != null && meta.hasItemModel() && meta.getItemModel() != null)
+            ? meta.getItemModel().asString() : "none";
+        String durStr = (meta instanceof Damageable dmg && dmg.hasMaxDamage())
+            ? (dmg.getMaxDamage() - dmg.getDamage()) + "/" + dmg.getMaxDamage() : "vanilla";
+        ItemDefinition activeDef = plugin.getActiveSnapshot().findItem(id);
+        sender.sendMessage("[MythicAssets] ID=" + id.asString()
+            + " | model=" + modelStr
+            + " | dur=" + durStr
+            + " | registry=" + (activeDef != null ? "active" : "missing")
+            + " | build=" + plugin.activeBuildId().orElse("none"));
+        return true;
+    }
+
+    private boolean handleGui(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.gui")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        String nsFilter = args.length >= 2 ? args[1] : null;
+        plugin.getBrowserGui().openBrowser(player, nsFilter, 0);
+        return true;
+    }
+
+    private boolean handleEmoji(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.emoji")) {
+            return true;
+        }
+        String filter = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+        Map<String, String> glyphs = plugin.getActiveSnapshot().fontGlyphs();
+        if (glyphs.isEmpty()) {
+            sender.sendMessage("[MythicAssets] Chưa có font image / emoji nào được nạp.");
+            return true;
+        }
+        int shown = 0;
+        for (Map.Entry<String, String> e : glyphs.entrySet()) {
+            if (!filter.isEmpty() && !e.getKey().toLowerCase(Locale.ROOT).contains(filter)) {
+                continue;
+            }
+            sender.sendMessage(TextFormatter.format(":" + e.getKey() + ": -> " + e.getValue(), null));
+            shown++;
+            if (shown >= 25) {
+                sender.sendMessage("... (hiển thị 25/" + glyphs.size() + ")");
+                break;
+            }
+        }
+        return true;
+    }
+
+    private boolean handleHud(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.hud")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        if (args.length < 2 || args[1].equalsIgnoreCase("list")) {
+            Map<String, HudDefinition> huds = plugin.getActiveSnapshot().huds();
+            sender.sendMessage("[MythicAssets] HUDs (" + huds.size() + "): " + String.join(", ", huds.keySet()));
+            return true;
+        }
+        if (args.length < 3) {
+            sender.sendMessage("Cú pháp: /ma hud <list|show|hide> [id]");
+            return true;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
+        String hudId = args[2];
+        if (!plugin.getActiveSnapshot().huds().containsKey(hudId)) {
+            sender.sendMessage("[MythicAssets] Không tìm thấy HUD: " + hudId);
+            return true;
+        }
+        if ("show".equals(action)) {
+            plugin.getHudManager().showHud(player, hudId);
+            sender.sendMessage("[MythicAssets] Đã bật HUD " + hudId);
+        } else if ("hide".equals(action)) {
+            plugin.getHudManager().hideHud(player, hudId);
+            sender.sendMessage("[MythicAssets] Đã tắt HUD " + hudId);
+        }
+        return true;
+    }
+
+    private boolean handlePlaySound(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.playsound")) {
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Cú pháp: /ma playsound <id> [player] [volume] [pitch]");
+            return true;
+        }
+        String soundId = args[1];
+        Player target = args.length >= 3 ? Bukkit.getPlayerExact(args[2]) : (sender instanceof Player p ? p : null);
+        if (target == null) {
+            sender.sendMessage("[MythicAssets] Không tìm thấy người chơi đích.");
+            return true;
+        }
+        float volume = args.length >= 4 ? parseFloat(args[3], 1.0f) : 1.0f;
+        float pitch = args.length >= 5 ? parseFloat(args[4], 1.0f) : 1.0f;
+        target.playSound(target.getLocation(), soundId, SoundCategory.MASTER, volume, pitch);
+        sender.sendMessage("[MythicAssets] Đã phát sound '" + soundId + "' cho " + target.getName() + ".");
+        return true;
+    }
+
+    private boolean handleRepair(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        Player target = args.length >= 2 ? Bukkit.getPlayerExact(args[1]) : (sender instanceof Player p ? p : null);
+        if (target == null) {
+            sender.sendMessage("[MythicAssets] Không tìm thấy người chơi.");
+            return true;
+        }
+        boolean repaired = plugin.getItemFactory().repair(target.getInventory().getItemInMainHand());
+        sender.sendMessage(repaired
+            ? "[MythicAssets] Đã sửa vật phẩm trên tay của " + target.getName() + "."
+            : "[MythicAssets] Vật phẩm không cần sửa hoặc không phải item MythicAssets.");
+        return true;
+    }
+
+    private boolean handleStatus(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        AssetRegistrySnapshot snap = plugin.getActiveSnapshot();
+        Map<PlayerResourcePackStatusEvent.Status, Integer> counts = plugin.getDeliveryManager().getStatusCounts();
+        sender.sendMessage("[MythicAssets] Status:"
+            + "\n  Active Build: " + plugin.activeBuildId().orElse("none")
+            + "\n  Items=" + snap.items().size()
+            + " Fonts=" + snap.fontImages().size()
+            + " HUDs=" + snap.huds().size()
+            + " Sounds=" + snap.sounds().size()
+            + " Equipment=" + snap.equipment().size()
+            + " Blocks=" + snap.blocks().size()
+            + " Furniture=" + snap.furniture().size()
+            + " Recipes=" + snap.recipes().size()
+            + "\n  HTTP Server: " + (plugin.getHttpServer().isRunning() ? "RUNNING (port " + plugin.getHttpServer().getPort() + ")" : "OFF")
+            + "\n  Pack URL: " + (plugin.getDeliveryManager().getActiveUrl() == null ? "none" : plugin.getDeliveryManager().getActiveUrl())
+            + "\n  Client Statuses: " + counts
+            + "\n  ItemsAdder Bridge: " + (plugin.getItemsAdderBridge().isAvailable() ? "AVAILABLE" : "inactive"));
+        return true;
+    }
+
+    private boolean handleImport(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        if (args.length < 3 || !"itemsadder".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("Cú pháp: /ma import itemsadder <path> [--apply]");
+            return true;
+        }
+        Path iaRoot = Path.of(args[2]);
+        boolean apply = args.length >= 4 && "--apply".equalsIgnoreCase(args[3]);
+        long gen = plugin.getLifecycleEpoch();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                ItemsAdderImporter.ImportReport report = apply
+                    ? ItemsAdderImporter.apply(iaRoot, plugin.getPacksDir())
+                    : ItemsAdderImporter.preview(iaRoot);
+                if (!plugin.isEpochActive(gen)) {
+                    return;
+                }
+                Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(report.formatSummary()));
+            } catch (Exception ex) {
+                if (plugin.isEpochActive(gen)) {
+                    Bukkit.getScheduler().runTask(plugin, () ->
+                        sender.sendMessage("[MythicAssets] Import thất bại: " + ex.getMessage())
+                    );
+                }
+            }
+        });
+        return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length == 1) {
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            return SUBCOMMANDS.stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2 && "apply".equals(sub)) {
+            return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(args[1])).toList();
+        }
+        if (args.length == 2 && "give".equals(sub)) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+        }
+        if (args.length == 3 && "give".equals(sub)) {
+            return plugin.getActiveSnapshot().items().keySet().stream().filter(s -> s.startsWith(args[2])).toList();
+        }
+        if (args.length == 2 && "hud".equals(sub)) {
+            return List.of("list", "show", "hide");
+        }
+        if (args.length == 3 && "hud".equals(sub)) {
+            return new ArrayList<>(plugin.getActiveSnapshot().huds().keySet());
+        }
+        if (args.length == 2 && "playsound".equals(sub)) {
+            return new ArrayList<>(plugin.getActiveSnapshot().sounds().keySet());
+        }
+        if (args.length == 2 && "import".equals(sub)) {
+            return List.of("itemsadder");
+        }
+        if (args.length == 4 && "import".equals(sub)) {
+            return Arrays.asList("--apply");
+        }
+        return List.of();
+    }
+
+    private static boolean checkPerm(CommandSender sender, String perm) {
+        if (!sender.hasPermission(perm)) {
+            sender.sendMessage("[MythicAssets] Bạn không có quyền: " + perm);
+            return false;
+        }
+        return true;
+    }
+
+    private static float parseFloat(String raw, float fallback) {
+        try {
+            return Float.parseFloat(raw);
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+}
