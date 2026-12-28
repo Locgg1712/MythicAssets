@@ -1,0 +1,3 @@
+{
+  "install": "bash tools/setup-cloud-env.sh"
+}

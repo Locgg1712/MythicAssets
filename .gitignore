@@ -1,0 +1,11 @@
+.gradle/
+build/
+**/build/
+.idea/
+*.iml
+.DS_Store
+
+# Commercial and local-only plugin JARs (never commit to Git)
+local-libs/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

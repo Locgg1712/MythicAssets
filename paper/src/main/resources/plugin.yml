@@ -1,0 +1,37 @@
+name: MythicAssets
+version: '${version}'
+main: dev.mythicassets.paper.MythicAssetsPlugin
+api-version: '1.21'
+description: Standalone Paper plugin for validating, building, merging, and versioning custom item resource packs.
+authors:
+  - MythicAssets Contributors
+softdepend:
+  - BetterModel
+  - MythicExpansion
+  - MythicMobs
+  - ItemsAdder
+
+commands:
+  ma:
+    description: MythicAssets administration command
+    usage: /ma <validate|build|apply|rollback|give|inspect>
+    aliases:
+      - mythicassets
+    permission: mythicassets.admin
+
+permissions:
+  mythicassets.admin:
+    description: Allows administrative MythicAssets operations (apply, rollback, and command access)
+    default: op
+  mythicassets.validate:
+    description: Allows running /ma validate
+    default: op
+  mythicassets.build:
+    description: Allows running /ma build
+    default: op
+  mythicassets.give:
+    description: Allows running /ma give
+    default: op
+  mythicassets.inspect:
+    description: Allows running /ma inspect
+    default: op

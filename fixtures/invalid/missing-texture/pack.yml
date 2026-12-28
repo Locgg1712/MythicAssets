@@ -1,0 +1,7 @@
+schema: 1
+namespace: shadowmancer
+items:
+  orb:
+    material: BLAZE_ROD
+    name: "Orb of Shadowmancer"
+    texture: item/missing_orb

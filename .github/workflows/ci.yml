@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build, test, and verify plugin JAR
+        run: ./gradlew clean check --no-daemon
+
+      - name: Upload test reports even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            */build/reports/tests/
+            */build/test-results/**/TEST-*.xml
+          retention-days: 14
+
+      - name: Verify packaged JAR exists and has zero shaded Paper/ItemsAdder classes
+        run: |
+          JAR=$(ls paper/build/libs/MythicAssets-*.jar | head -n 1)
+          test -f "$JAR"
+          echo "Checking $JAR"
+          FORBIDDEN=$(unzip -Z1 "$JAR" | grep -cE '^(io/papermc/|org/bukkit/|dev/lone/)' || true)
+          echo "Forbidden shaded entries: $FORBIDDEN"
+          test "$FORBIDDEN" -eq 0
+          unzip -p "$JAR" plugin.yml | grep -q "name: MythicAssets"

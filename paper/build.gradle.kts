@@ -1,0 +1,104 @@
+import java.util.zip.ZipFile
+
+val paperApiVersion = providers.gradleProperty("paperApiVersion").orElse("26.3.build.277-stable").get()
+
+val localLibsPath = providers.gradleProperty("localLibsDir").orNull
+    ?: System.getenv("MYTHICASSETS_LOCAL_LIBS")
+val localLibsDir = if (localLibsPath != null) file(localLibsPath) else rootProject.file("local-libs")
+val localJars = if (localLibsDir.isDirectory) {
+    fileTree(localLibsDir) { include("*.jar") }
+} else {
+    files()
+}
+
+dependencies {
+    implementation(project(":core"))
+
+    compileOnly("io.papermc.paper:paper-api:$paperApiVersion")
+    compileOnly(localJars)
+
+    testImplementation("io.papermc.paper:paper-api:$paperApiVersion")
+    testImplementation(localJars)
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.processResources {
+    val props = mapOf("version" to project.version.toString())
+    inputs.properties(props)
+    filteringCharset = "UTF-8"
+    filesMatching("plugin.yml") {
+        expand(props)
+    }
+}
+
+tasks.test {
+    systemProperty("mythicassets.localLibsDir", localLibsDir.absolutePath)
+}
+
+tasks.jar {
+    archiveBaseName.set("MythicAssets")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from({
+        configurations.runtimeClasspath.get().map { file ->
+            if (file.isDirectory) file else zipTree(file)
+        }
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "module-info.class")
+    }
+}
+
+tasks.register("printLocalClasspath") {
+    group = "verification"
+    description = "Prints optional local JARs resolved onto compileClasspath and testCompileClasspath."
+    doLast {
+        println("localLibsDir: ${localLibsDir.absolutePath} (exists=${localLibsDir.isDirectory})")
+        val prefix = localLibsDir.canonicalPath
+        val compileHits = configurations.compileClasspath.get().files
+            .filter { it.canonicalPath.startsWith(prefix) }
+            .sortedBy { it.name }
+        val testCompileHits = configurations.testCompileClasspath.get().files
+            .filter { it.canonicalPath.startsWith(prefix) }
+            .sortedBy { it.name }
+        println("compileClasspath local JARs (${compileHits.size}):")
+        compileHits.forEach { println("  - ${it.absolutePath}") }
+        println("testCompileClasspath local JARs (${testCompileHits.size}):")
+        testCompileHits.forEach { println("  - ${it.absolutePath}") }
+    }
+}
+
+val verifyPluginJar = tasks.register("verifyPluginJar") {
+    group = "verification"
+    description = "Verifies packaged plugin JAR contains core/runtime classes and excludes Paper/ItemsAdder classes."
+    dependsOn(tasks.jar)
+    doLast {
+        val jarFile = tasks.jar.get().archiveFile.get().asFile
+        if (!jarFile.isFile) {
+            throw GradleException("Plugin JAR not found: ${jarFile.absolutePath}")
+        }
+        val requiredEntries = listOf(
+            "plugin.yml",
+            "dev/mythicassets/paper/MythicAssetsPlugin.class",
+            "dev/mythicassets/core/model/AssetId.class",
+            "org/yaml/snakeyaml/Yaml.class"
+        )
+        val forbiddenPrefixes = listOf("io/papermc/", "org/bukkit/", "dev/lone/")
+
+        ZipFile(jarFile).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toSet()
+            val missing = requiredEntries.filterNot { it in names }
+            if (missing.isNotEmpty()) {
+                throw GradleException("Plugin JAR missing required entries: $missing")
+            }
+            val forbidden = names.filter { name -> forbiddenPrefixes.any { name.startsWith(it) } }
+            if (forbidden.isNotEmpty()) {
+                throw GradleException("Plugin JAR contains forbidden shaded entries (${forbidden.size}): ${forbidden.take(10)}")
+            }
+            println("Verified plugin JAR: ${jarFile.name} (${names.size} entries, 0 forbidden shaded entries)")
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(verifyPluginJar)
+}
