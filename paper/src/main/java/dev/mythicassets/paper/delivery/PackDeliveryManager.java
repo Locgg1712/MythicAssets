@@ -26,10 +26,10 @@ public final class PackDeliveryManager implements Listener {
     public static final UUID PACK_UUID = UUID.nameUUIDFromBytes("mythicassets:pack".getBytes(StandardCharsets.UTF_8));
 
     private final HttpPackServer httpServer;
-    private final String publicBaseUrl;
-    private final boolean sendOnJoin;
-    private final boolean required;
-    private final String prompt;
+    private volatile String publicBaseUrl;
+    private volatile boolean sendOnJoin;
+    private volatile boolean required;
+    private volatile String prompt;
 
     private final Map<UUID, PlayerResourcePackStatusEvent.Status> statuses = new ConcurrentHashMap<>();
     private volatile String activeUrl;
@@ -44,6 +44,10 @@ public final class PackDeliveryManager implements Listener {
         String prompt
     ) {
         this.httpServer = httpServer;
+        updateConfig(publicBaseUrl, sendOnJoin, required, prompt);
+    }
+
+    public void updateConfig(String publicBaseUrl, boolean sendOnJoin, boolean required, String prompt) {
         this.publicBaseUrl = stripTrailingSlash(publicBaseUrl);
         this.sendOnJoin = sendOnJoin;
         this.required = required;

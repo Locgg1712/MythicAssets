@@ -10,11 +10,12 @@ softdepend:
   - MythicExpansion
   - MythicMobs
   - ItemsAdder
+  - PlaceholderAPI
 
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|build|apply|rollback|give|inspect|gui|emoji|hud|playsound|repair|status|import>
+    usage: /ma <validate|build|apply|rollback|reload|list|give|inspect|gui|emoji|hud|playsound|repair|status|import>
     aliases:
       - mythicassets
     permission: mythicassets.use

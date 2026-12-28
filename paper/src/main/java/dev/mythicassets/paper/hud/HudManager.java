@@ -1,19 +1,26 @@
 package dev.mythicassets.paper.hud;
 
 import dev.mythicassets.core.emoji.EmojiReplacer;
+import dev.mythicassets.core.emoji.HudBarRenderer;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.HudDefinition;
 import dev.mythicassets.paper.item.TextFormatter;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -21,9 +28,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * Renders ActionBar and BossBar custom HUDs with emoji glyphs and player placeholders.
+ * Renders ActionBar and BossBar custom HUDs with emoji glyphs, SpaceFont shifts,
+ * segmented icon bars, rich player placeholders, and optional reflection-only
+ * PlaceholderAPI integration. Cleans up per-player state on quit and stale bars on reload.
  */
-public final class HudManager {
+public final class HudManager implements Listener {
+
+    private static final long TICK_STEP = 5L;
 
     private final Plugin plugin;
     private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
@@ -31,8 +42,12 @@ public final class HudManager {
     private final Map<UUID, Set<String>> hiddenHuds = new ConcurrentHashMap<>();
     private final Map<UUID, Set<String>> shownHuds = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, BossBar>> bossBars = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastSentTick = new ConcurrentHashMap<>();
     private BukkitTask task;
     private long tickCounter = 0L;
+
+    private volatile boolean papiChecked = false;
+    private volatile Method papiSetPlaceholdersMethod = null;
 
     public HudManager(
         Plugin plugin,
@@ -46,7 +61,7 @@ public final class HudManager {
 
     public void start() {
         stop();
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 10L);
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, TICK_STEP);
     }
 
     public void stop() {
@@ -63,6 +78,7 @@ public final class HudManager {
             }
         }
         bossBars.clear();
+        lastSentTick.clear();
     }
 
     public void showHud(Player player, String hudId) {
@@ -73,6 +89,7 @@ public final class HudManager {
     public void hideHud(Player player, String hudId) {
         shownHuds.computeIfAbsent(player.getUniqueId(), k -> ConcurrentHashMap.newKeySet()).remove(hudId);
         hiddenHuds.computeIfAbsent(player.getUniqueId(), k -> ConcurrentHashMap.newKeySet()).add(hudId);
+        lastSentTick.remove(tickKey(player.getUniqueId(), hudId));
         Map<String, BossBar> playerBars = bossBars.get(player.getUniqueId());
         if (playerBars != null) {
             BossBar bar = playerBars.remove(hudId);
@@ -82,8 +99,46 @@ public final class HudManager {
         }
     }
 
+    public void onRegistryReload(AssetRegistrySnapshot snapshot) {
+        Map<String, HudDefinition> active = snapshot == null ? Map.of() : snapshot.huds();
+        for (Map.Entry<UUID, Map<String, BossBar>> entry : bossBars.entrySet()) {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            Iterator<Map.Entry<String, BossBar>> it = entry.getValue().entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, BossBar> barEntry = it.next();
+                HudDefinition def = active.get(barEntry.getKey());
+                if (def == null || def.type() != HudDefinition.HudType.BOSSBAR) {
+                    if (player != null) {
+                        player.hideBossBar(barEntry.getValue());
+                    }
+                    it.remove();
+                    lastSentTick.remove(tickKey(entry.getKey(), barEntry.getKey()));
+                }
+            }
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        UUID playerId = event.getPlayer().getUniqueId();
+        hiddenHuds.remove(playerId);
+        shownHuds.remove(playerId);
+        Map<String, BossBar> bars = bossBars.remove(playerId);
+        if (bars != null) {
+            for (BossBar bar : bars.values()) {
+                event.getPlayer().hideBossBar(bar);
+            }
+        }
+        String prefix = playerId + "|";
+        lastSentTick.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    public static boolean shouldRenderTick(long currentTick, Long lastTick, int updateTicks) {
+        return lastTick == null || (currentTick - lastTick) >= Math.max(1, updateTicks);
+    }
+
     private void tick() {
-        tickCounter += 10L;
+        tickCounter += TICK_STEP;
         AssetRegistrySnapshot snapshot = snapshotSupplier.get();
         if (snapshot == null || snapshot.huds().isEmpty()) {
             return;
@@ -92,21 +147,24 @@ public final class HudManager {
         EmojiReplacer emoji = emojiSupplier.get();
 
         for (Player player : Bukkit.getOnlinePlayers()) {
+            UUID playerId = player.getUniqueId();
             for (HudDefinition hud : snapshot.huds().values()) {
                 String id = hud.id().asString();
-                if (!isEnabledFor(player.getUniqueId(), hud)) {
+                if (!isEnabledFor(playerId, hud)) {
                     continue;
                 }
-                if (tickCounter % Math.max(10, hud.updateTicks()) != 0) {
+                String tk = tickKey(playerId, id);
+                if (!shouldRenderTick(tickCounter, lastSentTick.get(tk), hud.updateTicks())) {
                     continue;
                 }
+                lastSentTick.put(tk, tickCounter);
                 String rendered = applyPlaceholders(hud.template(), player, buildId);
                 Component comp = TextFormatter.format(rendered, emoji);
                 if (hud.type() == HudDefinition.HudType.ACTIONBAR) {
                     player.sendActionBar(comp);
                 } else {
                     BossBar bar = bossBars
-                        .computeIfAbsent(player.getUniqueId(), k -> new HashMap<>())
+                        .computeIfAbsent(playerId, k -> new HashMap<>())
                         .computeIfAbsent(id, k -> {
                             BossBar created = BossBar.bossBar(comp, 1.0f, parseColor(hud.bossBarColor()), parseOverlay(hud.bossBarOverlay()));
                             player.showBossBar(created);
@@ -131,15 +189,63 @@ public final class HudManager {
         return hud.enabledByDefault();
     }
 
-    private static String applyPlaceholders(String template, Player player, String buildId) {
+    private String applyPlaceholders(String template, Player player, String buildId) {
         AttributeInstance maxHpAttr = player.getAttribute(Attribute.MAX_HEALTH);
         double maxHp = maxHpAttr == null ? 20.0 : maxHpAttr.getValue();
-        return template
-            .replace("{hp}", String.valueOf((int) Math.ceil(player.getHealth())))
+        double hp = player.getHealth();
+        int food = player.getFoodLevel();
+        int level = player.getLevel();
+        float exp = player.getExp();
+        Location loc = player.getLocation();
+
+        String result = HudBarRenderer.renderBars(template, hp, maxHp, food, level, exp);
+        result = result
+            .replace("{player}", player.getName())
+            .replace("{world}", loc.getWorld() == null ? "unknown" : loc.getWorld().getName())
+            .replace("{x}", String.valueOf(loc.getBlockX()))
+            .replace("{y}", String.valueOf(loc.getBlockY()))
+            .replace("{z}", String.valueOf(loc.getBlockZ()))
+            .replace("{ping}", String.valueOf(player.getPing()))
+            .replace("{exp}", String.valueOf(Math.round(exp * 100f)))
+            .replace("{hp}", String.valueOf((int) Math.ceil(hp)))
             .replace("{max_hp}", String.valueOf((int) Math.ceil(maxHp)))
-            .replace("{food}", String.valueOf(player.getFoodLevel()))
-            .replace("{level}", String.valueOf(player.getLevel()))
+            .replace("{food}", String.valueOf(food))
+            .replace("{level}", String.valueOf(level))
             .replace("{build}", buildId);
+
+        return applyPlaceholderApiIfAvailable(player, result);
+    }
+
+    private String applyPlaceholderApiIfAvailable(Player player, String input) {
+        if (input == null || input.indexOf('%') < 0) {
+            return input;
+        }
+        if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            return input;
+        }
+        if (!papiChecked) {
+            papiChecked = true;
+            try {
+                Class<?> papi = Class.forName("me.clip.placeholderapi.PlaceholderAPI");
+                papiSetPlaceholdersMethod = papi.getMethod("setPlaceholders", Player.class, String.class);
+            } catch (Throwable ignored) {
+                papiSetPlaceholdersMethod = null;
+            }
+        }
+        Method method = papiSetPlaceholdersMethod;
+        if (method == null) {
+            return input;
+        }
+        try {
+            Object out = method.invoke(null, player, input);
+            return out instanceof String s ? s : input;
+        } catch (Throwable ignored) {
+            return input;
+        }
+    }
+
+    private static String tickKey(UUID playerId, String hudId) {
+        return playerId + "|" + hudId;
     }
 
     private static BossBar.Color parseColor(String name) {

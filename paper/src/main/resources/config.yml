@@ -21,3 +21,7 @@ zip-limits:
   max-total-mb: 256
   max-single-mb: 32
   max-compression-ratio: 100.0
+
+crafting:
+  # Block MythicAssets custom items from being consumed as ingredients in vanilla recipes
+  allow-custom-items-in-vanilla-recipes: false

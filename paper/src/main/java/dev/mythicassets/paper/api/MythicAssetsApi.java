@@ -52,6 +52,31 @@ public interface MythicAssetsApi {
      */
     Collection<AssetId> listItemIds();
 
+    /**
+     * Returns the custom block ID placed at the given block, if any.
+     */
+    Optional<AssetId> getCustomBlockAt(org.bukkit.block.Block block);
+
+    /**
+     * Places a registered custom block at the given location.
+     */
+    boolean placeCustomBlock(org.bukkit.Location location, AssetId blockId);
+
+    /**
+     * Breaks a custom block at the given location, optionally dropping its item.
+     */
+    boolean breakCustomBlock(org.bukkit.Location location, boolean drop);
+
+    /**
+     * Returns the furniture ID associated with the given hitbox entity, if any.
+     */
+    Optional<AssetId> getFurnitureId(org.bukkit.entity.Entity entity);
+
+    /**
+     * Returns the SpaceFont glyph string corresponding to a signed pixel offset.
+     */
+    String pixelSpace(int pixels);
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

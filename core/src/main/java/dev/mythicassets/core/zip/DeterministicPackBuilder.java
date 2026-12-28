@@ -311,10 +311,10 @@ public final class DeterministicPackBuilder {
             putEntry(files, fileSources, lowerCasePaths, sEntry.getKey(), sEntry.getValue(), "generated:sounds", issues);
         }
 
-        // Emit font/default.json (only if any font_images exist)
+        // Emit font/default.json (when font_images or huds exist; keeps minimal packs free of extra entries)
         Map<String, String> assignedGlyphs = Map.of();
-        if (!fontList.isEmpty()) {
-            FontJsonGenerator.FontBuildOutput fontOut = FontJsonGenerator.generate(fontList, issues);
+        if (!fontList.isEmpty() || !allHuds.isEmpty()) {
+            FontJsonGenerator.FontBuildOutput fontOut = FontJsonGenerator.generate(fontList, issues, true);
             assignedGlyphs = fontOut.assignedGlyphs();
             if (fontOut.fontJsonBytes() != null) {
                 putEntry(files, fileSources, lowerCasePaths, "assets/minecraft/font/default.json",

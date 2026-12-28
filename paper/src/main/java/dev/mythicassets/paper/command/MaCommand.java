@@ -39,8 +39,12 @@ import java.util.Optional;
 public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
-        "validate", "build", "apply", "rollback", "give", "inspect",
+        "validate", "build", "apply", "rollback", "reload", "list", "give", "inspect",
         "gui", "emoji", "hud", "playsound", "repair", "status", "import"
+    );
+
+    private static final List<String> LIST_CATEGORIES = List.of(
+        "items", "blocks", "furniture", "fonts", "huds", "sounds", "recipes", "builds"
     );
 
     private final MythicAssetsPlugin plugin;
@@ -62,6 +66,8 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "build" -> handleBuild(sender);
             case "apply" -> handleApply(sender, args);
             case "rollback" -> handleRollback(sender);
+            case "reload" -> handleReload(sender);
+            case "list" -> handleList(sender, args);
             case "give" -> handleGive(sender, args);
             case "inspect" -> handleInspect(sender);
             case "gui" -> handleGui(sender, args);
@@ -226,6 +232,51 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleReload(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        try {
+            String summary = plugin.reloadPluginConfig();
+            sender.sendMessage("[MythicAssets] Đã nạp lại cấu hình (" + summary + ").");
+        } catch (Exception ex) {
+            sender.sendMessage("[MythicAssets] Nạp lại thất bại: " + ex.getMessage());
+        }
+        return true;
+    }
+
+    private boolean handleList(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.inspect")) {
+            return true;
+        }
+        String category = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "items";
+        AssetRegistrySnapshot snap = plugin.getActiveSnapshot();
+        List<String> entries = switch (category) {
+            case "items" -> new ArrayList<>(snap.items().keySet());
+            case "blocks" -> new ArrayList<>(snap.blocks().keySet());
+            case "furniture" -> new ArrayList<>(snap.furniture().keySet());
+            case "fonts" -> new ArrayList<>(snap.fontImages().keySet());
+            case "huds" -> new ArrayList<>(snap.huds().keySet());
+            case "sounds" -> new ArrayList<>(snap.sounds().keySet());
+            case "recipes" -> new ArrayList<>(snap.recipes().keySet());
+            case "builds" -> plugin.getBuildStore().listBuildIds();
+            default -> null;
+        };
+        if (entries == null) {
+            sender.sendMessage("Cú pháp: /ma list <" + String.join("|", LIST_CATEGORIES) + ">");
+            return true;
+        }
+        if (entries.isEmpty()) {
+            sender.sendMessage("[MythicAssets] " + category + ": (trống)");
+            return true;
+        }
+        int limit = Math.min(30, entries.size());
+        String body = String.join(", ", entries.subList(0, limit));
+        String suffix = entries.size() > limit ? " ... (+" + (entries.size() - limit) + ")" : "";
+        sender.sendMessage("[MythicAssets] " + category + " (" + entries.size() + "): " + body + suffix);
+        return true;
+    }
+
     private boolean handleInspect(CommandSender sender) {
         if (!checkPerm(sender, "mythicassets.inspect")) {
             return true;
@@ -236,22 +287,44 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         ItemStack hand = player.getInventory().getItemInMainHand();
         Optional<AssetId> idOpt = plugin.getItemFactory().identify(hand);
-        if (idOpt.isEmpty()) {
-            sender.sendMessage("[MythicAssets] Vật phẩm trên tay không phải item MythicAssets (" + hand.getType() + ").");
+        if (idOpt.isPresent()) {
+            AssetId id = idOpt.get();
+            ItemMeta meta = hand.getItemMeta();
+            String modelStr = (meta != null && meta.hasItemModel() && meta.getItemModel() != null)
+                ? meta.getItemModel().asString() : "none";
+            String durStr = (meta instanceof Damageable dmg && dmg.hasMaxDamage())
+                ? (dmg.getMaxDamage() - dmg.getDamage()) + "/" + dmg.getMaxDamage() : "vanilla";
+            ItemDefinition activeDef = plugin.getActiveSnapshot().findItem(id);
+            sender.sendMessage("[MythicAssets] Item ID=" + id.asString()
+                + " | model=" + modelStr
+                + " | dur=" + durStr
+                + " | registry=" + (activeDef != null ? "active" : "missing")
+                + " | build=" + plugin.activeBuildId().orElse("none"));
             return true;
         }
-        AssetId id = idOpt.get();
-        ItemMeta meta = hand.getItemMeta();
-        String modelStr = (meta != null && meta.hasItemModel() && meta.getItemModel() != null)
-            ? meta.getItemModel().asString() : "none";
-        String durStr = (meta instanceof Damageable dmg && dmg.hasMaxDamage())
-            ? (dmg.getMaxDamage() - dmg.getDamage()) + "/" + dmg.getMaxDamage() : "vanilla";
-        ItemDefinition activeDef = plugin.getActiveSnapshot().findItem(id);
-        sender.sendMessage("[MythicAssets] ID=" + id.asString()
-            + " | model=" + modelStr
-            + " | dur=" + durStr
-            + " | registry=" + (activeDef != null ? "active" : "missing")
-            + " | build=" + plugin.activeBuildId().orElse("none"));
+
+        // Ray-trace furniture entity or custom block when main hand is not a MythicAssets item
+        org.bukkit.entity.Entity targetEntity = player.getTargetEntity(5);
+        if (targetEntity != null && plugin.getFurnitureManager() != null) {
+            Optional<AssetId> furnOpt = plugin.getFurnitureManager().getFurnitureId(targetEntity);
+            if (furnOpt.isPresent()) {
+                sender.sendMessage("[MythicAssets] Furniture ID=" + furnOpt.get().asString()
+                    + " | build=" + plugin.activeBuildId().orElse("none"));
+                return true;
+            }
+        }
+        org.bukkit.block.Block targetBlock = player.getTargetBlockExact(5);
+        if (targetBlock != null && plugin.getCustomBlockManager() != null) {
+            Optional<AssetId> blkOpt = plugin.getCustomBlockManager().getCustomBlockId(targetBlock);
+            if (blkOpt.isPresent()) {
+                sender.sendMessage("[MythicAssets] Block ID=" + blkOpt.get().asString()
+                    + " | base=" + targetBlock.getType()
+                    + " | build=" + plugin.activeBuildId().orElse("none"));
+                return true;
+            }
+        }
+
+        sender.sendMessage("[MythicAssets] Vật phẩm trên tay không phải item MythicAssets (" + hand.getType() + ").");
         return true;
     }
 
@@ -426,6 +499,19 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         String sub = args[0].toLowerCase(Locale.ROOT);
         if (args.length == 2 && "apply".equals(sub)) {
             return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(args[1])).toList();
+        }
+        if (args.length == 2 && "list".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return LIST_CATEGORIES.stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "gui".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return plugin.getActiveSnapshot().items().values().stream()
+                .map(i -> i.id().namespace())
+                .distinct()
+                .filter(ns -> ns.toLowerCase(Locale.ROOT).startsWith(prefix))
+                .sorted()
+                .toList();
         }
         if (args.length == 2 && "give".equals(sub)) {
             return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();

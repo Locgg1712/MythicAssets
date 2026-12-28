@@ -38,21 +38,41 @@ public final class EmojiReplacer {
     }
 
     public String replace(String input) {
-        if (input == null || input.isEmpty() || byFullId.isEmpty() || input.indexOf(':') < 0) {
+        if (input == null || input.isEmpty() || input.indexOf(':') < 0) {
             return input;
         }
         Matcher matcher = SHORTCODE_PATTERN.matcher(input);
         StringBuilder sb = new StringBuilder(input.length());
         while (matcher.find()) {
             String token = matcher.group(1);
-            String glyph = token.contains(":") ? byFullId.get(token) : uniqueByShortName.get(token);
-            if (glyph != null) {
-                matcher.appendReplacement(sb, Matcher.quoteReplacement(glyph));
+            String replacement = resolveSpaceShortcode(token);
+            if (replacement == null && !byFullId.isEmpty()) {
+                replacement = token.contains(":") ? byFullId.get(token) : uniqueByShortName.get(token);
+            }
+            if (replacement != null) {
+                matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
             } else {
                 matcher.appendReplacement(sb, Matcher.quoteReplacement(matcher.group(0)));
             }
         }
         matcher.appendTail(sb);
         return sb.toString();
+    }
+
+    private static String resolveSpaceShortcode(String token) {
+        String numPart = null;
+        if (token.startsWith("space_")) {
+            numPart = token.substring("space_".length());
+        } else if (token.startsWith("offset_")) {
+            numPart = token.substring("offset_".length());
+        }
+        if (numPart == null || numPart.isEmpty()) {
+            return null;
+        }
+        try {
+            return SpaceFont.shift(Integer.parseInt(numPart));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 }

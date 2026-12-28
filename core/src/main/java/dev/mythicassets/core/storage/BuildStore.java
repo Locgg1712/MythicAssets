@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 /**
@@ -41,7 +41,7 @@ public final class BuildStore {
     }
 
     private final Path buildsDir;
-    private final ReentrantLock buildLock = new ReentrantLock();
+    private final AtomicBoolean buildRunning = new AtomicBoolean(false);
 
     public BuildStore(Path buildsDir) {
         this.buildsDir = buildsDir;
@@ -52,13 +52,11 @@ public final class BuildStore {
     }
 
     public boolean tryLockBuild() {
-        return buildLock.tryLock();
+        return buildRunning.compareAndSet(false, true);
     }
 
     public void unlockBuild() {
-        if (buildLock.isHeldByCurrentThread()) {
-            buildLock.unlock();
-        }
+        buildRunning.set(false);
     }
 
     public String nextBuildId() {

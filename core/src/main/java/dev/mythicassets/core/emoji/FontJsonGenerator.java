@@ -23,7 +23,7 @@ import java.util.Set;
 public final class FontJsonGenerator {
 
     private static final int PUA_START = 0xE000;
-    private static final int PUA_END = 0xF8FF;
+    private static final int PUA_END = 0xF7FF;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     public record FontBuildOutput(byte[] fontJsonBytes, Map<String, String> assignedGlyphs) {
@@ -33,7 +33,15 @@ public final class FontJsonGenerator {
     }
 
     public static FontBuildOutput generate(List<FontImageDefinition> definitions, List<ValidationIssue> issues) {
-        if (definitions.isEmpty()) {
+        return generate(definitions, issues, !definitions.isEmpty());
+    }
+
+    public static FontBuildOutput generate(
+        List<FontImageDefinition> definitions,
+        List<ValidationIssue> issues,
+        boolean includeSpaceProvider
+    ) {
+        if (definitions.isEmpty() && !includeSpaceProvider) {
             return new FontBuildOutput(null, Map.of());
         }
 
@@ -68,7 +76,7 @@ public final class FontJsonGenerator {
                 if (nextCodePoint > PUA_END) {
                     issues.add(ValidationIssue.error(
                         ErrorCodes.E_FONT_CONFLICT, def.sourceFile(), "font_images." + def.id().path(),
-                        "Hết mã ký tự Private Use Area (U+E000..U+F8FF)."
+                        "Hết mã ký tự Private Use Area (U+E000..U+F7FF)."
                     ));
                     break;
                 }
@@ -86,6 +94,10 @@ public final class FontJsonGenerator {
             chars.add(glyph);
             provider.add("chars", chars);
             providers.add(provider);
+        }
+
+        if (includeSpaceProvider) {
+            providers.add(SpaceFont.buildSpaceProviderJson());
         }
 
         JsonObject root = new JsonObject();

@@ -13,13 +13,14 @@ Standalone **Paper 26.3 / JDK 25** custom-assets plugin providing deterministic 
 | Custom durability, glow, dye, enchantments, attributes, food | Yes |
 | Declarative item behaviors (`RIGHT_CLICK`, `LEFT_CLICK`, `EAT`, `HIT`) with cooldowns | Yes |
 | Custom Armor (vanilla `equipment` JSON + `EquippableComponent`) | Yes (no core shaders required) |
-| Font images / Emojis (deterministic PUA `U+E000..`, `:emoji:` chat/text) | Yes |
-| Custom HUDs (`ACTIONBAR` & Adventure `BossBar` with placeholders) | Yes |
+| Font images / Emojis (deterministic PUA `U+E000..U+F7FF`, `:emoji:` chat/text) | Yes |
+| Negative/positive pixel shift font (`SpaceFont` `U+F801..U+F82D`, `:space_<N>:`) | Yes |
+| Custom HUDs (`ACTIONBAR` & Adventure `BossBar`, `{bar:...}` icon bars, rich placeholders + PlaceholderAPI soft-hook) | Yes |
 | Custom Sounds (`sounds.json` merger preserving underscores + `/ma playsound`) | Yes |
-| Custom Blocks (`ItemDisplay` + chunk PDC persistence + drop/explosion/piston guards) | Yes |
-| Custom Furniture (`ItemDisplay` + `Interaction` hitbox + rotation + sittable + light) | Yes |
-| Custom Recipes (Shaped, Shapeless, Furnace, Blasting, Smoking, Stonecutting, Smithing) | Yes (PDC ingredient check) |
-| In-game paginated Browser & Recipe Preview GUI (`/ma gui`) | Yes |
+| Custom Blocks (`ItemDisplay` + chunk PDC, non-block placement, Survival `BARRIER` hardness breaking, light levels, cancellable events) | Yes |
+| Custom Furniture (`ItemDisplay` + `Interaction` hitbox, 8-way rotation, occupied-seat guard, orphan seat cleanup, cancellable events) | Yes |
+| Custom Recipes (all 7 types, PDC-native `RecipeChoice.predicateChoice`, vanilla-recipe spoof protection) | Yes |
+| In-game paginated Browser & full 7-type Recipe Preview GUI (`/ma gui`, left/right/shift-left click, Back) | Yes |
 | Deterministic ZIP Builder (sorted entries, fixed timestamp, SHA-256/SHA-1) | Yes (`5,000` items in `~0.56s`) |
 | Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict guards) | Yes |
 | Atomic Versioned Build Store + Rollback | Yes |
@@ -35,9 +36,11 @@ Standalone **Paper 26.3 / JDK 25** custom-assets plugin providing deterministic 
 | `/ma build` | `mythicassets.build` (`op`) | Async single-flight deterministic build |
 | `/ma apply <build>` | `mythicassets.admin` (`op`) | Verify SHA-256, activate build, reload recipes/HUDs, broadcast HTTP pack |
 | `/ma rollback` | `mythicassets.admin` (`op`) | Restore previous valid build and re-push pack |
+| `/ma reload` | `mythicassets.admin` (`op`) | Reload `config.yml`, crafting rules, HTTP delivery, and active build in-place |
+| `/ma list [category]` | `mythicassets.inspect` (`op`) | List `items`, `blocks`, `furniture`, `fonts`, `huds`, `sounds`, `recipes`, or `builds` |
 | `/ma give <player> <id> [amount]` | `mythicassets.give` (`op`) | Grant item with full-inventory fit guard (no partial grants) |
-| `/ma inspect` | `mythicassets.inspect` (`op`) | Show PDC ID, model key, durability, and active build status |
-| `/ma gui [namespace]` | `mythicassets.gui` (`op`) | Open paginated asset browser / recipe preview |
+| `/ma inspect` | `mythicassets.inspect` (`op`) | Inspect held item, or ray-trace looked-at custom furniture / block |
+| `/ma gui [namespace]` | `mythicassets.gui` (`op`) | Open paginated asset browser / 7-type recipe preview |
 | `/ma emoji [filter]` | `mythicassets.emoji` (`op`) | List assigned emoji glyphs |
 | `/ma hud <list\|show\|hide> [id]` | `mythicassets.hud` (`op`) | Toggle ActionBar/BossBar HUDs |
 | `/ma playsound <id> [player] [vol] [pitch]` | `mythicassets.playsound` (`op`) | Play custom sound event |
@@ -47,8 +50,8 @@ Standalone **Paper 26.3 / JDK 25** custom-assets plugin providing deterministic 
 
 ## Architecture
 
-- `core/` — 100% Bukkit/Paper-free validation, YAML loader, deterministic ZIP builder, safe ZIP reader/merger, font/emoji engine, sound merger, atomic `BuildStore`, and ItemsAdder importer.
-- `paper/` — Paper 26.3 runtime, public `MythicAssetsApi` (`ServicesManager`), `MythicAssetsRegistryReloadEvent`, item factory, recipes, behaviors, custom blocks, furniture, HUDs, emoji chat, GUI browser, embedded HTTP server, reflection-only ItemsAdder bridge, and `/ma` CLI.
+- `core/` — 100% Bukkit/Paper-free validation, YAML loader, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/SpaceFont/HUD-bar engine, sound merger, atomic `BuildStore`, and ItemsAdder importer.
+- `paper/` — Paper 26.3 runtime, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, PDC-native recipes with vanilla-spoof guard, behaviors, custom blocks, furniture, HUDs (+ PlaceholderAPI soft-hook), emoji chat, 7-type GUI browser, embedded HTTP server, reflection-only ItemsAdder bridge, and `/ma` CLI.
 - `fixtures/` — Minimal C01 fixture (`shadowmancer`) and full showcase fixture (`shadowmancer_full`).
 - `docs/` — [Plan](docs/plan.md), [Schema v1](docs/schema.md), [Error Codes](docs/errors.md), [ItemsAdder Migration](docs/migration-itemsadder.md), [Release Checklist](docs/release.md).
 

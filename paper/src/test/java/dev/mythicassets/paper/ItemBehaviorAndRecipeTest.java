@@ -67,4 +67,25 @@ class ItemBehaviorAndRecipeTest {
             stack -> stack == realOrb ? Optional.of(AssetId.parse("shadowmancer:orb")) : Optional.empty()
         ));
     }
+
+    @Test
+    void blocksCustomItemsInVanillaRecipesUnlessAllowed() {
+        ItemStack customItem = mock(ItemStack.class);
+        when(customItem.isEmpty()).thenReturn(false);
+
+        ItemStack vanillaItem = mock(ItemStack.class);
+        when(vanillaItem.isEmpty()).thenReturn(false);
+
+        java.util.function.Function<ItemStack, Optional<AssetId>> identifier =
+            stack -> stack == customItem ? Optional.of(AssetId.parse("shadowmancer:orb")) : Optional.empty();
+
+        // Custom item in vanilla recipe with allowInVanilla=false -> blocked
+        assertTrue(RecipeManager.shouldBlockVanillaCraft(false, false, new ItemStack[] {customItem, vanillaItem}, identifier));
+        // Custom item in vanilla recipe with allowInVanilla=true -> allowed
+        assertFalse(RecipeManager.shouldBlockVanillaCraft(false, true, new ItemStack[] {customItem, vanillaItem}, identifier));
+        // Pure vanilla items in vanilla recipe -> allowed
+        assertFalse(RecipeManager.shouldBlockVanillaCraft(false, false, new ItemStack[] {vanillaItem}, identifier));
+        // Custom item in custom recipe -> not blocked by vanilla guard
+        assertFalse(RecipeManager.shouldBlockVanillaCraft(true, false, new ItemStack[] {customItem}, identifier));
+    }
 }

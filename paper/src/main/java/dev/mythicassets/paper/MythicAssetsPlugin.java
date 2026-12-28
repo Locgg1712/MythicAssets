@@ -59,6 +59,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private PaperItemFactory itemFactory;
     private RecipeManager recipeManager;
     private HudManager hudManager;
+    private CustomBlockManager customBlockManager;
     private FurnitureManager furnitureManager;
     private AssetBrowserGui browserGui;
     private HttpPackServer httpServer;
@@ -88,7 +89,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.itemsAdderBridge = new ItemsAdderBridge();
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
 
@@ -114,8 +117,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(recipeManager, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer), this);
-        pm.registerEvents(new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer), this);
+        pm.registerEvents(customBlockManager, this);
         pm.registerEvents(furnitureManager, this);
+        pm.registerEvents(hudManager, this);
         pm.registerEvents(new EmojiChatListener(this::getEmojiReplacer), this);
         pm.registerEvents(browserGui, this);
         pm.registerEvents(deliveryManager, this);
@@ -159,6 +163,38 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         Bukkit.getServicesManager().unregister(MythicAssetsApi.class, this);
     }
 
+    public String reloadPluginConfig() {
+        reloadConfig();
+        boolean allowInVanilla = getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false);
+        recipeManager.setAllowCustomInVanilla(allowInVanilla);
+
+        boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
+        String publicUrl = getConfig().getString("delivery.public-base-url", "");
+        boolean sendOnJoin = getConfig().getBoolean("delivery.send-on-join", true);
+        boolean required = getConfig().getBoolean("delivery.required", false);
+        String prompt = getConfig().getString("delivery.prompt", "MythicAssets Resource Pack");
+
+        deliveryManager.updateConfig(publicUrl, sendOnJoin, required, prompt);
+        String httpState;
+        if (deliveryEnabled && !httpServer.isRunning()) {
+            try {
+                httpServer.start();
+                httpState = "STARTED:" + httpServer.getPort();
+            } catch (IOException ex) {
+                getLogger().warning("Failed to start HTTP pack server on reload: " + ex.getMessage());
+                httpState = "FAILED";
+            }
+        } else if (!deliveryEnabled && httpServer.isRunning()) {
+            httpServer.stop();
+            httpState = "STOPPED";
+        } else {
+            httpState = httpServer.isRunning() ? "RUNNING:" + httpServer.getPort() : "OFF";
+        }
+
+        buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
+        return "allowCustomInVanilla=" + allowInVanilla + ", http=" + httpState + ", activeBuild=" + activeBuildId();
+    }
+
     public void activateBuildOnMainThread(BuildStore.StoredBuild build) {
         String prev = this.activeBuildId;
         this.activeSnapshot = build.snapshot();
@@ -166,6 +202,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.activeBuildId = build.buildId();
 
         recipeManager.reloadRecipes();
+        hudManager.onRegistryReload(build.snapshot());
 
         if (httpServer.isRunning()) {
             try {
@@ -275,6 +312,31 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return activeSnapshot.items().values().stream().map(ItemDefinition::id).toList();
     }
 
+    @Override
+    public Optional<AssetId> getCustomBlockAt(org.bukkit.block.Block block) {
+        return customBlockManager == null ? Optional.empty() : customBlockManager.getCustomBlockId(block);
+    }
+
+    @Override
+    public boolean placeCustomBlock(org.bukkit.Location location, AssetId blockId) {
+        return customBlockManager != null && customBlockManager.placeCustomBlock(location, blockId);
+    }
+
+    @Override
+    public boolean breakCustomBlock(org.bukkit.Location location, boolean drop) {
+        return customBlockManager != null && customBlockManager.breakCustomBlock(location, drop);
+    }
+
+    @Override
+    public Optional<AssetId> getFurnitureId(org.bukkit.entity.Entity entity) {
+        return furnitureManager == null ? Optional.empty() : furnitureManager.getFurnitureId(entity);
+    }
+
+    @Override
+    public String pixelSpace(int pixels) {
+        return dev.mythicassets.core.emoji.SpaceFont.shift(pixels);
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -295,6 +357,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public PaperItemFactory getItemFactory() {
         return itemFactory;
+    }
+
+    public CustomBlockManager getCustomBlockManager() {
+        return customBlockManager;
+    }
+
+    public FurnitureManager getFurnitureManager() {
+        return furnitureManager;
     }
 
     public AssetRegistrySnapshot getActiveSnapshot() {

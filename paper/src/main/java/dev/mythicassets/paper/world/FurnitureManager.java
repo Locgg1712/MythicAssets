@@ -4,8 +4,11 @@ import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.FurnitureDefinition;
+import dev.mythicassets.paper.api.event.FurnitureBreakEvent;
+import dev.mythicassets.paper.api.event.FurniturePlaceEvent;
 import dev.mythicassets.paper.item.PaperItemFactory;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -25,6 +28,7 @@ import org.bukkit.event.entity.EntityDismountEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -42,7 +46,8 @@ import java.util.function.Supplier;
 
 /**
  * Display-backed custom furniture manager using {@link ItemDisplay} + {@link Interaction}
- * hitbox entities with 8-way rotation, optional seating, solid barrier, light block, and restart persistence.
+ * hitbox entities with 8-way rotation, optional seating with occupied guard, solid barrier,
+ * light block, orphan seat cleanup, cancellable API events, and restart persistence.
  */
 public final class FurnitureManager implements Listener {
 
@@ -54,6 +59,8 @@ public final class FurnitureManager implements Listener {
     private final NamespacedKey displayUuidKey;
     private final NamespacedKey seatMarkerKey;
     private final Map<UUID, UUID> activeSeatsByPlayer = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> activeSeatByFurniture = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> seatToFurniture = new ConcurrentHashMap<>();
 
     public FurnitureManager(
         Plugin plugin,
@@ -99,6 +106,12 @@ public final class FurnitureManager implements Listener {
         baseLoc.setYaw(yaw);
         baseLoc.setPitch(0f);
 
+        FurniturePlaceEvent placeEvent = new FurniturePlaceEvent(player, baseLoc, def.id());
+        Bukkit.getPluginManager().callEvent(placeEvent);
+        if (placeEvent.isCancelled()) {
+            return;
+        }
+
         ItemStack displayItem = itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1).orElse(null);
         if (displayItem == null) {
             return;
@@ -132,7 +145,7 @@ public final class FurnitureManager implements Listener {
         } else if (def.lightLevel() > 0) {
             targetBlock.setType(Material.LIGHT, false);
             if (targetBlock.getBlockData() instanceof Light lightData) {
-                lightData.setLevel(def.lightLevel());
+                lightData.setLevel(Math.clamp(def.lightLevel(), 0, 15));
                 targetBlock.setBlockData(lightData, false);
             }
         }
@@ -140,7 +153,7 @@ public final class FurnitureManager implements Listener {
         if (def.placeSound() != null && !def.placeSound().isBlank()) {
             targetBlock.getWorld().playSound(baseLoc, def.placeSound(), SoundCategory.BLOCKS, 1.0f, 1.0f);
         }
-        if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && hand != null) {
+        if (player.getGameMode() != GameMode.CREATIVE && hand != null) {
             hand.setAmount(hand.getAmount() - 1);
         }
     }
@@ -163,6 +176,20 @@ public final class FurnitureManager implements Listener {
             return;
         }
         event.setCancelled(true);
+        UUID hitboxId = hitbox.getUniqueId();
+        UUID existingSeatId = activeSeatByFurniture.get(hitboxId);
+        if (existingSeatId != null) {
+            Entity existingSeat = Bukkit.getEntity(existingSeatId);
+            if (existingSeat != null && !existingSeat.getPassengers().isEmpty()) {
+                return;
+            }
+            if (existingSeat != null) {
+                existingSeat.remove();
+            }
+            activeSeatByFurniture.remove(hitboxId);
+            seatToFurniture.remove(existingSeatId);
+        }
+
         Player player = event.getPlayer();
         removePlayerSeat(player.getUniqueId());
 
@@ -177,6 +204,8 @@ public final class FurnitureManager implements Listener {
         });
         seat.addPassenger(player);
         activeSeatsByPlayer.put(player.getUniqueId(), seat.getUniqueId());
+        activeSeatByFurniture.put(hitboxId, seat.getUniqueId());
+        seatToFurniture.put(seat.getUniqueId(), hitboxId);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -184,12 +213,92 @@ public final class FurnitureManager implements Listener {
         if (!(event.getEntity() instanceof Interaction hitbox)) {
             return;
         }
-        PersistentDataContainer pdc = hitbox.getPersistentDataContainer();
-        String furnId = pdc.get(furnitureIdKey, PersistentDataType.STRING);
+        String furnId = hitbox.getPersistentDataContainer().get(furnitureIdKey, PersistentDataType.STRING);
         if (furnId == null) {
             return;
         }
         event.setCancelled(true);
+        if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        AssetId parsedId;
+        try {
+            parsedId = AssetId.parse(furnId);
+        } catch (IllegalArgumentException ex) {
+            return;
+        }
+        boolean defaultDrop = player.getGameMode() != GameMode.CREATIVE;
+        FurnitureBreakEvent breakEvent = new FurnitureBreakEvent(player, hitbox.getLocation(), parsedId, defaultDrop);
+        Bukkit.getPluginManager().callEvent(breakEvent);
+        if (breakEvent.isCancelled()) {
+            return;
+        }
+        removeFurniture(hitbox, breakEvent.isDropItems());
+    }
+
+    @EventHandler
+    public void onDismount(EntityDismountEvent event) {
+        if (event.getEntity() instanceof Player player) {
+            removePlayerSeat(player.getUniqueId());
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        removePlayerSeat(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler
+    public void onChunkLoad(ChunkLoadEvent event) {
+        for (Entity entity : event.getChunk().getEntities()) {
+            if (entity instanceof ArmorStand stand
+                && stand.getPersistentDataContainer().has(seatMarkerKey, PersistentDataType.BYTE)
+                && stand.getPassengers().isEmpty()) {
+                UUID seatId = stand.getUniqueId();
+                UUID furnId = seatToFurniture.remove(seatId);
+                if (furnId != null) {
+                    activeSeatByFurniture.remove(furnId, seatId);
+                }
+                stand.remove();
+            }
+        }
+    }
+
+    public Optional<AssetId> getFurnitureId(Entity entity) {
+        if (!(entity instanceof Interaction hitbox)) {
+            return Optional.empty();
+        }
+        String furnId = hitbox.getPersistentDataContainer().get(furnitureIdKey, PersistentDataType.STRING);
+        if (furnId == null || furnId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(AssetId.parse(furnId));
+        } catch (IllegalArgumentException ex) {
+            return Optional.empty();
+        }
+    }
+
+    public boolean removeFurniture(Entity entity, boolean drop) {
+        if (!(entity instanceof Interaction hitbox)) {
+            return false;
+        }
+        PersistentDataContainer pdc = hitbox.getPersistentDataContainer();
+        String furnId = pdc.get(furnitureIdKey, PersistentDataType.STRING);
+        if (furnId == null) {
+            return false;
+        }
+
+        UUID hitboxId = hitbox.getUniqueId();
+        UUID seatId = activeSeatByFurniture.remove(hitboxId);
+        if (seatId != null) {
+            seatToFurniture.remove(seatId);
+            activeSeatsByPlayer.values().removeIf(seatId::equals);
+            Entity seat = Bukkit.getEntity(seatId);
+            if (seat != null) {
+                seat.remove();
+            }
+        }
 
         String displayUuid = pdc.get(displayUuidKey, PersistentDataType.STRING);
         if (displayUuid != null) {
@@ -211,28 +320,19 @@ public final class FurnitureManager implements Listener {
 
         AssetRegistrySnapshot snapshot = snapshotSupplier.get();
         if (snapshot == null) {
-            return;
+            return true;
         }
         FurnitureDefinition def = snapshot.furniture().get(furnId);
         if (def != null) {
             if (def.breakSound() != null && !def.breakSound().isBlank()) {
                 loc.getWorld().playSound(loc, def.breakSound(), SoundCategory.BLOCKS, 1.0f, 1.0f);
             }
-            itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1)
-                .ifPresent(drop -> loc.getWorld().dropItemNaturally(loc, drop));
+            if (drop) {
+                itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1)
+                    .ifPresent(stack -> loc.getWorld().dropItemNaturally(loc, stack));
+            }
         }
-    }
-
-    @EventHandler
-    public void onDismount(EntityDismountEvent event) {
-        if (event.getEntity() instanceof Player player) {
-            removePlayerSeat(player.getUniqueId());
-        }
-    }
-
-    @EventHandler
-    public void onQuit(PlayerQuitEvent event) {
-        removePlayerSeat(event.getPlayer().getUniqueId());
+        return true;
     }
 
     public void cleanupAllSeats() {
@@ -243,11 +343,17 @@ public final class FurnitureManager implements Listener {
             }
         }
         activeSeatsByPlayer.clear();
+        activeSeatByFurniture.clear();
+        seatToFurniture.clear();
     }
 
     private void removePlayerSeat(UUID playerId) {
         UUID seatId = activeSeatsByPlayer.remove(playerId);
         if (seatId != null) {
+            UUID furnId = seatToFurniture.remove(seatId);
+            if (furnId != null) {
+                activeSeatByFurniture.remove(furnId, seatId);
+            }
             Entity seat = Bukkit.getEntity(seatId);
             if (seat != null) {
                 seat.remove();

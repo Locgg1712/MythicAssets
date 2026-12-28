@@ -45,6 +45,7 @@ public final class RecipeManager implements Listener {
 
     private final List<NamespacedKey> registeredKeys = new ArrayList<>();
     private final Map<NamespacedKey, RecipeDefinition> activeRecipes = new HashMap<>();
+    private volatile boolean allowCustomInVanilla = false;
 
     public RecipeManager(
         Plugin plugin,
@@ -56,6 +57,14 @@ public final class RecipeManager implements Listener {
         this.itemFactory = itemFactory;
         this.snapshotSupplier = snapshotSupplier;
         this.emojiSupplier = emojiSupplier;
+    }
+
+    public void setAllowCustomInVanilla(boolean allowCustomInVanilla) {
+        this.allowCustomInVanilla = allowCustomInVanilla;
+    }
+
+    public boolean isAllowCustomInVanilla() {
+        return allowCustomInVanilla;
     }
 
     public void reloadRecipes() {
@@ -96,16 +105,16 @@ public final class RecipeManager implements Listener {
 
     @EventHandler
     public void onPrepareCraft(PrepareItemCraftEvent event) {
-        Recipe recipe = event.getRecipe();
-        if (!(recipe instanceof org.bukkit.Keyed keyed)) {
-            return;
-        }
-        RecipeDefinition def = activeRecipes.get(keyed.getKey());
-        if (def == null) {
-            return;
-        }
         CraftingInventory inv = event.getInventory();
         ItemStack[] matrix = inv.getMatrix();
+        Recipe recipe = event.getRecipe();
+        RecipeDefinition def = (recipe instanceof org.bukkit.Keyed keyed) ? activeRecipes.get(keyed.getKey()) : null;
+        if (def == null) {
+            if (shouldBlockVanillaCraft(false, allowCustomInVanilla, matrix, this::identifyId)) {
+                inv.setResult(null);
+            }
+            return;
+        }
         if (!matchesCustomIngredients(def, matrix, this::identifyId)) {
             inv.setResult(null);
         }
@@ -113,6 +122,23 @@ public final class RecipeManager implements Listener {
 
     private Optional<AssetId> identifyId(ItemStack stack) {
         return itemFactory.identify(stack);
+    }
+
+    public static boolean shouldBlockVanillaCraft(
+        boolean isCustomRecipe,
+        boolean allowInVanilla,
+        ItemStack[] matrix,
+        java.util.function.Function<ItemStack, Optional<AssetId>> identifier
+    ) {
+        if (isCustomRecipe || allowInVanilla || matrix == null) {
+            return false;
+        }
+        for (ItemStack slot : matrix) {
+            if (slot != null && !slot.isEmpty() && identifier.apply(slot).isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean matchesCustomIngredients(
@@ -190,9 +216,18 @@ public final class RecipeManager implements Listener {
                 }
                 yield shapeless;
             }
-            case FURNACE -> createCooking(new FurnaceRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
-            case BLASTING -> createCooking(new BlastingRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
-            case SMOKING -> createCooking(new SmokingRecipe(key, result, resolveFirstChoice(def, snapshot), def.experience(), def.cookingTime()));
+            case FURNACE -> {
+                RecipeChoice in = resolveFirstChoice(def, snapshot);
+                yield in == null ? null : createCooking(new FurnaceRecipe(key, result, in, def.experience(), def.cookingTime()));
+            }
+            case BLASTING -> {
+                RecipeChoice in = resolveFirstChoice(def, snapshot);
+                yield in == null ? null : createCooking(new BlastingRecipe(key, result, in, def.experience(), def.cookingTime()));
+            }
+            case SMOKING -> {
+                RecipeChoice in = resolveFirstChoice(def, snapshot);
+                yield in == null ? null : createCooking(new SmokingRecipe(key, result, in, def.experience(), def.cookingTime()));
+            }
             case STONECUTTING -> {
                 RecipeChoice in = resolveFirstChoice(def, snapshot);
                 yield in == null ? null : new StonecuttingRecipe(key, result, in);
@@ -225,7 +260,19 @@ public final class RecipeManager implements Listener {
         if (stack == null) {
             return null;
         }
-        return isCustomRef(spec) ? RecipeChoice.exactChoice(stack) : new RecipeChoice.MaterialChoice(stack.getType());
+        if (isCustomRef(spec)) {
+            AssetId expectedId;
+            try {
+                expectedId = AssetId.parse(spec);
+            } catch (IllegalArgumentException ex) {
+                return null;
+            }
+            return RecipeChoice.predicateChoice(
+                item -> item != null && expectedId.equals(itemFactory.identify(item).orElse(null)),
+                stack
+            );
+        }
+        return new RecipeChoice.MaterialChoice(stack.getType());
     }
 
     private ItemStack resolveItemStack(String spec, int amount, AssetRegistrySnapshot snapshot) {
