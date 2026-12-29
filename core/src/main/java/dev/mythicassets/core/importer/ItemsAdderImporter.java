@@ -39,6 +39,18 @@ public final class ItemsAdderImporter {
     public record AssetCopyOp(Path source, String targetRelativePath) {
     }
 
+    public record ImportOptions(
+        boolean overwriteExisting,
+        boolean strict,
+        Map<String, String> idAliases
+    ) {
+        public static final ImportOptions DEFAULT = new ImportOptions(false, false, Map.of());
+
+        public ImportOptions {
+            idAliases = idAliases == null ? Map.of() : Map.copyOf(idAliases);
+        }
+    }
+
     public record ImportReport(
         boolean applied,
         Map<String, Integer> convertedCounts,
@@ -47,7 +59,8 @@ public final class ItemsAdderImporter {
         Map<String, String> generatedPackYmlPreview,
         List<String> missingAssets,
         List<String> conflictingNamespaces,
-        Map<String, Path> backupDirs
+        Map<String, Path> backupDirs,
+        List<String> disabledItems
     ) {
         public ImportReport {
             convertedCounts = convertedCounts == null ? Map.of() : Map.copyOf(convertedCounts);
@@ -57,6 +70,21 @@ public final class ItemsAdderImporter {
             missingAssets = missingAssets == null ? List.of() : List.copyOf(missingAssets);
             conflictingNamespaces = conflictingNamespaces == null ? List.of() : List.copyOf(conflictingNamespaces);
             backupDirs = backupDirs == null ? Map.of() : Map.copyOf(backupDirs);
+            disabledItems = disabledItems == null ? List.of() : List.copyOf(disabledItems);
+        }
+
+        public ImportReport(
+            boolean applied,
+            Map<String, Integer> convertedCounts,
+            List<UnsupportedField> unsupportedFields,
+            List<String> warnings,
+            Map<String, String> generatedPackYmlPreview,
+            List<String> missingAssets,
+            List<String> conflictingNamespaces,
+            Map<String, Path> backupDirs
+        ) {
+            this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
+                missingAssets, conflictingNamespaces, backupDirs, List.of());
         }
 
         public ImportReport(
@@ -66,7 +94,8 @@ public final class ItemsAdderImporter {
             List<String> warnings,
             Map<String, String> generatedPackYmlPreview
         ) {
-            this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview, List.of(), List.of(), Map.of());
+            this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
+                List.of(), List.of(), Map.of(), List.of());
         }
 
         public String formatSummary() {
@@ -79,6 +108,10 @@ public final class ItemsAdderImporter {
                 .append(convertedCounts.getOrDefault("font_images", 0)).append(" fonts\n");
             sb.append("Converted: ").append(convertedCounts).append('\n');
             sb.append("Namespaces: ").append(generatedPackYmlPreview.keySet()).append('\n');
+            if (!disabledItems.isEmpty()) {
+                sb.append("Disabled items (").append(disabledItems.size()).append("): ")
+                    .append(disabledItems).append('\n');
+            }
             if (!missingAssets.isEmpty()) {
                 sb.append("Missing assets (").append(missingAssets.size()).append("):\n");
                 for (String m : missingAssets) {
@@ -116,31 +149,41 @@ public final class ItemsAdderImporter {
     }
 
     public static ImportReport preview(Path iaRoot) throws IOException {
-        return run(iaRoot, null, false, false);
+        return run(iaRoot, null, false, ImportOptions.DEFAULT);
     }
 
     public static ImportReport preview(Path iaRoot, Path outputPacksDir) throws IOException {
-        return run(iaRoot, outputPacksDir, false, false);
+        return run(iaRoot, outputPacksDir, false, ImportOptions.DEFAULT);
+    }
+
+    public static ImportReport preview(Path iaRoot, Path outputPacksDir, ImportOptions options) throws IOException {
+        return run(iaRoot, outputPacksDir, false, options == null ? ImportOptions.DEFAULT : options);
     }
 
     public static ImportReport apply(Path iaRoot, Path outputPacksDir) throws IOException {
-        return run(iaRoot, outputPacksDir, true, false);
+        return run(iaRoot, outputPacksDir, true, ImportOptions.DEFAULT);
     }
 
     public static ImportReport apply(Path iaRoot, Path outputPacksDir, boolean overwriteExisting) throws IOException {
-        return run(iaRoot, outputPacksDir, true, overwriteExisting);
+        return run(iaRoot, outputPacksDir, true, new ImportOptions(overwriteExisting, false, Map.of()));
+    }
+
+    public static ImportReport apply(Path iaRoot, Path outputPacksDir, ImportOptions options) throws IOException {
+        return run(iaRoot, outputPacksDir, true, options == null ? ImportOptions.DEFAULT : options);
     }
 
     public static ImportReport importAll(Path iaDir, Path maDir) throws IOException {
-        return apply(iaDir, maDir, false);
+        return apply(iaDir, maDir, ImportOptions.DEFAULT);
     }
 
     public static ImportReport importAll(Path iaDir, Path maDir, boolean overwriteExisting) throws IOException {
-        return apply(iaDir, maDir, overwriteExisting);
+        return apply(iaDir, maDir, new ImportOptions(overwriteExisting, false, Map.of()));
     }
 
     @SuppressWarnings("unchecked")
-    private static ImportReport run(Path iaRoot, Path outputPacksDir, boolean apply, boolean overwriteExisting) throws IOException {
+    private static ImportReport run(Path iaRoot, Path outputPacksDir, boolean apply, ImportOptions options) throws IOException {
+        boolean overwriteExisting = options.overwriteExisting();
+        boolean strict = options.strict();
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("items", 0);
         counts.put("font_images", 0);
@@ -154,6 +197,7 @@ public final class ItemsAdderImporter {
         List<String> warnings = new ArrayList<>();
         List<String> missingAssets = new ArrayList<>();
         List<String> conflictingNamespaces = new ArrayList<>();
+        List<String> disabledItems = new ArrayList<>();
         Map<String, Path> backupDirs = new LinkedHashMap<>();
         Map<String, Map<String, Object>> namespaceDocs = new TreeMap<>();
         Map<String, List<AssetCopyOp>> copyOpsByNs = new TreeMap<>();
@@ -172,7 +216,7 @@ public final class ItemsAdderImporter {
 
         for (Path nsDir : nsDirs) {
             Path configsDir = Files.isDirectory(nsDir.resolve("configs")) ? nsDir.resolve("configs") : nsDir;
-            Path rpDir = nsDir.resolve("resourcepack");
+            String folderNs = nsDir.getFileName().toString().toLowerCase(Locale.ROOT);
             List<Path> ymlFiles = listYamlFiles(configsDir);
 
             for (Path ymlFile : ymlFiles) {
@@ -190,7 +234,7 @@ public final class ItemsAdderImporter {
                     continue;
                 }
 
-                String ns = nsDir.getFileName().toString().toLowerCase(Locale.ROOT);
+                String ns = folderNs;
                 if (root.get("info") instanceof Map<?, ?> info && info.get("namespace") != null) {
                     ns = sanitizeIdSegment(String.valueOf(info.get("namespace")));
                 }
@@ -209,12 +253,12 @@ public final class ItemsAdderImporter {
                     }
                 }
 
-                convertEquipment(ns, root.get("armors_rendering"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported, warnings);
-                convertEquipment(ns, root.get("equipments"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported, warnings);
-                convertItems(ns, root.get("items"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported, warnings);
-                convertFonts(ns, root.get("font_images"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported, warnings);
-                convertSounds(ns, root.get("sounds"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported);
-                convertRecipes(ns, root.get("recipes"), relSource, doc, counts, unsupported);
+                convertEquipment(ns, folderNs, root.get("armors_rendering"), relSource, doc, nsDir, legacyRpDir, copies, counts, unsupported, warnings);
+                convertEquipment(ns, folderNs, root.get("equipments"), relSource, doc, nsDir, legacyRpDir, copies, counts, unsupported, warnings);
+                convertItems(ns, folderNs, root.get("items"), relSource, doc, nsDir, legacyRpDir, copies, counts, unsupported, warnings, disabledItems);
+                convertFonts(ns, folderNs, root.get("font_images"), relSource, doc, nsDir, legacyRpDir, copies, counts, unsupported, warnings);
+                convertSounds(ns, folderNs, root.get("sounds"), relSource, doc, nsDir, legacyRpDir, copies, counts, unsupported);
+                convertRecipes(ns, root.get("recipes"), relSource, doc, counts, unsupported, warnings);
                 collectLoots(ns, root.get("loots"), relSource, doc, pendingBlockLoots, counts, unsupported);
             }
         }
@@ -267,20 +311,24 @@ public final class ItemsAdderImporter {
         }
 
         if (!apply || outputPacksDir == null) {
-            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
         }
 
+        if (strict && !unsupported.isEmpty()) {
+            warnings.add("Hủy import ở chế độ --strict vì có " + unsupported.size() + " trường chưa hỗ trợ. Pack hiện tại được giữ nguyên.");
+            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
+        }
         if (!unsafeNamespaces.isEmpty()) {
             warnings.add("Hủy import do phát hiện namespace không an toàn. Pack hiện tại được giữ nguyên.");
-            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
         }
         if (!missingAssets.isEmpty()) {
             warnings.add("Hủy import do thiếu " + missingAssets.size() + " file tài nguyên gốc. Pack hiện tại được giữ nguyên.");
-            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
         }
         if (!conflictingNamespaces.isEmpty() && !overwriteExisting) {
             warnings.add("Hủy import do trùng namespace " + conflictingNamespaces + ". Thêm --overwrite để sao lưu và thay thế.");
-            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+            return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
         }
 
         Files.createDirectories(outputPacksDir);
@@ -292,7 +340,7 @@ public final class ItemsAdderImporter {
                 Path stagedPackDir = PackLoader.resolveSafe(stagingRoot, ns);
                 if (stagedPackDir == null) {
                     warnings.add("Hủy import: không thể tạo thư mục staging cho namespace " + ns);
-                    return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+                    return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
                 }
                 Files.createDirectories(stagedPackDir);
                 Files.writeString(stagedPackDir.resolve("pack.yml"), entry.getValue(), StandardCharsets.UTF_8);
@@ -301,7 +349,7 @@ public final class ItemsAdderImporter {
                     Path dest = PackLoader.resolveSafe(stagedPackDir, op.targetRelativePath());
                     if (dest == null) {
                         warnings.add("Hủy import: đường dẫn tài nguyên không an toàn: " + op.targetRelativePath());
-                        return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+                        return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
                     }
                     Files.createDirectories(dest.getParent());
                     Files.copy(op.source(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -318,7 +366,7 @@ public final class ItemsAdderImporter {
                     warnings.add("Lỗi xác thực staging [" + err.code() + "] " + err.fieldPath() + ": " + err.message());
                 }
                 warnings.add("Hủy import do dữ liệu staging không hợp lệ. Pack hiện tại được giữ nguyên.");
-                return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+                return new ImportReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
             }
 
             // Commit staged namespaces with backup & rollback safety
@@ -355,20 +403,20 @@ public final class ItemsAdderImporter {
             deleteQuietly(stagingRoot);
         }
 
-        return new ImportReport(true, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs);
+        return new ImportReport(true, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces, backupDirs, disabledItems);
     }
 
     @SuppressWarnings("unchecked")
     private static void convertItems(
-        String ns, Object raw, String source,
-        Map<String, Object> doc, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies,
-        Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings
+        String ns, String folderNs, Object raw, String source,
+        Map<String, Object> doc, Path nsDir, Path legacyRpDir, List<AssetCopyOp> copies,
+        Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings,
+        List<String> disabledItems
     ) {
         if (!(raw instanceof Map<?, ?> itemsMap)) {
             return;
         }
         Map<String, Object> outItems = getOrCreateSection(doc, "items");
-        Map<String, Object> outBlocks = null;
         Map<String, Object> outFurniture = null;
 
         for (Map.Entry<?, ?> e : itemsMap.entrySet()) {
@@ -378,6 +426,15 @@ public final class ItemsAdderImporter {
             }
             Map<String, Object> src = (Map<String, Object>) itemRaw;
             String field = "items." + e.getKey();
+
+            // Skip disabled ItemsAdder items explicitly without queuing their assets or emitting blocks/furniture
+            if (src.containsKey("enabled") && !Boolean.parseBoolean(String.valueOf(src.get("enabled")))) {
+                String fullId = ns + ":" + itemKey;
+                disabledItems.add(fullId);
+                warnings.add("Bỏ qua item bị tắt (enabled: false): " + fullId + " (" + source + ")");
+                continue;
+            }
+
             Map<String, Object> dst = new LinkedHashMap<>();
 
             // Display name, lore, templates/variants, modern components
@@ -432,11 +489,11 @@ public final class ItemsAdderImporter {
                 if (!generate && modelPath != null && !modelPath.isBlank()) {
                     String normModel = stripPrefix(stripExtension(normalizeRel(modelPath), ".json"), "models/");
                     dst.put("model", ns + ":" + normModel);
-                    queueAsset(rpDir, legacyRpDir, ns, "models/" + normModel + ".json", "models/" + normModel + ".json", copies);
+                    queueAsset(nsDir, legacyRpDir, folderNs, ns, "models/" + normModel + ".json", "models/" + normModel + ".json", copies);
                 } else if (res.get("textures") instanceof List<?> texList && !texList.isEmpty()) {
                     String firstTex = stripPrefix(stripExtension(normalizeRel(String.valueOf(texList.get(0))), ".png"), "textures/");
                     dst.put("texture", firstTex);
-                    queueAsset(rpDir, legacyRpDir, ns, "textures/" + firstTex + ".png", "textures/" + firstTex + ".png", copies);
+                    queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + firstTex + ".png", "textures/" + firstTex + ".png", copies);
                 }
                 for (String rk : res.keySet()) {
                     if (!Set.of("material", "generate", "textures", "model_path", "model_id").contains(rk)) {
@@ -445,7 +502,7 @@ public final class ItemsAdderImporter {
                 }
             }
             if (src.get("graphics") instanceof Map<?, ?> gRaw) {
-                Map<String, Object> gDst = convertGraphics(ns, (Map<String, Object>) gRaw, rpDir, legacyRpDir, copies);
+                Map<String, Object> gDst = convertGraphics(ns, folderNs, (Map<String, Object>) gRaw, nsDir, legacyRpDir, copies);
                 if (!gDst.isEmpty()) {
                     dst.put("graphics", gDst);
                 }
@@ -498,62 +555,8 @@ public final class ItemsAdderImporter {
                     }
                 }
                 if (spec.get("block") instanceof Map<?, ?> block) {
-                    if (outBlocks == null) {
-                        outBlocks = getOrCreateSection(doc, "blocks");
-                    }
-                    Map<String, Object> bDef = new LinkedHashMap<>();
-                    bDef.put("item", ns + ":" + itemKey);
-                    bDef.put("base_block", "BARRIER");
-                    if (block.get("light_level") instanceof Number n) {
-                        bDef.put("light_level", n.intValue());
-                    }
-                    if (block.get("hardness") instanceof Number n) {
-                        bDef.put("hardness", n.doubleValue());
-                    }
-                    if (block.get("cancel_drop") != null && Boolean.parseBoolean(String.valueOf(block.get("cancel_drop")))) {
-                        bDef.put("drop_self", false);
-                    }
-                    if (block.get("sound") instanceof Map<?, ?> sound) {
-                        if (sound.get("place") instanceof Map<?, ?> p && p.get("name") != null) {
-                            bDef.put("place_sound", String.valueOf(p.get("name")));
-                        } else if (sound.get("place") != null && !(sound.get("place") instanceof Map<?, ?>)) {
-                            bDef.put("place_sound", String.valueOf(sound.get("place")));
-                        }
-                        if (sound.get("break") instanceof Map<?, ?> b && b.get("name") != null) {
-                            bDef.put("break_sound", String.valueOf(b.get("name")));
-                        } else if (sound.get("break") != null && !(sound.get("break") instanceof Map<?, ?>)) {
-                            bDef.put("break_sound", String.valueOf(sound.get("break")));
-                        }
-                    }
-                    if (block.get("break_tools_whitelist") instanceof List<?> whitelist && !whitelist.isEmpty()) {
-                        Map<String, Object> toolMap = inferToolSpec(whitelist);
-                        if (!toolMap.isEmpty()) {
-                            bDef.put("tool", toolMap);
-                        }
-                    }
-                    if (block.get("loots") instanceof Map<?, ?> inlineLoots) {
-                        List<Map<String, Object>> drops = convertLootItems(inlineLoots.get("items"));
-                        if (!drops.isEmpty()) {
-                            bDef.put("drops", drops);
-                        }
-                    } else if (block.get("loots") instanceof List<?> inlineDropList) {
-                        List<Map<String, Object>> drops = convertLootItemList(inlineDropList);
-                        if (!drops.isEmpty()) {
-                            bDef.put("drops", drops);
-                        }
-                    }
-                    for (Object bkObj : block.keySet()) {
-                        String bk = String.valueOf(bkObj);
-                        if (!Set.of("light_level", "hardness", "cancel_drop", "placed_model", "sound", "break_tools_whitelist", "loots").contains(bk)) {
-                            unsupported.add(new UnsupportedField(source, field + ".specific_properties.block." + bk, "Thuộc tính block chưa được ánh xạ"));
-                        }
-                    }
-                    if (outBlocks.containsKey(itemKey)) {
-                        warnings.add("Trùng ID block '" + ns + ":" + itemKey + "' trong " + source + " (ghi đè định nghĩa trước)");
-                    } else {
-                        counts.merge("blocks", 1, Integer::sum);
-                    }
-                    outBlocks.put(itemKey, bDef);
+                    convertBlockDefinition(ns, itemKey, source, field + ".specific_properties.block",
+                        block, doc, counts, unsupported, warnings);
                 }
                 for (String sk : spec.keySet()) {
                     if (!Set.of("armor", "block").contains(sk)) {
@@ -562,9 +565,13 @@ public final class ItemsAdderImporter {
                 }
             }
 
-            // Behaviours (furniture, furniture_sit)
+            // Behaviours (block, furniture, furniture_sit)
             if (src.get("behaviours") instanceof Map<?, ?> behRaw) {
                 Map<String, Object> beh = (Map<String, Object>) behRaw;
+                if (beh.get("block") instanceof Map<?, ?> block) {
+                    convertBlockDefinition(ns, itemKey, source, field + ".behaviours.block",
+                        block, doc, counts, unsupported, warnings);
+                }
                 if (beh.get("furniture") instanceof Map<?, ?> furn) {
                     if (outFurniture == null) {
                         outFurniture = getOrCreateSection(doc, "furniture");
@@ -616,7 +623,7 @@ public final class ItemsAdderImporter {
                     outFurniture.put(itemKey, fDef);
                 }
                 for (String bk : beh.keySet()) {
-                    if (!Set.of("furniture", "furniture_sit").contains(bk)) {
+                    if (!Set.of("block", "furniture", "furniture_sit").contains(bk)) {
                         unsupported.add(new UnsupportedField(source, field + ".behaviours." + bk, "Behaviour chưa được ánh xạ"));
                     }
                 }
@@ -643,10 +650,85 @@ public final class ItemsAdderImporter {
         }
     }
 
+    private static void convertBlockDefinition(
+        String ns, String itemKey, String source, String fieldPath,
+        Map<?, ?> block, Map<String, Object> doc,
+        Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings
+    ) {
+        Map<String, Object> outBlocks = getOrCreateSection(doc, "blocks");
+        Map<String, Object> bDef = new LinkedHashMap<>();
+        bDef.put("item", ns + ":" + itemKey);
+        bDef.put("base_block", "BARRIER");
+        if (block.get("light_level") instanceof Number n) {
+            bDef.put("light_level", n.intValue());
+        }
+        if (block.get("hardness") instanceof Number n) {
+            bDef.put("hardness", n.doubleValue());
+        }
+        if (block.get("cancel_drop") != null && Boolean.parseBoolean(String.valueOf(block.get("cancel_drop")))) {
+            bDef.put("drop_self", false);
+        }
+        if (block.get("sound") instanceof Map<?, ?> sound) {
+            if (sound.get("place") instanceof Map<?, ?> p && p.get("name") != null) {
+                bDef.put("place_sound", String.valueOf(p.get("name")));
+            } else if (sound.get("place") != null && !(sound.get("place") instanceof Map<?, ?>)) {
+                bDef.put("place_sound", String.valueOf(sound.get("place")));
+            }
+            if (sound.get("break") instanceof Map<?, ?> b && b.get("name") != null) {
+                bDef.put("break_sound", String.valueOf(b.get("name")));
+            } else if (sound.get("break") != null && !(sound.get("break") instanceof Map<?, ?>)) {
+                bDef.put("break_sound", String.valueOf(sound.get("break")));
+            }
+        }
+        if (block.get("break_tools_whitelist") instanceof List<?> whitelist && !whitelist.isEmpty()) {
+            Map<String, Object> toolMap = inferToolSpec(whitelist);
+            if (!toolMap.isEmpty()) {
+                bDef.put("tool", toolMap);
+            }
+        }
+        if (block.get("loots") instanceof Map<?, ?> inlineLoots) {
+            List<Map<String, Object>> drops = convertLootItems(inlineLoots.get("items"));
+            if (!drops.isEmpty()) {
+                bDef.put("drops", drops);
+            }
+        } else if (block.get("loots") instanceof List<?> inlineDropList) {
+            List<Map<String, Object>> drops = convertLootItemList(inlineDropList);
+            if (!drops.isEmpty()) {
+                bDef.put("drops", drops);
+            }
+        }
+        if (block.get("placed_model") instanceof Map<?, ?> placedModel) {
+            Set<String> knownPlacedModelKeys = Set.of(
+                "type", "break_particles", "shift_up", "rotable",
+                "placeable_on_water", "placeable_on_lava", "custom_variated"
+            );
+            for (Object pkObj : placedModel.keySet()) {
+                String pk = String.valueOf(pkObj);
+                if (!knownPlacedModelKeys.contains(pk)) {
+                    unsupported.add(new UnsupportedField(
+                        source, fieldPath + ".placed_model." + pk, "Thuộc tính placed_model chưa được ánh xạ"
+                    ));
+                }
+            }
+        }
+        for (Object bkObj : block.keySet()) {
+            String bk = String.valueOf(bkObj);
+            if (!Set.of("light_level", "hardness", "cancel_drop", "placed_model", "sound", "break_tools_whitelist", "loots").contains(bk)) {
+                unsupported.add(new UnsupportedField(source, fieldPath + "." + bk, "Thuộc tính block chưa được ánh xạ"));
+            }
+        }
+        if (outBlocks.containsKey(itemKey)) {
+            warnings.add("Trùng ID block '" + ns + ":" + itemKey + "' trong " + source + " (ghi đè định nghĩa trước)");
+        } else {
+            counts.merge("blocks", 1, Integer::sum);
+        }
+        outBlocks.put(itemKey, bDef);
+    }
+
     @SuppressWarnings("unchecked")
     private static void convertFonts(
-        String ns, Object raw, String source,
-        Map<String, Object> doc, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies,
+        String ns, String folderNs, Object raw, String source,
+        Map<String, Object> doc, Path nsDir, Path legacyRpDir, List<AssetCopyOp> copies,
         Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings
     ) {
         if (!(raw instanceof Map<?, ?> fontMap)) {
@@ -672,7 +754,7 @@ public final class ItemsAdderImporter {
             if (fm.get("symbol") != null) {
                 dst.put("symbol", String.valueOf(fm.get("symbol")));
             }
-            queueAsset(rpDir, legacyRpDir, ns, "textures/" + relTex + ".png", "textures/" + relTex + ".png", copies);
+            queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + relTex + ".png", "textures/" + relTex + ".png", copies);
             if (outFonts.containsKey(key)) {
                 warnings.add("Trùng ID font_image '" + ns + ":" + key + "' trong " + source + " (ghi đè định nghĩa trước)");
             } else {
@@ -684,8 +766,8 @@ public final class ItemsAdderImporter {
 
     @SuppressWarnings("unchecked")
     private static void convertEquipment(
-        String ns, Object raw, String source,
-        Map<String, Object> doc, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies,
+        String ns, String folderNs, Object raw, String source,
+        Map<String, Object> doc, Path nsDir, Path legacyRpDir, List<AssetCopyOp> copies,
         Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings
     ) {
         if (!(raw instanceof Map<?, ?> eqMap)) {
@@ -702,12 +784,12 @@ public final class ItemsAdderImporter {
             if (em.get("layer_1") != null) {
                 String tex = stripPrefix(stripExtension(normalizeRel(String.valueOf(em.get("layer_1"))), ".png"), "textures/");
                 dst.put("humanoid", tex);
-                queueAsset(rpDir, legacyRpDir, ns, "textures/" + tex + ".png", "textures/" + tex + ".png", copies);
+                queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + tex + ".png", "textures/" + tex + ".png", copies);
             }
             if (em.get("layer_2") != null) {
                 String tex = stripPrefix(stripExtension(normalizeRel(String.valueOf(em.get("layer_2"))), ".png"), "textures/");
                 dst.put("humanoid_leggings", tex);
-                queueAsset(rpDir, legacyRpDir, ns, "textures/" + tex + ".png", "textures/" + tex + ".png", copies);
+                queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + tex + ".png", "textures/" + tex + ".png", copies);
             }
             if (dst.isEmpty()) {
                 unsupported.add(new UnsupportedField(source, "armors_rendering." + e.getKey(), "Thiếu layer_1/layer_2"));
@@ -724,8 +806,8 @@ public final class ItemsAdderImporter {
 
     @SuppressWarnings("unchecked")
     private static void convertSounds(
-        String ns, Object raw, String source,
-        Map<String, Object> doc, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies,
+        String ns, String folderNs, Object raw, String source,
+        Map<String, Object> doc, Path nsDir, Path legacyRpDir, List<AssetCopyOp> copies,
         Map<String, Integer> counts, List<UnsupportedField> unsupported
     ) {
         if (!(raw instanceof Map<?, ?> soundMap)) {
@@ -746,7 +828,7 @@ public final class ItemsAdderImporter {
             String relSound = stripPrefix(stripExtension(normalizeRel(String.valueOf(pathObj)), ".ogg"), "sounds/");
             Map<String, Object> dst = new LinkedHashMap<>();
             dst.put("files", List.of(relSound));
-            queueAsset(rpDir, legacyRpDir, ns, "sounds/" + relSound + ".ogg", "sounds/" + relSound + ".ogg", copies);
+            queueAsset(nsDir, legacyRpDir, folderNs, ns, "sounds/" + relSound + ".ogg", "sounds/" + relSound + ".ogg", copies);
             outSounds.put(key, dst);
             counts.merge("sounds", 1, Integer::sum);
         }
@@ -755,7 +837,7 @@ public final class ItemsAdderImporter {
     @SuppressWarnings("unchecked")
     private static void convertRecipes(
         String ns, Object raw, String source,
-        Map<String, Object> doc, Map<String, Integer> counts, List<UnsupportedField> unsupported
+        Map<String, Object> doc, Map<String, Integer> counts, List<UnsupportedField> unsupported, List<String> warnings
     ) {
         if (!(raw instanceof Map<?, ?> recRoot)) {
             return;
@@ -768,6 +850,10 @@ public final class ItemsAdderImporter {
                     continue;
                 }
                 Map<String, Object> rm = (Map<String, Object>) rmRaw;
+                if (rm.containsKey("enabled") && !Boolean.parseBoolean(String.valueOf(rm.get("enabled")))) {
+                    warnings.add("Bỏ qua recipe bị tắt (enabled: false): recipes.crafting_table." + e.getKey() + " (" + source + ")");
+                    continue;
+                }
                 if (!(rm.get("result") instanceof Map<?, ?> res) || res.get("item") == null) {
                     unsupported.add(new UnsupportedField(source, "recipes.crafting_table." + e.getKey(), "Thiếu result.item"));
                     continue;
@@ -794,33 +880,111 @@ public final class ItemsAdderImporter {
                 counts.merge("recipes", 1, Integer::sum);
             }
         }
+        if (recRoot.get("cooking") instanceof Map<?, ?> cooking) {
+            for (Map.Entry<?, ?> e : cooking.entrySet()) {
+                String baseKey = sanitizeIdSegment(String.valueOf(e.getKey()));
+                if (!(e.getValue() instanceof Map<?, ?> cmRaw)) {
+                    continue;
+                }
+                Map<String, Object> cm = (Map<String, Object>) cmRaw;
+                if (cm.containsKey("enabled") && !Boolean.parseBoolean(String.valueOf(cm.get("enabled")))) {
+                    warnings.add("Bỏ qua recipe bị tắt (enabled: false): recipes.cooking." + e.getKey() + " (" + source + ")");
+                    continue;
+                }
+                String ingredient = extractRecipeItemRef(cm.get("ingredient"));
+                if (ingredient == null || ingredient.isBlank()) {
+                    unsupported.add(new UnsupportedField(source, "recipes.cooking." + e.getKey(), "Thiếu ingredient"));
+                    continue;
+                }
+                String resultItem = extractRecipeItemRef(cm.get("result"));
+                if (resultItem == null || resultItem.isBlank()) {
+                    unsupported.add(new UnsupportedField(source, "recipes.cooking." + e.getKey(), "Thiếu result"));
+                    continue;
+                }
+                int amount = 1;
+                if (cm.get("result") instanceof Map<?, ?> resMap && resMap.get("amount") instanceof Number n) {
+                    amount = n.intValue();
+                }
+                double exp = cm.get("exp") instanceof Number n ? n.doubleValue()
+                    : (cm.get("experience") instanceof Number n2 ? n2.doubleValue() : 0.0);
+                int cookTime = cm.get("cook_time") instanceof Number n ? n.intValue()
+                    : (cm.get("cooking_time") instanceof Number n2 ? n2.intValue() : 200);
+                List<String> machines = new ArrayList<>();
+                if (cm.get("machines") instanceof List<?> mList && !mList.isEmpty()) {
+                    for (Object m : mList) {
+                        if (m != null) {
+                            machines.add(String.valueOf(m).trim().toUpperCase(Locale.ROOT));
+                        }
+                    }
+                }
+                if (machines.isEmpty()) {
+                    machines.add("FURNACE");
+                }
+                boolean multi = machines.size() > 1;
+                for (String machine : machines) {
+                    String mappedType = switch (machine) {
+                        case "FURNACE" -> "FURNACE";
+                        case "BLAST_FURNACE", "BLASTING" -> "BLASTING";
+                        case "SMOKER", "SMOKING" -> "SMOKING";
+                        case "CAMPFIRE" -> "CAMPFIRE";
+                        default -> null;
+                    };
+                    if (mappedType == null) {
+                        unsupported.add(new UnsupportedField(
+                            source, "recipes.cooking." + e.getKey() + ".machines", "Máy nấu chưa hỗ trợ: " + machine
+                        ));
+                        continue;
+                    }
+                    String recKey = multi ? baseKey + "_" + mappedType.toLowerCase(Locale.ROOT) : baseKey;
+                    Map<String, Object> dst = new LinkedHashMap<>();
+                    dst.put("type", mappedType);
+                    dst.put("result", resultItem);
+                    dst.put("amount", amount);
+                    dst.put("ingredients", List.of(ingredient));
+                    dst.put("experience", exp);
+                    dst.put("cooking_time", cookTime);
+                    outRecipes.put(recKey, dst);
+                    counts.merge("recipes", 1, Integer::sum);
+                }
+            }
+        }
         for (Object secObj : recRoot.keySet()) {
             String sec = String.valueOf(secObj);
-            if (!"crafting_table".equals(sec)) {
+            if (!"crafting_table".equals(sec) && !"cooking".equals(sec)) {
                 unsupported.add(new UnsupportedField(source, "recipes." + sec, "Loại recipe chưa hỗ trợ tự động"));
             }
         }
     }
 
+    private static String extractRecipeItemRef(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Map<?, ?> m && m.get("item") != null) {
+            return String.valueOf(m.get("item")).trim();
+        }
+        return String.valueOf(raw).trim();
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> convertGraphics(
-        String ns, Map<String, Object> g, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies
+        String ns, String folderNs, Map<String, Object> g, Path nsDir, Path legacyRpDir, List<AssetCopyOp> copies
     ) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (g.get("texture") != null) {
             String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("texture"))), ".png"), "textures/");
             out.put("texture", rel);
-            queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+            queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
         }
         if (g.get("model") != null) {
             String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("model"))), ".json"), "models/");
             out.put("model", rel.contains(":") ? rel : ns + ":" + rel);
-            queueAsset(rpDir, legacyRpDir, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
+            queueAsset(nsDir, legacyRpDir, folderNs, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
         }
         if (g.get("icon") != null) {
             String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("icon"))), ".png"), "textures/");
             out.put("icon", rel);
-            queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+            queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
         }
         if (g.get("parent") != null) {
             out.put("parent", String.valueOf(g.get("parent")));
@@ -840,7 +1004,7 @@ public final class ItemsAdderImporter {
                 } else {
                     String rel = stripPrefix(stripExtension(normalizeRel(raw), ".png"), "textures/");
                     dstTex.put(String.valueOf(e.getKey()), rel);
-                    queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+                    queueAsset(nsDir, legacyRpDir, folderNs, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
                 }
             }
             if (!dstTex.isEmpty()) {
@@ -853,7 +1017,7 @@ public final class ItemsAdderImporter {
                 String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(e.getValue())), ".json"), "models/");
                 dstMod.put(String.valueOf(e.getKey()), rel.contains(":") ? rel : ns + ":" + rel);
                 if (!rel.contains(":")) {
-                    queueAsset(rpDir, legacyRpDir, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
+                    queueAsset(nsDir, legacyRpDir, folderNs, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
                 }
             }
             if (!dstMod.isEmpty()) {
@@ -1092,12 +1256,30 @@ public final class ItemsAdderImporter {
         return (Map<String, Object>) doc.computeIfAbsent(section, k -> new LinkedHashMap<>());
     }
 
-    private static void queueAsset(Path rpDir, Path legacyRpDir, String ns, String rpRel, String targetRel, List<AssetCopyOp> copies) {
-        if (rpDir != null && Files.isDirectory(rpDir)) {
-            Path candidate = PackLoader.resolveSafe(rpDir, "assets/" + ns + "/" + rpRel);
-            if (candidate != null && Files.isRegularFile(candidate)) {
-                copies.add(new AssetCopyOp(candidate, targetRel));
-                return;
+    private static void queueAsset(
+        Path nsDir, Path legacyRpDir, String folderNs, String ns,
+        String rpRel, String targetRel, List<AssetCopyOp> copies
+    ) {
+        if (nsDir != null && Files.isDirectory(nsDir)) {
+            List<String> candidates = new ArrayList<>();
+            // All 5 documented ItemsAdder resourcepack directory layouts
+            candidates.add("resourcepack/assets/" + ns + "/" + rpRel); // Layout 2 (canonical 3.3+/4.x)
+            candidates.add("resourcepack/" + ns + "/" + rpRel);        // Layout 3
+            candidates.add("assets/" + ns + "/" + rpRel);              // Layout 4
+            candidates.add(ns + "/" + rpRel);                          // Layout 5
+            candidates.add(rpRel);                                     // Layout 1 (direct under contents/<ns>/)
+            if (folderNs != null && !folderNs.isBlank() && !folderNs.equals(ns)) {
+                candidates.add("resourcepack/assets/" + folderNs + "/" + rpRel);
+                candidates.add("resourcepack/" + folderNs + "/" + rpRel);
+                candidates.add("assets/" + folderNs + "/" + rpRel);
+                candidates.add(folderNs + "/" + rpRel);
+            }
+            for (String rel : candidates) {
+                Path candidate = PackLoader.resolveSafe(nsDir, rel);
+                if (candidate != null && Files.isRegularFile(candidate)) {
+                    copies.add(new AssetCopyOp(candidate, targetRel));
+                    return;
+                }
             }
         }
         if (legacyRpDir != null && Files.isDirectory(legacyRpDir)) {
@@ -1107,7 +1289,7 @@ public final class ItemsAdderImporter {
                 return;
             }
         }
-        Path expectedBase = rpDir != null ? rpDir : legacyRpDir;
+        Path expectedBase = nsDir != null ? nsDir.resolve("resourcepack") : legacyRpDir;
         Path expected = expectedBase != null ? PackLoader.resolveSafe(expectedBase, "assets/" + ns + "/" + rpRel) : null;
         copies.add(new AssetCopyOp(expected, targetRel));
     }

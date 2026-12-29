@@ -373,4 +373,151 @@ class ItemsAdderImporterTest {
         assertTrue(Files.readString(demoYaml).contains("ruby"));
         assertTrue(builder.validate(packsDir, tempDir.resolve("imports")).isValid());
     }
+
+    @Test
+    void handlesAllFiveLayoutsDualBlockSyntaxAndDisabledItems(@TempDir Path tempDir) throws IOException {
+        String ns = "my_entity_blocks";
+        String[] layouts = {
+            "", "resourcepack/assets/" + ns, "resourcepack/" + ns, "assets/" + ns, ns
+        };
+        String blockYaml = """
+            info:
+              namespace: my_entity_blocks
+            items:
+              ruby_block:
+                name: Ruby Block
+                graphics:
+                  texture: block/ruby_block
+                behaviours:
+                  block:
+                    placed_model:
+                      type: ENTITY
+                      break_particles: ITEM
+            """;
+        String itemYaml = blockYaml.substring(0, blockYaml.indexOf("    behaviours:"));
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+
+        for (int i = 0; i < layouts.length; i++) {
+            // Item case
+            Path itemRoot = tempDir.resolve("item-" + (i + 1));
+            Path itemIa = itemRoot.resolve("ItemsAdder");
+            Path itemNsDir = itemIa.resolve("contents/" + ns);
+            Files.createDirectories(itemNsDir.resolve("configs"));
+            Files.writeString(itemNsDir.resolve("configs/blocks.yml"), itemYaml);
+            Path itemPng = itemNsDir.resolve(layouts[i]).resolve("textures/block/ruby_block.png");
+            Files.createDirectories(itemPng.getParent());
+            Files.write(itemPng, PNG);
+
+            Path itemOut = itemRoot.resolve("packs");
+            ItemsAdderImporter.ImportReport itemApply = ItemsAdderImporter.apply(itemIa, itemOut);
+            assertTrue(itemApply.missingAssets().isEmpty(), "item layout " + (i + 1));
+            assertTrue(itemApply.applied(), "item layout " + (i + 1));
+            var itemBuild = builder.build(itemOut, itemRoot.resolve("imports"), "b-item-" + i);
+            assertTrue(itemBuild.success(), () -> itemBuild.validation().formatReport());
+            assertEquals(1, itemBuild.snapshot().items().size());
+            assertEquals(0, itemBuild.snapshot().blocks().size());
+
+            // behaviours.block case
+            Path blkRoot = tempDir.resolve("block-" + (i + 1));
+            Path blkIa = blkRoot.resolve("ItemsAdder");
+            Path blkNsDir = blkIa.resolve("contents/" + ns);
+            Files.createDirectories(blkNsDir.resolve("configs"));
+            Files.writeString(blkNsDir.resolve("configs/blocks.yml"), blockYaml);
+            Path blkPng = blkNsDir.resolve(layouts[i]).resolve("textures/block/ruby_block.png");
+            Files.createDirectories(blkPng.getParent());
+            Files.write(blkPng, PNG);
+
+            Path blkOut = blkRoot.resolve("packs");
+            ItemsAdderImporter.ImportReport blkApply = ItemsAdderImporter.apply(blkIa, blkOut);
+            assertTrue(blkApply.missingAssets().isEmpty(), "block layout " + (i + 1));
+            assertTrue(blkApply.unsupportedFields().isEmpty(), "block layout " + (i + 1) + ": " + blkApply.unsupportedFields());
+            assertTrue(blkApply.applied(), "block layout " + (i + 1));
+            var blkBuild = builder.build(blkOut, blkRoot.resolve("imports"), "b-blk-" + i);
+            assertTrue(blkBuild.success(), () -> blkBuild.validation().formatReport());
+            assertEquals(1, blkBuild.snapshot().items().size());
+            assertEquals(1, blkBuild.snapshot().blocks().size());
+        }
+
+        // Disabled item case (enabled: false)
+        Path disRoot = tempDir.resolve("disabled");
+        Path disIa = disRoot.resolve("ItemsAdder");
+        Path disNsDir = disIa.resolve("contents/" + ns);
+        Files.createDirectories(disNsDir.resolve("configs"));
+        Files.writeString(disNsDir.resolve("configs/blocks.yml"), itemYaml.replace("name: Ruby Block", "name: Ruby Block\n    enabled: false"));
+        Path disOut = disRoot.resolve("packs");
+        ItemsAdderImporter.ImportReport disApply = ItemsAdderImporter.apply(disIa, disOut);
+        assertTrue(disApply.applied());
+        assertEquals(java.util.List.of(ns + ":ruby_block"), disApply.disabledItems());
+        assertTrue(disApply.warnings().stream().anyMatch(w -> w.contains("enabled: false")));
+        assertTrue(disApply.formatSummary().contains("Disabled items (1)"));
+        var disBuild = builder.build(disOut, disRoot.resolve("imports"), "b-dis");
+        assertTrue(disBuild.success(), () -> disBuild.validation().formatReport());
+        assertEquals(0, disBuild.snapshot().items().size());
+    }
+
+    @Test
+    void supportsCookingRecipesAndStrictModeAndReportsUnknownPlacedModelKeys(@TempDir Path tempDir) throws IOException {
+        Path iaRoot = tempDir.resolve("ItemsAdder");
+        Path nsDir = iaRoot.resolve("contents/cook");
+        Files.createDirectories(nsDir.resolve("configs"));
+        Path png = nsDir.resolve("resourcepack/assets/cook/textures/item/raw_ore.png");
+        Files.createDirectories(png.getParent());
+        Files.write(png, PNG);
+        Files.writeString(nsDir.resolve("configs/cook.yml"), """
+            info:
+              namespace: cook
+            items:
+              raw_ore:
+                name: Raw Ore
+                graphics:
+                  texture: item/raw_ore
+                behaviours:
+                  block:
+                    placed_model:
+                      type: ENTITY
+                      mystery_flag: true
+            recipes:
+              cooking:
+                smelt_ore:
+                  ingredient: cook:raw_ore
+                  result: DIAMOND
+                  exp: 1.5
+                  cook_time: 120
+                  machines:
+                    - FURNACE
+                    - BLAST_FURNACE
+                    - CAMPFIRE
+                disabled_smelt:
+                  enabled: false
+                  ingredient: IRON_ORE
+                  result: IRON_INGOT
+            """);
+
+        Path outPacks = tempDir.resolve("packs");
+        // Strict mode must reject because of mystery_flag without writing output
+        ItemsAdderImporter.ImportReport strictRes = ItemsAdderImporter.apply(
+            iaRoot, outPacks, new ItemsAdderImporter.ImportOptions(false, true, java.util.Map.of())
+        );
+        assertFalse(strictRes.applied());
+        assertTrue(strictRes.unsupportedFields().stream()
+            .anyMatch(u -> u.fieldPath().contains("placed_model.mystery_flag")));
+        assertFalse(Files.exists(outPacks.resolve("cook")));
+
+        // Non-strict apply emits 3 cooking recipes (furnace, blasting, campfire) and skips disabled recipe
+        ItemsAdderImporter.ImportReport okRes = ItemsAdderImporter.apply(iaRoot, outPacks);
+        assertTrue(okRes.applied());
+        assertEquals(3, okRes.convertedCounts().get("recipes"));
+        assertTrue(okRes.warnings().stream().anyMatch(w -> w.contains("disabled_smelt")));
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+        var built = builder.build(outPacks, tempDir.resolve("imports"), "b-cook");
+        assertTrue(built.success(), () -> built.validation().formatReport());
+        assertEquals(3, built.snapshot().recipes().size());
+        assertTrue(built.snapshot().recipes().containsKey("cook:smelt_ore_furnace"));
+        assertTrue(built.snapshot().recipes().containsKey("cook:smelt_ore_blasting"));
+        assertTrue(built.snapshot().recipes().containsKey("cook:smelt_ore_campfire"));
+    }
 }
