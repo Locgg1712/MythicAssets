@@ -1,7 +1,9 @@
 package dev.mythicassets.paper;
 
+import dev.mythicassets.core.MinecraftPackFormats;
 import dev.mythicassets.core.MythicAssetsCore;
 import dev.mythicassets.core.PackFormatConfig;
+import dev.mythicassets.core.block.BlockLootCalculator;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.loader.MaterialCatalog;
 import dev.mythicassets.core.model.AssetId;
@@ -15,12 +17,20 @@ import dev.mythicassets.paper.api.MythicAssetsRegistryReloadEvent;
 import dev.mythicassets.paper.behavior.ItemBehaviorListener;
 import dev.mythicassets.paper.bridge.ItemsAdderBridge;
 import dev.mythicassets.paper.command.MaCommand;
+import dev.mythicassets.paper.compat.PaperRuntimeCompat;
+import dev.mythicassets.paper.delivery.ExternalHostResolver;
 import dev.mythicassets.paper.delivery.HttpPackServer;
 import dev.mythicassets.paper.delivery.PackDeliveryManager;
+import dev.mythicassets.paper.delivery.PackLockService;
+import dev.mythicassets.paper.delivery.RateLimiter;
 import dev.mythicassets.paper.gui.AssetBrowserGui;
+import dev.mythicassets.paper.hook.HookLoader;
+import dev.mythicassets.paper.hook.ProtectionService;
 import dev.mythicassets.paper.hud.EmojiChatListener;
+import dev.mythicassets.paper.hud.ExtendedEmojiListener;
 import dev.mythicassets.paper.hud.HudManager;
 import dev.mythicassets.paper.item.PaperItemFactory;
+import dev.mythicassets.paper.recipe.RecipeChoiceCompat;
 import dev.mythicassets.paper.recipe.RecipeManager;
 import dev.mythicassets.paper.world.CustomBlockManager;
 import dev.mythicassets.paper.world.FurnitureManager;
@@ -28,6 +38,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.ServicePriority;
@@ -59,6 +70,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private PaperItemFactory itemFactory;
     private RecipeManager recipeManager;
     private HudManager hudManager;
+    private ExtendedEmojiListener extendedEmojiListener;
+    private ProtectionService protectionService;
     private CustomBlockManager customBlockManager;
     private FurnitureManager furnitureManager;
     private AssetBrowserGui browserGui;
@@ -91,8 +104,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
-        this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
-        this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
+        applyEmojiConfig();
+        this.protectionService = loadProtectionService();
+        this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
+        applyBlockToolConfig();
+        this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
 
         boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
@@ -103,8 +120,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         boolean required = getConfig().getBoolean("delivery.required", false);
         String prompt = getConfig().getString("delivery.prompt", "MythicAssets Resource Pack");
 
-        this.httpServer = new HttpPackServer(bindHost, port);
+        boolean rateLimitEnabled = getConfig().getBoolean("delivery.rate-limit.enabled", true);
+        int rateLimitRps = getConfig().getInt("delivery.rate-limit.requests-per-second", 10);
+
+        this.httpServer = new HttpPackServer(bindHost, port, new RateLimiter(rateLimitEnabled, rateLimitRps));
         this.deliveryManager = new PackDeliveryManager(httpServer, publicUrl, sendOnJoin, required, prompt);
+        applyDeliveryHardeningConfig();
         if (deliveryEnabled) {
             try {
                 httpServer.start();
@@ -121,6 +142,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(furnitureManager, this);
         pm.registerEvents(hudManager, this);
         pm.registerEvents(new EmojiChatListener(this::getEmojiReplacer), this);
+        pm.registerEvents(extendedEmojiListener, this);
         pm.registerEvents(browserGui, this);
         pm.registerEvents(deliveryManager, this);
 
@@ -137,8 +159,26 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
         hudManager.start();
 
+        String serverMc = PaperRuntimeCompat.detectServerMinecraftVersion();
+        PaperRuntimeCompat.SupportTier supportTier = PaperRuntimeCompat.classifyVersion(serverMc);
+        PackFormatConfig packFmt = resolvePackFormatConfig();
+        if (supportTier == PaperRuntimeCompat.SupportTier.UNSUPPORTED_OLD) {
+            getLogger().warning("Server Minecraft " + serverMc
+                + " is older than the supported range (Paper 1.21.4+ / 26.x). Some features may not work.");
+        }
+        if (!PaperRuntimeCompat.isServerCoveredByPack(serverMc, packFmt)) {
+            getLogger().warning("Configured pack format range (" + packFmt.minFormat() + ".." + packFmt.maxFormat()
+                + ") does not cover running server version " + serverMc
+                + ". Consider widening pack.min-client-version / pack.max-client-version in config.yml.");
+        }
+
         getLogger().info("MythicAssets " + getPluginMeta().getVersion()
             + " enabled (schema=" + MythicAssetsCore.SCHEMA_VERSION
+            + ", mc=" + serverMc
+            + ", packFormats=" + packFmt.minFormat() + ".." + packFmt.maxFormat() + " (" + packFmt.eraLabel() + ")"
+            + ", recipeChoice=" + RecipeChoiceCompat.activeModeName()
+            + ", protectionHooks=" + protectionService.activeHookNames()
+            + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", key=" + itemIdKey.asString()
             + ", activeBuild=" + (activeBuildId == null ? "none" : activeBuildId)
             + ", itemsAdderBridge=" + itemsAdderBridge.isAvailable() + ")");
@@ -157,6 +197,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         if (furnitureManager != null) {
             furnitureManager.cleanupAllSeats();
         }
+        if (protectionService != null) {
+            protectionService.shutdown();
+        }
+        if (deliveryManager != null) {
+            deliveryManager.shutdown();
+        }
         if (httpServer != null) {
             httpServer.stop();
         }
@@ -167,6 +213,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         reloadConfig();
         boolean allowInVanilla = getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false);
         recipeManager.setAllowCustomInVanilla(allowInVanilla);
+        applyEmojiConfig();
+        applyBlockToolConfig();
+        reloadProtectionService();
 
         boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
         String publicUrl = getConfig().getString("delivery.public-base-url", "");
@@ -175,6 +224,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         String prompt = getConfig().getString("delivery.prompt", "MythicAssets Resource Pack");
 
         deliveryManager.updateConfig(publicUrl, sendOnJoin, required, prompt);
+        applyDeliveryHardeningConfig();
         String httpState;
         if (deliveryEnabled && !httpServer.isRunning()) {
             try {
@@ -192,7 +242,95 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         }
 
         buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
-        return "allowCustomInVanilla=" + allowInVanilla + ", http=" + httpState + ", activeBuild=" + activeBuildId();
+        return "allowCustomInVanilla=" + allowInVanilla
+            + ", protectionHooks=" + protectionService.activeHookNames()
+            + ", delivery=" + deliveryManager.getDeliveryModeLabel()
+            + ", http=" + httpState
+            + ", activeBuild=" + activeBuildId();
+    }
+
+    private void applyDeliveryHardeningConfig() {
+        boolean rateLimitEnabled = getConfig().getBoolean("delivery.rate-limit.enabled", true);
+        int rateLimitRps = getConfig().getInt("delivery.rate-limit.requests-per-second", 10);
+        if (httpServer != null && httpServer.getRateLimiter() != null) {
+            httpServer.getRateLimiter().reconfigure(rateLimitEnabled, rateLimitRps);
+        }
+
+        boolean extEnabled = getConfig().getBoolean("delivery.external-host.enabled", false);
+        String extUrl = getConfig().getString("delivery.external-host.url", "");
+        ExternalHostResolver extResolver = new ExternalHostResolver(extEnabled, extUrl);
+
+        boolean kickDecline = getConfig().getBoolean("delivery.kick-on-decline", false);
+        String kickDeclineMsg = getConfig().getString("delivery.kick-decline-message", PackDeliveryManager.DEFAULT_KICK_DECLINE_MSG);
+        boolean kickFail = getConfig().getBoolean("delivery.kick-on-fail", false);
+        String kickFailMsg = getConfig().getString("delivery.kick-fail-message", PackDeliveryManager.DEFAULT_KICK_FAIL_MSG);
+
+        boolean lockEnabled = getConfig().getBoolean("delivery.pack-lock.enabled", false);
+        long lockTimeoutSeconds = getConfig().getLong("delivery.pack-lock.timeout-seconds", 30L);
+        boolean lockHideHud = getConfig().getBoolean("delivery.pack-lock.hide-hud", true);
+
+        PackLockService lockService = deliveryManager.getPackLockService();
+        lockService.reload(lockEnabled, lockTimeoutSeconds, lockHideHud);
+        lockService.setOnLockCallback(uuid -> {
+            if (!lockHideHud || hudManager == null) {
+                return;
+            }
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) {
+                hudManager.hideAllBossBars(player);
+            }
+        });
+        if (hudManager != null) {
+            hudManager.setHudSuppressedCheck(lockService::shouldHideHud);
+        }
+        deliveryManager.updateHardeningConfig(extResolver, kickDecline, kickDeclineMsg, kickFail, kickFailMsg, lockService);
+    }
+
+    private ProtectionService loadProtectionService() {
+        boolean enabled = getConfig().getBoolean("protection.enabled", true);
+        boolean wg = getConfig().getBoolean("protection.worldguard", true);
+        boolean gp = getConfig().getBoolean("protection.griefprevention", true);
+        boolean towny = getConfig().getBoolean("protection.towny", true);
+        boolean fallback = getConfig().getBoolean("protection.bukkit-fake-event-fallback", true);
+        String denyMsg = getConfig().getString("protection.deny-message", ProtectionService.DEFAULT_DENY_MESSAGE);
+        return HookLoader.load(this, enabled, wg, gp, towny, fallback, denyMsg);
+    }
+
+    private void reloadProtectionService() {
+        if (protectionService == null) {
+            return;
+        }
+        boolean enabled = getConfig().getBoolean("protection.enabled", true);
+        boolean wg = getConfig().getBoolean("protection.worldguard", true);
+        boolean gp = getConfig().getBoolean("protection.griefprevention", true);
+        boolean towny = getConfig().getBoolean("protection.towny", true);
+        boolean fallback = getConfig().getBoolean("protection.bukkit-fake-event-fallback", true);
+        String denyMsg = getConfig().getString("protection.deny-message", ProtectionService.DEFAULT_DENY_MESSAGE);
+        protectionService.reload(enabled, HookLoader.discoverHooks(getLogger(), enabled, wg, gp, towny, fallback), denyMsg);
+    }
+
+    private void applyEmojiConfig() {
+        if (extendedEmojiListener == null) {
+            return;
+        }
+        extendedEmojiListener.reconfigure(
+            getConfig().getBoolean("emoji.sign", true),
+            getConfig().getBoolean("emoji.anvil", true),
+            getConfig().getBoolean("emoji.book", true),
+            getConfig().getBoolean("emoji.inventory-title", true),
+            getConfig().getBoolean("emoji.scoreboard", true)
+        );
+    }
+
+    private void applyBlockToolConfig() {
+        if (customBlockManager == null) {
+            return;
+        }
+        customBlockManager.reloadConfig(
+            getConfig().getBoolean("blocks.cancel-break-wrong-tool", true),
+            getConfig().getString("blocks.wrong-tool-message", CustomBlockManager.DEFAULT_WRONG_TOOL_MESSAGE),
+            getConfig().getDouble("blocks.fortune-bonus-per-level", BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL)
+        );
     }
 
     public void activateBuildOnMainThread(BuildStore.StoredBuild build) {
@@ -203,8 +341,17 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         recipeManager.reloadRecipes();
         hudManager.onRegistryReload(build.snapshot());
+        if (extendedEmojiListener != null) {
+            org.bukkit.scoreboard.ScoreboardManager sbMgr = Bukkit.getScoreboardManager();
+            if (sbMgr != null) {
+                extendedEmojiListener.replaceScoreboardObjectives(sbMgr.getMainScoreboard());
+            }
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                extendedEmojiListener.replaceScoreboardObjectives(player.getScoreboard());
+            }
+        }
 
-        if (httpServer.isRunning()) {
+        if (httpServer.isRunning() || deliveryManager.isExternalHostActive()) {
             try {
                 byte[] zipBytes = Files.readAllBytes(build.zipPath());
                 deliveryManager.publishAndGetUrl(build.buildId(), build.manifest().zipSha1(), zipBytes);
@@ -219,12 +366,28 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         Bukkit.getPluginManager().callEvent(new MythicAssetsRegistryReloadEvent(prev, build.buildId(), registryVersion()));
     }
 
+    public PackFormatConfig resolvePackFormatConfig() {
+        String minVer = getConfig().getString("pack.min-client-version", MinecraftPackFormats.DEFAULT_MIN_CLIENT_VERSION);
+        String maxVer = getConfig().getString("pack.max-client-version", MinecraftPackFormats.DEFAULT_MAX_CLIENT_VERSION);
+        int minFmt = getConfig().getInt("pack.min-format", 0);
+        int maxFmt = getConfig().getInt("pack.max-format", 0);
+        int legacyFmt = getConfig().getInt("pack.pack-format", 0);
+        if (!getConfig().isSet("pack.min-client-version") && legacyFmt > 0) {
+            String legacyTarget = getConfig().getString("pack.target-client-version", "");
+            if (legacyTarget != null && !legacyTarget.isBlank()) {
+                maxVer = legacyTarget;
+            }
+        }
+        String description = getConfig().getString("pack.description", PackFormatConfig.DEFAULT_DESCRIPTION);
+        return MinecraftPackFormats.resolveConfig(
+            minVer, maxVer, minFmt, maxFmt, legacyFmt,
+            PaperRuntimeCompat.detectServerMinecraftVersion(),
+            description
+        );
+    }
+
     public DeterministicPackBuilder createBuilder() {
-        String targetVer = getConfig().getString("pack.target-client-version", "26.3");
-        int configuredFormat = getConfig().getInt("pack.pack-format", 0);
-        PackFormatConfig fmt = configuredFormat > 0
-            ? PackFormatConfig.verified(targetVer, configuredFormat)
-            : PackFormatConfig.UNVERIFIED;
+        PackFormatConfig fmt = resolvePackFormatConfig();
 
         ZipSafetyLimits limits = new ZipSafetyLimits(
             getConfig().getInt("zip-limits.max-files", ZipSafetyLimits.DEFAULT.maxFiles()),
@@ -359,6 +522,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return itemFactory;
     }
 
+    public ProtectionService getProtectionService() {
+        return protectionService;
+    }
+
     public CustomBlockManager getCustomBlockManager() {
         return customBlockManager;
     }
@@ -377,6 +544,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public HudManager getHudManager() {
         return hudManager;
+    }
+
+    public ExtendedEmojiListener getExtendedEmojiListener() {
+        return extendedEmojiListener;
     }
 
     public AssetBrowserGui getBrowserGui() {

@@ -1,0 +1,97 @@
+# ItemsAdder Importer & Bridge
+
+MythicAssets cung cấp bộ chuyển đổi clean-room (`ItemsAdderImporter`) và cầu nối reflection-only (`ItemsAdderBridge`) giúp server đang dùng **ItemsAdder 4.x** chuyển sang MythicAssets an toàn mà **không** cần phụ thuộc hoặc shade file JAR thương mại (`target.jar`).
+
+## Lệnh sử dụng
+
+```text
+/ma import itemsadder                # Dry-run preview từ plugins/ItemsAdder/
+/ma import itemsadder --apply        # Áp dụng import từ plugins/ItemsAdder/ -> plugins/MythicAssets/packs/
+/ma import itemsadder <path>         # Dry-run preview từ đường dẫn tùy chọn
+/ma import itemsadder <path> --apply # Áp dụng import từ đường dẫn tùy chọn
+```
+
+- Quyền yêu cầu: `mythicassets.admin` (mặc định `op`).
+- Java API: `ItemsAdderImporter.importAll(Path iaDir, Path maDir)` (alias của `apply`), `ItemsAdderImporter.preview(Path iaRoot)`.
+- Summary log chuẩn:
+  ```text
+  Imported X items, Y blocks, Z furniture, W fonts
+  ```
+
+## Cấu trúc thư mục hỗ trợ
+
+1. **IA 3.3+ / 4.x:** `plugins/ItemsAdder/contents/<namespace>/configs/*.yml` (asset trong `contents/<namespace>/resourcepack/assets/<namespace>/...`).
+2. **Legacy IA:** `plugins/ItemsAdder/data/items_packs/<namespace>/*.yml` (fallback asset trong `data/resource_pack/assets/<namespace>/...`).
+3. Truyền thẳng thư mục chứa `<namespace>/configs/`: importer tự nhận diện thư mục con hợp lệ.
+
+## Bảng ánh xạ cấu hình (IA 4.x → MythicAssets Schema v1)
+
+### Items
+
+| ItemsAdder (`items.<id>`) | MythicAssets (`items.<id>`) | Ghi chú |
+| --- | --- | --- |
+| `display_name` | `name` | Giữ nguyên MiniMessage / `&` / `:emoji:` |
+| `lore` | `lore` | List string |
+| `resource.material` | `material` | Viết hoa, mặc định `PAPER` |
+| `resource.model_id` | `custom_model_data` | Số nguyên |
+| `resource.generate: false` + `model_path` | `model: <ns>:<path>` | Copy `.json` vào `models/` |
+| `resource.textures[0]` | `texture: <path>` | Tự bỏ tiền tố `textures/` và hậu tố `.png` |
+| `durability.max_custom_durability` | `max_durability` | — |
+| `durability.unbreakable` | `unbreakable` | Boolean |
+| `enchants` (`NAME:LVL`) | `enchantments` | Map lowercase → int |
+| `specific_properties.armor` | `equipment: { id, slot }` | Gắn với `armors_rendering` / `equipments` |
+
+### Blocks (`specific_properties.block` & top-level `loots`)
+
+| ItemsAdder | MythicAssets (`blocks.<id>`) | Ghi chú |
+| --- | --- | --- |
+| `hardness` | `hardness` | Double |
+| `light_level` | `light_level` | Clamp `0..15` |
+| `cancel_drop: true` | `drop_self: false` | — |
+| `sound.place` / `sound.place.name` | `place_sound` | Hỗ trợ cả string lẫn object |
+| `sound.break` / `sound.break.name` | `break_sound` | Hỗ trợ cả string lẫn object |
+| `placed_model.type` | `base_block: BARRIER` | MythicAssets dùng display-backed block |
+| `break_tools_whitelist` | `tool: { type, tier, cancel_break_wrong_tool: true }` | Suy luận tool chung & tier tối thiểu |
+| `specific_properties.block.loots` hoặc `loots.blocks.<id>.items` | `drops[]` | Map `min_amount`/`max_amount`/`amount`/`chance` (tự chuẩn hóa `0..100` → `0.0..1.0`)/`ignore_fortune` → `fortune`/`silk_touch` |
+
+### Furniture (`behaviours.furniture` & `behaviours.furniture_sit`)
+
+| ItemsAdder | MythicAssets (`furniture.<id>`) | Ghi chú |
+| --- | --- | --- |
+| `solid` | `solid` | Boolean |
+| `light_level` | `light_level` | Clamp `0..15` |
+| `fixed_rotation` | `rotatable: !fixed_rotation` | Đảo ngược |
+| `hitbox.length` / `width` | `hitbox_width` | `max(length, width)` |
+| `hitbox.height` | `hitbox_height` | Double |
+| `behaviours.furniture_sit` | `sittable: true` | Hỗ trợ cả map lẫn `true` |
+| `place_sound` / `sound.place` | `place_sound` | — |
+| `break_sound` / `sound.break` | `break_sound` | — |
+
+### Fonts, Equipment, Sounds, Recipes
+
+| ItemsAdder | MythicAssets | Ghi chú |
+| --- | --- | --- |
+| `font_images.<id>.path` | `font_images.<id>.texture` | Bỏ `textures/` và `.png` |
+| `font_images.<id>.y_position` | `ascent` | Mặc định `7` |
+| `font_images.<id>.scale_ratio` | `height` | Mặc định `8` |
+| `font_images.<id>.symbol` | `symbol` | Tùy chọn |
+| `armors_rendering` / `equipments` (`layer_1`/`layer_2`) | `equipment.<id>` (`humanoid`/`humanoid_leggings`) | Copy PNG |
+| `sounds.<id>.path` | `sounds.<id>.files: [<path>]` | Copy `.ogg` |
+| `recipes.crafting_table.*` | `recipes.*` (`SHAPED`/`SHAPELESS`) | Loại recipe khác được report unsupported |
+
+## Xử lý cảnh báo & field chưa hỗ trợ
+
+- Mọi section / field chưa ánh xạ tự động đều được liệt kê trong `report.unsupportedFields()` (không âm thầm bỏ qua).
+- ID trùng giữa nhiều file YAML trong cùng namespace được ghi rõ trong `report.warnings()`.
+
+## `ItemsAdderBridge` (Reflection-only)
+
+`paper/src/main/java/dev/mythicassets/paper/bridge/ItemsAdderBridge.java` đọc dữ liệu ItemsAdder lúc runtime bằng reflection (không import cứng, không shade `dev/lone/` hoặc `itemsadder/`):
+
+- `isAvailable()`
+- `resolveItem(String namespacedId)` / `listKnownIds()` (`CustomStack`)
+- `isCustomBlockId(String namespacedId)` / `listKnownBlockIds()` (`CustomBlock`)
+- `listKnownFurnitureIds()` (`CustomFurniture`)
+- `resolveFontImageGlyph(String namespacedId)` / `listKnownFontImageIds()` (`FontImageWrapper`)
+
+Khi server không cài ItemsAdder, mọi method đều trả `false`, `Optional.empty()`, hoặc `Set.of()`.

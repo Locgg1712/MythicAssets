@@ -11,6 +11,9 @@ softdepend:
   - MythicMobs
   - ItemsAdder
   - PlaceholderAPI
+  - WorldGuard
+  - GriefPrevention
+  - Towny
 
 commands:
   ma:
@@ -50,6 +53,15 @@ permissions:
     default: op
   mythicassets.emoji.chat:
     description: "Allows :emoji: shortcode replacement in chat"
+    default: op
+  mythicassets.emoji.sign:
+    description: "Allows :emoji: shortcode replacement on signs"
+    default: op
+  mythicassets.emoji.anvil:
+    description: "Allows :emoji: shortcode replacement in anvil renames"
+    default: op
+  mythicassets.emoji.book:
+    description: "Allows :emoji: shortcode replacement in books"
     default: op
   mythicassets.hud:
     description: Allows toggling HUDs with /ma hud

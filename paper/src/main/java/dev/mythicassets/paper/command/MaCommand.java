@@ -442,7 +442,15 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         AssetRegistrySnapshot snap = plugin.getActiveSnapshot();
         Map<PlayerResourcePackStatusEvent.Status, Integer> counts = plugin.getDeliveryManager().getStatusCounts();
+        String serverMc = dev.mythicassets.paper.compat.PaperRuntimeCompat.detectServerMinecraftVersion();
+        dev.mythicassets.paper.compat.PaperRuntimeCompat.SupportTier tier =
+            dev.mythicassets.paper.compat.PaperRuntimeCompat.classifyVersion(serverMc);
+        dev.mythicassets.core.PackFormatConfig fmt = plugin.resolvePackFormatConfig();
         sender.sendMessage("[MythicAssets] Status:"
+            + "\n  Server MC: " + serverMc + " (" + tier + ")"
+            + "\n  Pack Format Range: " + fmt.minFormat() + ".." + fmt.maxFormat()
+            + " (" + fmt.eraLabel() + ", target=" + fmt.targetClientVersion() + ")"
+            + "\n  RecipeChoice Mode: " + dev.mythicassets.paper.recipe.RecipeChoiceCompat.activeModeName()
             + "\n  Active Build: " + plugin.activeBuildId().orElse("none")
             + "\n  Items=" + snap.items().size()
             + " Fonts=" + snap.fontImages().size()
@@ -452,9 +460,13 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + " Blocks=" + snap.blocks().size()
             + " Furniture=" + snap.furniture().size()
             + " Recipes=" + snap.recipes().size()
+            + "\n  Delivery Mode: " + plugin.getDeliveryManager().getDeliveryModeLabel()
             + "\n  HTTP Server: " + (plugin.getHttpServer().isRunning() ? "RUNNING (port " + plugin.getHttpServer().getPort() + ")" : "OFF")
+            + " | RateLimit Blocked: " + plugin.getHttpServer().getRateLimiter().blockedCount()
             + "\n  Pack URL: " + (plugin.getDeliveryManager().getActiveUrl() == null ? "none" : plugin.getDeliveryManager().getActiveUrl())
+            + "\n  Pack-Locked Players: " + plugin.getDeliveryManager().getPackLockService().lockedCount()
             + "\n  Client Statuses: " + counts
+            + "\n  Protection Hooks: " + plugin.getProtectionService().activeHookNames()
             + "\n  ItemsAdder Bridge: " + (plugin.getItemsAdderBridge().isAvailable() ? "AVAILABLE" : "inactive"));
         return true;
     }
@@ -463,22 +475,36 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (!checkPerm(sender, "mythicassets.admin")) {
             return true;
         }
-        if (args.length < 3 || !"itemsadder".equalsIgnoreCase(args[1])) {
-            sender.sendMessage("Cú pháp: /ma import itemsadder <path> [--apply]");
+        if (args.length < 2 || !"itemsadder".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply]");
             return true;
         }
-        Path iaRoot = Path.of(args[2]);
-        boolean apply = args.length >= 4 && "--apply".equalsIgnoreCase(args[3]);
+        Path iaRoot;
+        boolean apply;
+        if (args.length == 2) {
+            iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
+            apply = false;
+        } else if ("--apply".equalsIgnoreCase(args[2])) {
+            iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
+            apply = true;
+        } else {
+            iaRoot = Path.of(args[2]);
+            apply = args.length >= 4 && "--apply".equalsIgnoreCase(args[3]);
+        }
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 ItemsAdderImporter.ImportReport report = apply
-                    ? ItemsAdderImporter.apply(iaRoot, plugin.getPacksDir())
+                    ? ItemsAdderImporter.importAll(iaRoot, plugin.getPacksDir())
                     : ItemsAdderImporter.preview(iaRoot);
                 if (!plugin.isEpochActive(gen)) {
                     return;
                 }
-                Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(report.formatSummary()));
+                String summary = report.formatSummary();
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    plugin.getLogger().info("[MythicAssets] " + summary.replace('\n', ' '));
+                    sender.sendMessage(summary);
+                });
             } catch (Exception ex) {
                 if (plugin.isEpochActive(gen)) {
                     Bukkit.getScheduler().runTask(plugin, () ->
@@ -530,6 +556,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "import".equals(sub)) {
             return List.of("itemsadder");
+        }
+        if (args.length == 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
+            return Arrays.asList("--apply");
         }
         if (args.length == 4 && "import".equals(sub)) {
             return Arrays.asList("--apply");

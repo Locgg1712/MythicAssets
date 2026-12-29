@@ -1,32 +1,35 @@
 # MythicAssets
 
-Standalone **Paper 26.3 / JDK 25** custom-assets plugin providing deterministic resource pack building, strict validation, BetterModel/ZIP merging, atomic versioned rollbacks, custom items/armor/blocks/furniture/recipes/HUDs/emojis/sounds, embedded HTTP pack delivery, an in-game GUI browser, and an ItemsAdder dry-run migrator.
+Standalone **Paper 26.1–26.4.1** (+ **1.21.4–1.21.11** backwards compatibility) custom-assets plugin providing deterministic resource pack building, strict validation, multi-era `pack.mcmeta` generation, BetterModel/ZIP merging, atomic versioned rollbacks, custom items/armor/blocks/furniture/recipes/HUDs/emojis/sounds, embedded HTTP pack delivery, an in-game GUI browser, and an ItemsAdder dry-run migrator.
 
-> Clean-room original Java 25 implementation. Zero hard dependencies on ItemsAdder, MythicMobs, BetterModel, or MythicExpansion.
+> Clean-room original implementation (`:core` targets Java 21 bytecode; `:paper` targets Java 25 on Paper 26.x and Java 21 on Paper 1.21.4+). Zero hard dependencies on ItemsAdder, MythicMobs, BetterModel, or MythicExpansion.
 
 ## Feature Matrix (ItemsAdder Parity)
 
 | Feature | MythicAssets |
 |---|---|
-| Custom 2D/3D items (`item_model` + optional CMD) | Yes (Paper 26.3 native `ItemMeta#setItemModel`) |
+| Multi-version Paper support | Yes (`1.21.4`–`1.21.11`, `26.1.2`, `26.2`, `26.3`, `26.4.1`; `api-version: '1.21'`) |
+| Multi-era `pack.mcmeta` (`min_format`/`max_format`) | Yes (default dual-era `46..104`, or `26.x`-only `84..104` via config) |
+| Custom 2D/3D items (`item_model` + optional CMD) | Yes (Paper native `ItemMeta#setItemModel`) |
 | PDC-only item identity (`mythicassets:item_id`) | Yes (rename-safe, texture-update-safe) |
 | Custom durability, glow, dye, enchantments, attributes, food | Yes |
 | Declarative item behaviors (`RIGHT_CLICK`, `LEFT_CLICK`, `EAT`, `HIT`) with cooldowns | Yes |
 | Custom Armor (vanilla `equipment` JSON + `EquippableComponent`) | Yes (no core shaders required) |
-| Font images / Emojis (deterministic PUA `U+E000..U+F7FF`, `:emoji:` chat/text) | Yes |
+| Font images / Emojis (deterministic PUA `U+E000..U+F7FF`, `:emoji:` chat/sign/anvil/book/inventory/scoreboard) | Yes (shared `FontReplacer` + `ExtendedEmojiListener`) |
 | Negative/positive pixel shift font (`SpaceFont` `U+F801..U+F82D`, `:space_<N>:`) | Yes |
 | Custom HUDs (`ACTIONBAR` & Adventure `BossBar`, `{bar:...}` icon bars, rich placeholders + PlaceholderAPI soft-hook) | Yes |
 | Custom Sounds (`sounds.json` merger preserving underscores + `/ma playsound`) | Yes |
-| Custom Blocks (`ItemDisplay` + chunk PDC, non-block placement, Survival `BARRIER` hardness breaking, light levels, cancellable events) | Yes |
+| Custom Blocks (`ItemDisplay` + chunk PDC, hardness, light, tool/tier check, Fortune, Silk Touch, `drops[]` loot tables) | Yes |
 | Custom Furniture (`ItemDisplay` + `Interaction` hitbox, 8-way rotation, occupied-seat guard, orphan seat cleanup, cancellable events) | Yes |
-| Custom Recipes (all 7 types, PDC-native `RecipeChoice.predicateChoice`, vanilla-recipe spoof protection) | Yes |
+| Custom Recipes (all 7 types, `RecipeChoiceCompat` using `predicateChoice` on 26.2+ & `ExactChoice` fallback on 1.21.4–26.1.2, vanilla-recipe spoof protection) | Yes |
 | In-game paginated Browser & full 7-type Recipe Preview GUI (`/ma gui`, left/right/shift-left click, Back) | Yes |
 | Deterministic ZIP Builder (sorted entries, fixed timestamp, SHA-256/SHA-1) | Yes (`5,000` items in `~0.56s`) |
-| Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict guards) | Yes |
+| Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict, format-drift guards) | Yes |
 | Atomic Versioned Build Store + Rollback | Yes |
-| Embedded JDK HTTP Pack Delivery + `HEAD` self-check + client status tracking | Yes |
-| ItemsAdder Migrator (`/ma import itemsadder <path> [--apply]`) | Yes (dry-run preview + unsupported report) |
-| Optional Reflection-Only ItemsAdder Soft-Bridge | Yes (never shades or commits commercial JARs) |
+| Embedded JDK HTTP Pack Delivery + `HEAD` self-check + external-host + rate-limit + pack-lock + kick policies | Yes (see [pack-delivery.md](docs/pack-delivery.md)) |
+| Soft-depend Protection Hooks (`WorldGuard`, `GriefPrevention`, `Towny`, fake-event fallback) | Yes (reflection-only, zero hard deps) |
+| ItemsAdder 4.x Migrator (`/ma import itemsadder [path] [--apply]`) | Yes (items, blocks/tools/loots, furniture/sit, fonts, equipment, sounds, recipes — see [importer.md](docs/importer.md)) |
+| Optional Reflection-Only ItemsAdder Soft-Bridge | Yes (`CustomStack`, `CustomBlock`, `CustomFurniture`, `FontImageWrapper`; never shades JARs) |
 
 ## Commands & Permissions
 
@@ -45,20 +48,27 @@ Standalone **Paper 26.3 / JDK 25** custom-assets plugin providing deterministic 
 | `/ma hud <list\|show\|hide> [id]` | `mythicassets.hud` (`op`) | Toggle ActionBar/BossBar HUDs |
 | `/ma playsound <id> [player] [vol] [pitch]` | `mythicassets.playsound` (`op`) | Play custom sound event |
 | `/ma repair [player]` | `mythicassets.admin` (`op`) | Repair held MythicAssets item |
-| `/ma status` | `mythicassets.admin` (`op`) | Show active build, counts, HTTP health, client statuses, bridge status |
-| `/ma import itemsadder <path> [--apply]` | `mythicassets.admin` (`op`) | Dry-run preview (default) or migrate ItemsAdder configs |
+| `/ma status` | `mythicassets.admin` (`op`) | Show server MC version/tier, pack format range, `RecipeChoice` mode, active build, counts, HTTP health, client statuses, bridge status |
+| `/ma import itemsadder [path] [--apply]` | `mythicassets.admin` (`op`) | Dry-run preview (default) or migrate ItemsAdder configs (defaults to `plugins/ItemsAdder`) |
 
 ## Architecture
 
-- `core/` — 100% Bukkit/Paper-free validation, YAML loader, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/SpaceFont/HUD-bar engine, sound merger, atomic `BuildStore`, and ItemsAdder importer.
-- `paper/` — Paper 26.3 runtime, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, PDC-native recipes with vanilla-spoof guard, behaviors, custom blocks, furniture, HUDs (+ PlaceholderAPI soft-hook), emoji chat, 7-type GUI browser, embedded HTTP server, reflection-only ItemsAdder bridge, and `/ma` CLI.
+- `core/` — 100% Bukkit/Paper-free (Java 21 bytecode) validation, `MinecraftPackFormats` (`1.21.4`–`26.4.1`), YAML loader, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/`FontReplacer`/`SpaceFont`/HUD-bar engine, `BlockLootCalculator`, sound merger, atomic `BuildStore`, and `ItemsAdderImporter`.
+- `paper/` — Multi-version Paper runtime (`1.21.4+` / `26.1`–`26.4.1`), `PaperRuntimeCompat`, `RecipeChoiceCompat`, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, PDC-native recipes with vanilla-spoof guard, behaviors, custom blocks (tool/fortune/silk-touch/drops), furniture, protection hooks, HUDs (+ PlaceholderAPI soft-hook), extended emoji listeners (chat/sign/anvil/book/inventory/scoreboard), 7-type GUI browser, hardened embedded HTTP server, reflection-only ItemsAdder bridge, and `/ma` CLI.
 - `fixtures/` — Minimal C01 fixture (`shadowmancer`) and full showcase fixture (`shadowmancer_full`).
-- `docs/` — [Plan](docs/plan.md), [Schema v1](docs/schema.md), [Error Codes](docs/errors.md), [ItemsAdder Migration](docs/migration-itemsadder.md), [Release Checklist](docs/release.md).
+- `docs/` — [Roadmap](docs/ROADMAP.md), [Schema v1](docs/schema.md), [Pack Delivery](docs/pack-delivery.md), [ItemsAdder Importer](docs/importer.md), [Error Codes](docs/errors.md), [ItemsAdder Migration](docs/migration-itemsadder.md), [Release Checklist](docs/release.md).
 
 ## Build & Verify
 
 ```bash
+# Default (Paper 26.3.build.278-stable)
 ./gradlew clean check --no-daemon
+
+# Test against specific Paper API versions
+./gradlew clean check -PpaperApiVersion=1.21.4-R0.1-SNAPSHOT --no-daemon
+./gradlew clean check -PpaperApiVersion=26.1.2.build.74-stable --no-daemon
+./gradlew clean check -PpaperApiVersion=26.2.build.135-stable --no-daemon
+./gradlew clean check -PpaperApiVersion=26.4.1.build.93-beta --no-daemon
 ```
 
 ## Optional Local Classpath (`local-libs/`)

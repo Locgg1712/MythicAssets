@@ -1,9 +1,19 @@
 # MythicAssets Configuration
 
 pack:
-  target-client-version: "26.3"
-  # Leave null/0 to use the plugin default fallback until verified on your target client.
+  # Minimum and maximum target Minecraft client versions.
+  # Default "1.21.4" -> "26.4.1" emits a dual-era pack.mcmeta (formats 46..104)
+  # compatible with 1.21.4-1.21.11 AND 26.1, 26.1.2, 26.2, 26.3, 26.4, 26.4.1.
+  # Set min-client-version to "26.1" for a modern 26.x-only pack (formats 84..104).
+  # Use "auto" to follow the running Paper server's Minecraft version.
+  min-client-version: "1.21.4"
+  max-client-version: "26.4.1"
+  # Optional explicit numeric overrides (0 = auto-resolve from versions above).
+  min-format: 0
+  max-format: 0
+  # Legacy single-format override (kept for backwards compatibility; 0 = disabled).
   pack-format: 0
+  description: "MythicAssets Resource Pack"
 
 delivery:
   # Enable embedded JDK HTTP server to serve versioned packs (/packs/<build>/<sha1>.zip)
@@ -15,6 +25,25 @@ delivery:
   send-on-join: true
   required: false
   prompt: "MythicAssets Resource Pack"
+  # Optional external host (overrides embedded HTTP URL when enabled).
+  # Supports direct .zip URL, base URL, or {build} / {sha1} template placeholders.
+  external-host:
+    enabled: false
+    url: ""
+  # Per-IP token-bucket rate limiter on the embedded HTTP server.
+  rate-limit:
+    enabled: true
+    requests-per-second: 10
+  # Kick policies for resource pack responses.
+  kick-on-decline: false
+  kick-decline-message: "&cBạn cần chấp nhận resource pack để tham gia server."
+  kick-on-fail: false
+  kick-fail-message: "&cKhông thể tải resource pack. Vui lòng thử kết nối lại."
+  # Lock player movement and hide HUDs while resource pack downloads/applies (ACCEPTED/DOWNLOADED).
+  pack-lock:
+    enabled: false
+    timeout-seconds: 30
+    hide-hud: true
 
 zip-limits:
   max-files: 10000
@@ -25,3 +54,23 @@ zip-limits:
 crafting:
   # Block MythicAssets custom items from being consumed as ingredients in vanilla recipes
   allow-custom-items-in-vanilla-recipes: false
+
+protection:
+  enabled: true
+  worldguard: true
+  griefprevention: true
+  towny: true
+  bukkit-fake-event-fallback: true
+  deny-message: "&cBạn không có quyền thao tác ở khu vực được bảo vệ này."
+
+emoji:
+  sign: true
+  anvil: true
+  book: true
+  inventory-title: true
+  scoreboard: true
+
+blocks:
+  cancel-break-wrong-tool: true
+  wrong-tool-message: "&cBạn cần dùng đúng công cụ để phá khối này."
+  fortune-bonus-per-level: 0.5

@@ -2,6 +2,9 @@ package dev.mythicassets.core;
 
 import dev.mythicassets.core.importer.ItemsAdderImporter;
 import dev.mythicassets.core.loader.DefaultMaterialCatalog;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.CustomBlockDefinition;
+import dev.mythicassets.core.model.FurnitureDefinition;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
 import org.junit.jupiter.api.Test;
@@ -13,6 +16,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ItemsAdderImporterTest {
@@ -78,6 +82,7 @@ class ItemsAdderImporterTest {
         assertEquals(1, preview.convertedCounts().get("font_images"));
         assertEquals(1, preview.convertedCounts().get("sounds"));
         assertEquals(1, preview.convertedCounts().get("recipes"));
+        assertTrue(preview.formatSummary().contains("Imported 1 items, 0 blocks, 0 furniture, 1 fonts"));
         assertTrue(preview.unsupportedFields().stream()
             .anyMatch(u -> u.fieldPath().contains("custom_unsupported_flag")));
 
@@ -97,5 +102,192 @@ class ItemsAdderImporterTest {
         assertEquals(1, built.snapshot().fontImages().size());
         assertEquals(1, built.snapshot().sounds().size());
         assertEquals(1, built.snapshot().recipes().size());
+    }
+
+    @Test
+    void importsBlocksWithToolsDropsFurnitureSitFontsAndBuildsEndToEnd(@TempDir Path tempDir) throws IOException {
+        Path iaRoot = tempDir.resolve("ItemsAdder");
+        Path ns = iaRoot.resolve("contents/myia");
+        Files.createDirectories(ns.resolve("configs"));
+        Files.createDirectories(ns.resolve("resourcepack/assets/myia/textures/item"));
+        Files.createDirectories(ns.resolve("resourcepack/assets/myia/textures/block"));
+        Files.createDirectories(ns.resolve("resourcepack/assets/myia/textures/font"));
+        Files.write(ns.resolve("resourcepack/assets/myia/textures/item/ruby.png"), PNG);
+        Files.write(ns.resolve("resourcepack/assets/myia/textures/block/ruby_ore.png"), PNG);
+        Files.write(ns.resolve("resourcepack/assets/myia/textures/font/star.png"), PNG);
+
+        Files.writeString(ns.resolve("configs/items.yml"), """
+            info:
+              namespace: myia
+            items:
+              ruby:
+                display_name: "Ruby Gem"
+                resource:
+                  material: DIAMOND
+                  generate: true
+                  textures:
+                    - textures/item/ruby.png
+                durability:
+                  unbreakable: true
+            """);
+
+        Files.writeString(ns.resolve("configs/blocks.yml"), """
+            info:
+              namespace: myia
+            items:
+              ruby_ore:
+                display_name: "Ruby Ore"
+                resource:
+                  material: PAPER
+                  generate: true
+                  textures:
+                    - block/ruby_ore.png
+                specific_properties:
+                  block:
+                    hardness: 3.5
+                    light_level: 6
+                    cancel_drop: true
+                    break_tools_whitelist:
+                      - IRON_PICKAXE
+                      - DIAMOND_PICKAXE
+                    sound:
+                      place:
+                        name: block.stone.place
+                      break:
+                        name: block.stone.break
+                    placed_model:
+                      type: REAL_NOTE
+            loots:
+              blocks:
+                ruby_ore:
+                  type: myia:ruby_ore
+                  items:
+                    drop_ruby:
+                      item: myia:ruby
+                      min_amount: 1
+                      max_amount: 2
+                      chance: 100
+                      ignore_fortune: false
+            """);
+
+        Files.writeString(ns.resolve("configs/furniture.yml"), """
+            info:
+              namespace: myia
+            items:
+              ruby_chair:
+                display_name: "Ruby Chair"
+                resource:
+                  material: PAPER
+                  generate: true
+                  textures:
+                    - item/ruby.png
+                behaviours:
+                  furniture:
+                    solid: true
+                    light_level: 2
+                    fixed_rotation: true
+                    hitbox:
+                      length: 1.5
+                      width: 1.0
+                      height: 1.8
+                    place_sound: block.wood.place
+                    break_sound: block.wood.break
+                  furniture_sit:
+                    sit_height: 0.5
+            """);
+
+        Files.writeString(ns.resolve("configs/fonts.yml"), """
+            info:
+              namespace: myia
+            font_images:
+              star:
+                path: textures/font/star.png
+                y_position: 7
+                scale_ratio: 8
+                symbol: "\\uE123"
+            """);
+
+        Files.writeString(ns.resolve("configs/duplicate.yml"), """
+            info:
+              namespace: myia
+            items:
+              ruby:
+                display_name: "Duplicate Ruby"
+                resource:
+                  material: DIAMOND
+                  generate: true
+                  textures:
+                    - item/ruby.png
+                unknown_extra: true
+            """);
+
+        Path outPacks = tempDir.resolve("out/packs");
+        ItemsAdderImporter.ImportReport report = ItemsAdderImporter.importAll(iaRoot, outPacks);
+        assertTrue(report.applied());
+        assertTrue(report.formatSummary().contains("Imported 3 items, 1 blocks, 1 furniture, 1 fonts"),
+            () -> "Unexpected summary:\n" + report.formatSummary());
+        assertTrue(report.warnings().stream().anyMatch(w -> w.contains("Trùng ID item")));
+        assertTrue(report.unsupportedFields().stream().anyMatch(u -> u.fieldPath().contains("unknown_extra")));
+
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+        DeterministicPackBuilder.BuildResult built = builder.build(outPacks, tempDir.resolve("imports"), "b-ia-full");
+        assertTrue(built.success(), () -> built.validation().formatReport());
+
+        CustomBlockDefinition ore = built.snapshot().blocks().get("myia:ruby_ore");
+        assertNotNull(ore);
+        assertEquals(3.5, ore.hardness());
+        assertEquals(6, ore.lightLevel());
+        assertFalse(ore.dropSelf());
+        assertEquals("block.stone.place", ore.placeSound());
+        assertEquals("block.stone.break", ore.breakSound());
+        assertNotNull(ore.tool());
+        assertEquals("PICKAXE", ore.tool().type());
+        assertEquals("IRON", ore.tool().tier());
+        assertEquals(1, ore.drops().size());
+        assertEquals("myia:ruby", ore.drops().get(0).item());
+        assertEquals(1, ore.drops().get(0).minAmount());
+        assertEquals(2, ore.drops().get(0).maxAmount());
+        assertEquals(1.0, ore.drops().get(0).chance());
+        assertTrue(ore.drops().get(0).fortune());
+
+        FurnitureDefinition chair = built.snapshot().furniture().get("myia:ruby_chair");
+        assertNotNull(chair);
+        assertTrue(chair.sittable());
+        assertFalse(chair.rotatable());
+        assertTrue(chair.solid());
+        assertEquals(2, chair.lightLevel());
+        assertEquals(1.5, chair.hitboxWidth());
+        assertEquals(1.8, chair.hitboxHeight());
+
+        assertTrue(built.snapshot().fontImages().containsKey(AssetId.parse("myia:star").asString()));
+    }
+
+    @Test
+    void supportsLegacyDataItemsPacksAndResourcePackFallback(@TempDir Path tempDir) throws IOException {
+        Path iaRoot = tempDir.resolve("ItemsAdder");
+        Path legacyNs = iaRoot.resolve("data/items_packs/legacy");
+        Files.createDirectories(legacyNs);
+        Files.createDirectories(iaRoot.resolve("data/resource_pack/assets/legacy/textures/item"));
+        Files.write(iaRoot.resolve("data/resource_pack/assets/legacy/textures/item/coin.png"), PNG);
+        Files.writeString(legacyNs.resolve("coins.yml"), """
+            info:
+              namespace: legacy
+            items:
+              coin:
+                display_name: "Gold Coin"
+                resource:
+                  material: GOLD_NUGGET
+                  generate: true
+                  textures:
+                    - item/coin.png
+            """);
+
+        Path outPacks = tempDir.resolve("out/packs");
+        ItemsAdderImporter.ImportReport report = ItemsAdderImporter.importAll(iaRoot, outPacks);
+        assertTrue(report.applied());
+        assertEquals(1, report.convertedCounts().get("items"));
+        assertTrue(Files.isRegularFile(outPacks.resolve("legacy/textures/item/coin.png")));
     }
 }
