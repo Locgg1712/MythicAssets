@@ -1,13 +1,38 @@
 # Roadmap
 
-> Sprint hiện tại: **Hoàn thành Sprint 1–7 (~95%+ modern production-ready, v0.4.0)**
-> Cập nhật lần cuối: `2026-12-29`
+> **v0.4.0** đã hoàn thành Sprint 1–7. Đề xuất cho Sprint 8 là bảo toàn dữ liệu khi import, khôi phục build và dùng kho đồ chung.
+> Xem [đánh giá v0.4.0 và cách tái hiện từng lỗi](review-v0.4.0.md).
 
-## Trạng thái tổng
+## Sprint 8 — Bảo toàn dữ liệu và hiển thị đúng model (đề xuất v0.4.1)
 
-- So với toàn bộ IA 4.0.12–4.0.16+: **~75–80%**
-- So với nhu cầu server production hiện đại (`1.21.4+` / `26.x`): **~95%+**
-- Mục tiêu: **~95% nhu cầu production** (không cố đuổi 100% legacy IA)
+Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. Mỗi mục bên dưới có cách kiểm tra và tiêu chí nghiệm thu riêng.
+
+- [ ] **P0** [Import ItemsAdder](review-v0.4.0.md#import-itemsadder) — báo file thiếu ngay khi xem trước và giữ nguyên pack cũ nếu import thất bại.
+- [ ] **P0** [Khôi phục build](review-v0.4.0.md#buildstore) — bỏ qua build có registry hỏng và nạp bản hợp lệ gần nhất.
+- [ ] **P0** [Kho đồ nội thất](review-v0.4.0.md#furniture-storage) — kiểm tra hai người cùng mở tủ, đóng theo thứ tự khác nhau và phá tủ khi đang dùng.
+- [ ] **P1** [Model 3D](review-v0.4.0.md#shadow-staff) — đối chiếu `item_model` với ZIP và kiểm tra Shadow Staff trên client vanilla.
+
+## Sprint 9 — Kiểm thử trên server và client thật (đề xuất v0.5.0)
+
+- [ ] **P1** [Phân phối pack](review-v0.4.0.md#pack-delivery) — chuyển I/O nặng khỏi luồng chính và giới hạn dung lượng ZIP lưu trong RAM.
+- [ ] Chạy [P01–P05 và G01–G03](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên môi trường thử nghiệm. Ghi phiên bản Paper, client, plugin, mã commit và kết quả từng ca.
+- [ ] Đo thời gian build, mức sử dụng RAM và thời gian chiếm luồng chính với pack có nhiều model và texture riêng. So sánh với mẫu dùng chung texture.
+
+## Hướng phát triển sau v0.5.0
+
+Các mốc dưới đây là đề xuất. Ưu tiên khả năng vận hành và chuyển đổi dữ liệu cho server RPG dùng Paper 1.21.4+ hoặc 26.x.
+
+| Phiên bản | Mục tiêu | Cách đánh giá |
+| --- | --- | --- |
+| 0.6.0 | Hỗ trợ chuyển từ ItemsAdder | Báo ID chưa ánh xạ, thử chuyển vật phẩm trong túi, rương và thế giới trên bản sao, đối chiếu số lượng trước và sau |
+| 0.7.0 | Công cụ quản trị | Xem trước thay đổi giữa hai build, tìm tài nguyên xung đột và liệt kê item chịu ảnh hưởng trước khi apply |
+| 0.8.0 | Mở rộng gameplay | Chọn crops, chest loot hoặc worldgen theo phản hồi từ server thử nghiệm |
+| 0.9.0 | Ổn định API | Có plugin mẫu dùng `MythicAssetsApi` và kiểm thử tích hợp với MythicExpansion, MythicMobs và BetterModel |
+| 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế, kết quả hiệu năng, quy trình nâng cấp và khôi phục đã thử thành công |
+
+## Trạng thái v0.4.0
+
+Các ước tính trước đây về độ phủ tính năng (~75–80% ItemsAdder và ~95% nhu cầu server hiện đại) dùng để định hướng phạm vi. Đánh giá độ ổn định dựa trên [các ca kiểm thử thực tế](review-v0.4.0.md) và [checklist phát hành](release.md).
 
 ## Sprint 1 — Protection Hooks (P0)
 

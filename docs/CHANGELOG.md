@@ -3,6 +3,10 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
+## Chưa phát hành
+
+- [docs] (roadmap) Bổ sung [đánh giá v0.4.0](review-v0.4.0.md), các ca kiểm thử cần thêm và [lộ trình đề xuất đến v1.0](ROADMAP.md).
+
 ## 2026-12-29 — v0.4.0 (Sprints 5–7)
 
 ### Sprint 5 — Modern 1.21.4+/26.x Items & Auto-Updater
