@@ -1,6 +1,8 @@
 package dev.mythicassets.core.storage;
 
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.BossDefinition;
+import dev.mythicassets.core.model.CosmeticDefinition;
 import dev.mythicassets.core.model.CustomBlockDefinition;
 import dev.mythicassets.core.model.FurnitureDefinition;
 import dev.mythicassets.core.model.ItemDefinition;
@@ -167,11 +169,23 @@ public final class BuildDiffCalculator {
         sections.put("recipes", diffMap(oldSnap.recipes(), newSnap.recipes()));
         sections.put("loots", diffMap(oldSnap.loots(), newSnap.loots()));
         sections.put("effects", diffMap(oldSnap.effects(), newSnap.effects()));
+        SectionDiff bossDiff = diffMap(oldSnap.bosses(), newSnap.bosses());
+        SectionDiff emoteDiff = diffMap(oldSnap.emotes(), newSnap.emotes());
+        SectionDiff cosmeticDiff = diffMap(oldSnap.cosmetics(), newSnap.cosmetics());
+        sections.put("bosses", bossDiff);
+        sections.put("emotes", emoteDiff);
+        sections.put("cosmetics", cosmeticDiff);
 
         List<String> breaking = new ArrayList<>();
         Set<String> removedSet = new TreeSet<>(removedItems);
         if (!removedItems.isEmpty()) {
             breaking.add(removedItems.size() + " item bị xóa khỏi registry (người chơi vẫn giữ bản cũ trong túi).");
+        }
+        if (!emoteDiff.removed().isEmpty()) {
+            breaking.add(emoteDiff.removed().size() + " emote bị xóa (quyền mở khóa vẫn được giữ để admin đối chiếu).");
+        }
+        if (!cosmeticDiff.removed().isEmpty()) {
+            breaking.add(cosmeticDiff.removed().size() + " cosmetic bị xóa (quyền mở khóa vẫn được giữ để admin đối chiếu).");
         }
         for (CustomBlockDefinition blk : newSnap.blocks().values()) {
             if (removedSet.contains(blk.itemId().asString())) {
@@ -194,6 +208,22 @@ public final class BuildDiffCalculator {
                     breaking.add("Loot '" + loot.id() + "' rơi item đã bị xóa: " + drop.item());
                 }
             });
+        }
+        for (BossDefinition boss : newSnap.bosses().values()) {
+            if (boss.ritual() != null && boss.ritual().catalystItemId() != null
+                && removedSet.contains(boss.ritual().catalystItemId().asString())) {
+                breaking.add("Boss '" + boss.id() + "' cần vật phẩm triệu hồi đã bị xóa: " + boss.ritual().catalystItemId());
+            }
+            for (BossDefinition.RewardItemSpec ri : boss.rewards().items()) {
+                if (removedSet.contains(ri.itemId())) {
+                    breaking.add("Boss '" + boss.id() + "' thưởng item đã bị xóa: " + ri.itemId());
+                }
+            }
+        }
+        for (CosmeticDefinition cos : newSnap.cosmetics().values()) {
+            if (removedSet.contains(cos.itemId().asString())) {
+                breaking.add("Cosmetic '" + cos.id() + "' tham chiếu item đã bị xóa: " + cos.itemId());
+            }
         }
 
         // Compare ZIP entries by per-entry SHA-256

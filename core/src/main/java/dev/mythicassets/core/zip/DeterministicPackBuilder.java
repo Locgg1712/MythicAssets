@@ -14,9 +14,12 @@ import dev.mythicassets.core.loader.MaterialCatalog;
 import dev.mythicassets.core.loader.PackLoader;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.BossDefinition;
 import dev.mythicassets.core.model.BuildManifest;
+import dev.mythicassets.core.model.CosmeticDefinition;
 import dev.mythicassets.core.model.CustomBlockDefinition;
 import dev.mythicassets.core.model.EffectDefinition;
+import dev.mythicassets.core.model.EmoteDefinition;
 import dev.mythicassets.core.model.EquipmentDefinition;
 import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.model.FontImageDefinition;
@@ -135,6 +138,9 @@ public final class DeterministicPackBuilder {
         Map<String, RecipeDefinition> allRecipes = new TreeMap<>();
         Map<String, LootTableDefinition> allLoots = new TreeMap<>();
         Map<String, EffectDefinition> allEffects = new TreeMap<>();
+        Map<String, BossDefinition> allBosses = new TreeMap<>();
+        Map<String, EmoteDefinition> allEmotes = new TreeMap<>();
+        Map<String, CosmeticDefinition> allCosmetics = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
@@ -309,6 +315,15 @@ public final class DeterministicPackBuilder {
             for (EffectDefinition eff : pack.effects().values()) {
                 allEffects.put(eff.id().asString(), eff);
             }
+            for (BossDefinition boss : pack.bosses().values()) {
+                allBosses.put(boss.id().asString(), boss);
+            }
+            for (EmoteDefinition emote : pack.emotes().values()) {
+                allEmotes.put(emote.id().asString(), emote);
+            }
+            for (CosmeticDefinition cos : pack.cosmetics().values()) {
+                allCosmetics.put(cos.id().asString(), cos);
+            }
             for (PackOverlaySpec ov : pack.overlays()) {
                 allOverlays.add(ov);
                 Path ovDir = PackLoader.resolveSafe(packDir, "overlays/" + ov.directory());
@@ -338,6 +353,7 @@ public final class DeterministicPackBuilder {
                 validateBehaviorEffectRef(item, i, "miss_effect", b.missEffect(), allEffects, issues);
             }
         }
+        validateBossEmoteCosmeticRefs(allBosses, allEmotes, allCosmetics, allItems, allBlocks, allEffects, issues);
 
         int minFormat = formatConfig.resolvedMinFormat().orElse(DEFAULT_FALLBACK_MIN_FORMAT);
         int maxFormat = Math.max(minFormat, formatConfig.resolvedMaxFormat().orElse(DEFAULT_FALLBACK_MAX_FORMAT));
@@ -467,7 +483,10 @@ public final class DeterministicPackBuilder {
             allRecipes,
             assignedGlyphs,
             allLoots,
-            allEffects
+            allEffects,
+            allBosses,
+            allEmotes,
+            allCosmetics
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }
@@ -487,6 +506,97 @@ public final class DeterministicPackBuilder {
                 "items." + item.id().path() + ".behaviors[" + index + "]." + fieldName,
                 "Item " + item.id().asString() + " tham chiếu effect không tồn tại: " + normalized
             ));
+        }
+    }
+
+    private static void validateBossEmoteCosmeticRefs(
+        Map<String, BossDefinition> allBosses,
+        Map<String, EmoteDefinition> allEmotes,
+        Map<String, CosmeticDefinition> allCosmetics,
+        Map<String, ItemDefinition> allItems,
+        Map<String, CustomBlockDefinition> allBlocks,
+        Map<String, EffectDefinition> allEffects,
+        List<ValidationIssue> issues
+    ) {
+        for (BossDefinition boss : allBosses.values()) {
+            String baseField = "bosses." + boss.id().path();
+            String ns = boss.id().namespace();
+            if (boss.ritual() != null) {
+                var r = boss.ritual();
+                if (r.altarBlockId() != null && !allBlocks.containsKey(r.altarBlockId().asString())) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(),
+                        baseField + ".ritual.altar_block",
+                        "Boss " + boss.id() + " tham chiếu altar block không tồn tại: " + r.altarBlockId()));
+                }
+                if (r.catalystItemId() != null && !allItems.containsKey(r.catalystItemId().asString())) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(),
+                        baseField + ".ritual.catalyst_item",
+                        "Boss " + boss.id() + " tham chiếu catalyst item không tồn tại: " + r.catalystItemId()));
+                }
+                validateEffectRef(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(), baseField + ".ritual.summon_effect",
+                    ns, r.summonEffect(), allEffects, issues);
+            }
+            for (int i = 0; i < boss.attacks().size(); i++) {
+                var a = boss.attacks().get(i);
+                validateEffectRef(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(), baseField + ".attacks[" + i + "].telegraph_effect",
+                    ns, a.telegraphEffect(), allEffects, issues);
+                validateEffectRef(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(), baseField + ".attacks[" + i + "].strike_effect",
+                    ns, a.strikeEffect(), allEffects, issues);
+            }
+            for (int i = 0; i < boss.phases().size(); i++) {
+                var p = boss.phases().get(i);
+                validateEffectRef(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(), baseField + ".phases[" + i + "].transition_effect",
+                    ns, p.transitionEffect(), allEffects, issues);
+            }
+            for (int i = 0; i < boss.rewards().items().size(); i++) {
+                var ri = boss.rewards().items().get(i);
+                if (!allItems.containsKey(ri.itemId())) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(),
+                        baseField + ".rewards.items[" + i + "].item",
+                        "Boss " + boss.id() + " thưởng item không tồn tại: " + ri.itemId()));
+                }
+            }
+            for (String emoteRef : boss.rewards().unlockEmotes()) {
+                if (!allEmotes.containsKey(emoteRef)) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(),
+                        baseField + ".rewards.unlock_emotes",
+                        "Boss " + boss.id() + " mở khóa emote không tồn tại: " + emoteRef));
+                }
+            }
+            for (String cosRef : boss.rewards().unlockCosmetics()) {
+                if (!allCosmetics.containsKey(cosRef)) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, boss.sourceFile(),
+                        baseField + ".rewards.unlock_cosmetics",
+                        "Boss " + boss.id() + " mở khóa cosmetic không tồn tại: " + cosRef));
+                }
+            }
+        }
+        for (EmoteDefinition emote : allEmotes.values()) {
+            validateEffectRef(ErrorCodes.E_EMOTE_INVALID, emote.sourceFile(),
+                "emotes." + emote.id().path() + ".preview_effect",
+                emote.id().namespace(), emote.previewEffect(), allEffects, issues);
+        }
+        for (CosmeticDefinition cos : allCosmetics.values()) {
+            if (!allItems.containsKey(cos.itemId().asString())) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, cos.sourceFile(),
+                    "cosmetics." + cos.id().path() + ".item",
+                    "Cosmetic " + cos.id() + " tham chiếu item không tồn tại: " + cos.itemId()));
+            }
+        }
+    }
+
+    private static void validateEffectRef(
+        String errorCode, String source, String field, String defaultNs, String ref,
+        Map<String, EffectDefinition> allEffects, List<ValidationIssue> issues
+    ) {
+        if (ref == null || ref.isBlank()) {
+            return;
+        }
+        String normalized = ref.contains(":") ? ref.trim().toLowerCase(Locale.ROOT)
+            : defaultNs + ":" + ref.trim().toLowerCase(Locale.ROOT);
+        if (!allEffects.containsKey(normalized)) {
+            issues.add(ValidationIssue.error(errorCode, source, field,
+                "Tham chiếu effect không tồn tại: " + normalized));
         }
     }
 

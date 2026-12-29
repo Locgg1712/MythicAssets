@@ -25,6 +25,9 @@ public final class ErrorCodes {
     public static final String E_BLOCK_INVALID = "E_BLOCK_INVALID";
     public static final String E_FURNITURE_INVALID = "E_FURNITURE_INVALID";
     public static final String E_EFFECT_INVALID = "E_EFFECT_INVALID";
+    public static final String E_BOSS_INVALID = "E_BOSS_INVALID";
+    public static final String E_EMOTE_INVALID = "E_EMOTE_INVALID";
+    public static final String E_COSMETIC_INVALID = "E_COSMETIC_INVALID";
     public static final String E_SCHEMA_INVALID = "E_SCHEMA_INVALID";
     public static final String E_SOURCE_CHANGED = "E_SOURCE_CHANGED";
     public static final String E_IO_ERROR = "E_IO_ERROR";

@@ -22,7 +22,10 @@ public record PackDefinition(
     Map<AssetId, RecipeDefinition> recipes,
     Map<AssetId, LootTableDefinition> loots,
     List<PackOverlaySpec> overlays,
-    Map<AssetId, EffectDefinition> effects
+    Map<AssetId, EffectDefinition> effects,
+    Map<AssetId, BossDefinition> bosses,
+    Map<AssetId, EmoteDefinition> emotes,
+    Map<AssetId, CosmeticDefinition> cosmetics
 ) {
     public PackDefinition(
         int schema,
@@ -37,7 +40,8 @@ public record PackDefinition(
         Map<AssetId, FurnitureDefinition> furniture,
         Map<AssetId, RecipeDefinition> recipes
     ) {
-        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, Map.of(), List.of(), Map.of());
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
+            Map.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -55,7 +59,28 @@ public record PackDefinition(
         Map<AssetId, LootTableDefinition> loots,
         List<PackOverlaySpec> overlays
     ) {
-        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays, Map.of());
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
+            loots, overlays, Map.of(), Map.of(), Map.of(), Map.of());
+    }
+
+    public PackDefinition(
+        int schema,
+        String namespace,
+        Path packDir,
+        Map<AssetId, ItemDefinition> items,
+        Map<AssetId, FontImageDefinition> fontImages,
+        Map<AssetId, HudDefinition> huds,
+        Map<AssetId, SoundDefinition> sounds,
+        Map<AssetId, EquipmentDefinition> equipment,
+        Map<AssetId, CustomBlockDefinition> blocks,
+        Map<AssetId, FurnitureDefinition> furniture,
+        Map<AssetId, RecipeDefinition> recipes,
+        Map<AssetId, LootTableDefinition> loots,
+        List<PackOverlaySpec> overlays,
+        Map<AssetId, EffectDefinition> effects
+    ) {
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
+            loots, overlays, effects, Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition {
@@ -72,5 +97,8 @@ public record PackDefinition(
         loots = loots == null ? Map.of() : Map.copyOf(loots);
         overlays = overlays == null ? List.of() : List.copyOf(overlays);
         effects = effects == null ? Map.of() : Map.copyOf(effects);
+        bosses = bosses == null ? Map.of() : Map.copyOf(bosses);
+        emotes = emotes == null ? Map.of() : Map.copyOf(emotes);
+        cosmetics = cosmetics == null ? Map.of() : Map.copyOf(cosmetics);
     }
 }

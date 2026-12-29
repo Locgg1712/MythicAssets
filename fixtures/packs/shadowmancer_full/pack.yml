@@ -177,3 +177,82 @@ effects:
       max_points: 8
       disable_flash: true
 
+bosses:
+  shadow_knight:
+    display_name: "<dark_purple><bold>Shadow Knight"
+    better_model: shadow_knight
+    mythic_mob: ShadowKnight
+    fallback_mob_type: WITHER_SKELETON
+    require_better_model: true
+    require_mythic_mobs: true
+    ritual:
+      altar_block: shadowmancer_full:shadow_altar
+      catalyst_item: shadowmancer_full:orb
+      consume_catalyst: true
+      summon_duration_ticks: 40
+      cooldown_ms: 10000
+      summon_effect: shadowmancer_full:shadow_ring
+      sound: shadowmancer_full:shadow_burst_cast
+      activation_radius: 16.0
+    attacks:
+      - id: shadow_cleave
+        shape: ARC
+        radius: 4.5
+        angle_degrees: 110.0
+        telegraph_ticks: 24
+        damage: 8.0
+        telegraph_effect: shadowmancer_full:shadow_trail
+        strike_effect: shadowmancer_full:shadow_impact
+        animation: cleave
+        sound: shadowmancer_full:shadow_burst_cast
+      - id: void_nova
+        shape: CIRCLE
+        radius: 5.0
+        telegraph_ticks: 30
+        damage: 10.0
+        telegraph_effect: shadowmancer_full:shadow_ring
+        strike_effect: shadowmancer_full:shadow_impact
+        animation: nova
+        sound: shadowmancer_full:shadow_burst_cast
+    phases:
+      - id: phase_2
+        hp_threshold_ratio: 0.5
+        animation: phase_shift
+        transition_effect: shadowmancer_full:shadow_impact
+        sound: shadowmancer_full:shadow_burst_cast
+        announcement: "<dark_purple>Shadow Knight thức tỉnh sức mạnh bóng tối!"
+    rewards:
+      items:
+        - item: shadowmancer_full:shadow_helm
+          amount: 1
+      unlock_emotes:
+        - shadowmancer_full:shadow_bow
+      unlock_cosmetics:
+        - shadowmancer_full:shadow_crown
+      once_per_encounter: true
+      once_per_player_forever: false
+      participation_radius: 32.0
+      min_damage: 0.0
+
+emotes:
+  shadow_bow:
+    display_name: "<light_purple>Cúi chào Bóng Tối"
+    better_model_animation: shadow_bow
+    duration_ticks: 40
+    loop: false
+    cooldown_ms: 2000
+    preview_effect: shadowmancer_full:shadow_ring
+    sound: shadowmancer_full:shadow_burst_cast
+    unlock_hint: "Hạ gục Shadow Knight tại Shadow Altar"
+    disabled_worlds: []
+    allow_in_combat: false
+
+cosmetics:
+  shadow_crown:
+    display_name: "<dark_purple>Vương miện Shadowmancer"
+    slot: HEAD
+    item: shadowmancer_full:shadow_helm
+    unlock_hint: "Hạ gục Shadow Knight tại Shadow Altar"
+    hide_in_arena: true
+    disabled_worlds: []
+    transferable: false

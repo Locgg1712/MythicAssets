@@ -6,8 +6,11 @@ import dev.mythicassets.core.model.AttributeSpec;
 import dev.mythicassets.core.model.BehaviorSpec;
 import dev.mythicassets.core.model.BlockDropSpec;
 import dev.mythicassets.core.model.BlockToolSpec;
+import dev.mythicassets.core.model.BossDefinition;
+import dev.mythicassets.core.model.CosmeticDefinition;
 import dev.mythicassets.core.model.CustomBlockDefinition;
 import dev.mythicassets.core.model.EffectDefinition;
+import dev.mythicassets.core.model.EmoteDefinition;
 import dev.mythicassets.core.model.EquipmentDefinition;
 import dev.mythicassets.core.model.EquipmentRef;
 import dev.mythicassets.core.model.ErrorCodes;
@@ -55,7 +58,7 @@ public final class PackLoader {
     private static final Set<String> TOP_LEVEL_KEYS = Set.of(
         "schema", "namespace", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
-        "loots", "overlays", "effects"
+        "loots", "overlays", "effects", "bosses", "emotes", "cosmetics"
     );
     private static final Set<String> EFFECT_KEYS = Set.of(
         "type", "particle", "color", "radius", "length", "thickness", "speed",
@@ -64,6 +67,34 @@ public final class PackLoader {
     );
     private static final Set<String> EFFECT_REDUCED_KEYS = Set.of(
         "particle_multiplier", "max_points", "particle_override", "disable_flash"
+    );
+    private static final Set<String> BOSS_KEYS = Set.of(
+        "display_name", "name", "better_model", "mythic_mob", "fallback_mob_type",
+        "require_better_model", "require_mythic_mobs", "ritual", "attacks", "phases", "rewards"
+    );
+    private static final Set<String> BOSS_RITUAL_KEYS = Set.of(
+        "altar_block", "catalyst_item", "consume_catalyst", "summon_duration_ticks",
+        "cooldown_ms", "summon_effect", "sound", "activation_radius"
+    );
+    private static final Set<String> BOSS_ATTACK_KEYS = Set.of(
+        "id", "shape", "radius", "angle_degrees", "width", "telegraph_ticks",
+        "damage", "telegraph_effect", "strike_effect", "animation", "sound"
+    );
+    private static final Set<String> BOSS_PHASE_KEYS = Set.of(
+        "id", "hp_threshold_ratio", "animation", "transition_effect", "sound", "announcement"
+    );
+    private static final Set<String> BOSS_REWARD_KEYS = Set.of(
+        "items", "unlock_emotes", "unlock_cosmetics", "once_per_encounter",
+        "once_per_player_forever", "participation_radius", "min_damage"
+    );
+    private static final Set<String> BOSS_REWARD_ITEM_KEYS = Set.of("item", "amount");
+    private static final Set<String> EMOTE_KEYS = Set.of(
+        "display_name", "name", "better_model_animation", "duration_ticks", "loop",
+        "cooldown_ms", "preview_effect", "sound", "unlock_hint", "disabled_worlds", "allow_in_combat"
+    );
+    private static final Set<String> COSMETIC_KEYS = Set.of(
+        "display_name", "name", "slot", "item", "unlock_hint",
+        "hide_in_arena", "disabled_worlds", "transferable"
     );
     private static final Set<String> ITEM_KEYS = Set.of(
         "material", "name", "display_name", "lore", "texture", "model",
@@ -143,6 +174,9 @@ public final class PackLoader {
         Map<String, String> seenFurnitureIds = new LinkedHashMap<>();
         Map<String, String> seenRecipeIds = new LinkedHashMap<>();
         Map<String, String> seenEffectIds = new LinkedHashMap<>();
+        Map<String, String> seenBossIds = new LinkedHashMap<>();
+        Map<String, String> seenEmoteIds = new LinkedHashMap<>();
+        Map<String, String> seenCosmeticIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -153,7 +187,8 @@ public final class PackLoader {
             PackDefinition def = loadSinglePack(
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
-                seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds
+                seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds,
+                seenBossIds, seenEmoteIds, seenCosmeticIds
             );
             if (def != null) {
                 packs.add(def);
@@ -176,7 +211,10 @@ public final class PackLoader {
         Map<String, String> seenBlockIds,
         Map<String, String> seenFurnitureIds,
         Map<String, String> seenRecipeIds,
-        Map<String, String> seenEffectIds
+        Map<String, String> seenEffectIds,
+        Map<String, String> seenBossIds,
+        Map<String, String> seenEmoteIds,
+        Map<String, String> seenCosmeticIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -236,8 +274,14 @@ public final class PackLoader {
         Map<AssetId, LootTableDefinition> loots = parseLoots(namespace, source, root.get("loots"), issues);
         List<PackOverlaySpec> overlays = parseOverlays(source, root.get("overlays"), issues);
         Map<AssetId, EffectDefinition> effects = parseEffects(namespace, source, root.get("effects"), issues, seenEffectIds);
+        Map<AssetId, BossDefinition> bosses = parseBosses(namespace, source, root.get("bosses"), issues, seenBossIds);
+        Map<AssetId, EmoteDefinition> emotes = parseEmotes(namespace, source, root.get("emotes"), issues, seenEmoteIds);
+        Map<AssetId, CosmeticDefinition> cosmetics = parseCosmetics(namespace, source, root.get("cosmetics"), issues, seenCosmeticIds);
 
-        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays, effects);
+        return new PackDefinition(
+            schema, namespace, packDir, items, fonts, huds, sounds, equipment,
+            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics
+        );
     }
 
     @SuppressWarnings("unchecked")
@@ -1267,6 +1311,302 @@ public final class PackLoader {
                 reduced,
                 source
             ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, BossDefinition> parseBosses(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, BossDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, "bosses", "Mục bosses phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "bosses." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, field, "Boss phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, BOSS_KEYS, source, field, issues);
+
+            String betterModel = asString(entry.get("better_model"));
+            String mythicMob = asString(entry.get("mythic_mob"));
+            String fallbackMob = asString(entry.get("fallback_mob_type"));
+            boolean requireBm = entry.containsKey("require_better_model")
+                ? asBoolean(entry.get("require_better_model"), betterModel != null)
+                : (betterModel != null && !betterModel.isBlank());
+            boolean requireMm = entry.containsKey("require_mythic_mobs")
+                ? asBoolean(entry.get("require_mythic_mobs"), mythicMob != null)
+                : (mythicMob != null && !mythicMob.isBlank());
+
+            BossDefinition.RitualSpec ritual = null;
+            if (entry.get("ritual") instanceof Map<?, ?> ritRaw) {
+                Map<String, Object> rit = (Map<String, Object>) ritRaw;
+                checkUnknownKeys(rit, BOSS_RITUAL_KEYS, source, field + ".ritual", issues);
+                String altarRaw = asString(rit.get("altar_block"));
+                String catRaw = asString(rit.get("catalyst_item"));
+                AssetId altarId = (altarRaw == null || altarRaw.isBlank()) ? null
+                    : safeRefId(namespace, altarRaw, source, field + ".ritual.altar_block", issues);
+                AssetId catId = (catRaw == null || catRaw.isBlank()) ? null
+                    : safeRefId(namespace, catRaw, source, field + ".ritual.catalyst_item", issues);
+                ritual = new BossDefinition.RitualSpec(
+                    altarId, catId,
+                    asBoolean(rit.get("consume_catalyst"), true),
+                    asInt(rit.get("summon_duration_ticks"), 40),
+                    asLong(rit.get("cooldown_ms"), 10_000L),
+                    asString(rit.get("summon_effect")),
+                    asString(rit.get("sound")),
+                    asDouble(rit.get("activation_radius"), 16.0)
+                );
+            } else if (entry.get("ritual") != null) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, field + ".ritual", "ritual phải là mapping."));
+            }
+
+            List<BossDefinition.TelegraphAttackSpec> attacks = new ArrayList<>();
+            if (entry.get("attacks") instanceof List<?> atkList) {
+                for (int i = 0; i < atkList.size(); i++) {
+                    if (!(atkList.get(i) instanceof Map<?, ?> aRaw)) {
+                        issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, field + ".attacks[" + i + "]", "Attack phải là mapping."));
+                        continue;
+                    }
+                    Map<String, Object> a = (Map<String, Object>) aRaw;
+                    String aField = field + ".attacks[" + i + "]";
+                    checkUnknownKeys(a, BOSS_ATTACK_KEYS, source, aField, issues);
+                    String atkId = asString(a.get("id"));
+                    if (atkId == null || atkId.isBlank()) {
+                        issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, aField + ".id", "Thiếu id cho attack."));
+                        continue;
+                    }
+                    String shapeRaw = asString(a.get("shape"));
+                    BossDefinition.TelegraphShape shape;
+                    try {
+                        shape = BossDefinition.TelegraphShape.valueOf((shapeRaw == null ? "CIRCLE" : shapeRaw).trim().toUpperCase());
+                    } catch (IllegalArgumentException ex) {
+                        issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, aField + ".shape",
+                            "Hình dạng telegraph không hợp lệ: " + shapeRaw + " (ARC, CIRCLE, LINE)."));
+                        continue;
+                    }
+                    attacks.add(new BossDefinition.TelegraphAttackSpec(
+                        atkId, shape,
+                        asDouble(a.get("radius"), 3.5),
+                        asDouble(a.get("angle_degrees"), 90.0),
+                        asDouble(a.get("width"), 2.0),
+                        asInt(a.get("telegraph_ticks"), 25),
+                        asDouble(a.get("damage"), 4.0),
+                        asString(a.get("telegraph_effect")),
+                        asString(a.get("strike_effect")),
+                        asString(a.get("animation")),
+                        asString(a.get("sound"))
+                    ));
+                }
+            }
+
+            List<BossDefinition.PhaseSpec> phases = new ArrayList<>();
+            if (entry.get("phases") instanceof List<?> phList) {
+                for (int i = 0; i < phList.size(); i++) {
+                    if (!(phList.get(i) instanceof Map<?, ?> pRaw)) {
+                        continue;
+                    }
+                    Map<String, Object> p = (Map<String, Object>) pRaw;
+                    String pField = field + ".phases[" + i + "]";
+                    checkUnknownKeys(p, BOSS_PHASE_KEYS, source, pField, issues);
+                    String phId = asString(p.get("id"));
+                    if (phId == null || phId.isBlank()) {
+                        issues.add(ValidationIssue.error(ErrorCodes.E_BOSS_INVALID, source, pField + ".id", "Thiếu id cho phase."));
+                        continue;
+                    }
+                    phases.add(new BossDefinition.PhaseSpec(
+                        phId,
+                        asDouble(p.get("hp_threshold_ratio"), 0.5),
+                        asString(p.get("animation")),
+                        asString(p.get("transition_effect")),
+                        asString(p.get("sound")),
+                        asString(p.get("announcement"))
+                    ));
+                }
+            }
+
+            BossDefinition.RewardSpec rewards = BossDefinition.RewardSpec.EMPTY;
+            if (entry.get("rewards") instanceof Map<?, ?> rwRaw) {
+                Map<String, Object> rw = (Map<String, Object>) rwRaw;
+                checkUnknownKeys(rw, BOSS_REWARD_KEYS, source, field + ".rewards", issues);
+                List<BossDefinition.RewardItemSpec> rItems = new ArrayList<>();
+                if (rw.get("items") instanceof List<?> riList) {
+                    for (int i = 0; i < riList.size(); i++) {
+                        if (riList.get(i) instanceof Map<?, ?> rimRaw) {
+                            Map<String, Object> rim = (Map<String, Object>) rimRaw;
+                            checkUnknownKeys(rim, BOSS_REWARD_ITEM_KEYS, source, field + ".rewards.items[" + i + "]", issues);
+                            String itemRef = asString(rim.get("item"));
+                            if (itemRef != null && !itemRef.isBlank()) {
+                                String normalized = itemRef.contains(":") ? itemRef.trim().toLowerCase()
+                                    : namespace + ":" + itemRef.trim().toLowerCase();
+                                rItems.add(new BossDefinition.RewardItemSpec(normalized, asInt(rim.get("amount"), 1)));
+                            }
+                        }
+                    }
+                }
+                List<String> unlockEmotes = normalizeRefList(namespace, asStringList(rw.get("unlock_emotes")));
+                List<String> unlockCosmetics = normalizeRefList(namespace, asStringList(rw.get("unlock_cosmetics")));
+                rewards = new BossDefinition.RewardSpec(
+                    rItems, unlockEmotes, unlockCosmetics,
+                    asBoolean(rw.get("once_per_encounter"), true),
+                    asBoolean(rw.get("once_per_player_forever"), false),
+                    asDouble(rw.get("participation_radius"), 32.0),
+                    asDouble(rw.get("min_damage"), 0.0)
+                );
+            }
+
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            out.put(id, new BossDefinition(
+                id, displayName, betterModel, mythicMob, fallbackMob,
+                requireBm, requireMm, ritual, attacks, phases, rewards, source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, EmoteDefinition> parseEmotes(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, EmoteDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_EMOTE_INVALID, source, "emotes", "Mục emotes phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "emotes." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_EMOTE_INVALID, source, field, "Emote phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, EMOTE_KEYS, source, field, issues);
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            out.put(id, new EmoteDefinition(
+                id, displayName,
+                asString(entry.get("better_model_animation")),
+                asInt(entry.get("duration_ticks"), 40),
+                asBoolean(entry.get("loop"), false),
+                asLong(entry.get("cooldown_ms"), 2000L),
+                asString(entry.get("preview_effect")),
+                asString(entry.get("sound")),
+                asString(entry.get("unlock_hint")),
+                asStringList(entry.get("disabled_worlds")),
+                asBoolean(entry.get("allow_in_combat"), false),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, CosmeticDefinition> parseCosmetics(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, CosmeticDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, "cosmetics", "Mục cosmetics phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "cosmetics." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, field, "Cosmetic phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, COSMETIC_KEYS, source, field, issues);
+
+            String slotRaw = asString(entry.get("slot"));
+            CosmeticDefinition.CosmeticSlot slot;
+            try {
+                slot = CosmeticDefinition.CosmeticSlot.valueOf((slotRaw == null ? "HEAD" : slotRaw).trim().toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, field + ".slot",
+                    "Slot cosmetic không hợp lệ: " + slotRaw + " (HEAD, BACK, WEAPON_SKIN, AURA)."));
+                continue;
+            }
+            String itemRaw = asString(entry.get("item"));
+            if (itemRaw == null || itemRaw.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, field + ".item", "Thiếu item cho cosmetic."));
+                continue;
+            }
+            AssetId itemId = safeRefId(namespace, itemRaw, source, field + ".item", issues);
+            if (itemId == null) {
+                continue;
+            }
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            out.put(id, new CosmeticDefinition(
+                id, displayName, slot, itemId,
+                asString(entry.get("unlock_hint")),
+                asBoolean(entry.get("hide_in_arena"), true),
+                asStringList(entry.get("disabled_worlds")),
+                asBoolean(entry.get("transferable"), false),
+                source
+            ));
+        }
+        return out;
+    }
+
+    private AssetId safeRefId(String defaultNamespace, String raw, String source, String field, List<ValidationIssue> issues) {
+        try {
+            String trimmed = raw.trim().toLowerCase();
+            return trimmed.contains(":") ? AssetId.parse(trimmed) : AssetId.of(defaultNamespace, trimmed);
+        } catch (IllegalArgumentException ex) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_ID_INVALID, source, field, "ID không hợp lệ: " + raw));
+            return null;
+        }
+    }
+
+    private static List<String> normalizeRefList(String defaultNamespace, List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(raw.size());
+        for (String s : raw) {
+            if (s == null || s.isBlank()) {
+                continue;
+            }
+            String trimmed = s.trim().toLowerCase();
+            out.add(trimmed.contains(":") ? trimmed : defaultNamespace + ":" + trimmed);
         }
         return out;
     }

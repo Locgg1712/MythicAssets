@@ -92,6 +92,18 @@ class ShadowmancerFullFixtureTest {
             assertTrue(res.snapshot().effects().containsKey(cast.effect()));
             assertTrue(res.snapshot().effects().containsKey(cast.impactEffect()));
             assertTrue(res.snapshot().effects().containsKey(cast.missEffect()));
+
+            assertEquals(1, res.snapshot().bosses().size());
+            var boss = res.snapshot().bosses().get("shadowmancer_full:shadow_knight");
+            assertNotNull(boss);
+            assertEquals("shadowmancer_full:shadow_altar", boss.ritual().altarBlockId().asString());
+            assertEquals("shadowmancer_full:orb", boss.ritual().catalystItemId().asString());
+            assertEquals(2, boss.attacks().size());
+            assertEquals(1, boss.phases().size());
+            assertEquals(1, res.snapshot().emotes().size());
+            assertTrue(res.snapshot().emotes().containsKey("shadowmancer_full:shadow_bow"));
+            assertEquals(1, res.snapshot().cosmetics().size());
+            assertTrue(res.snapshot().cosmetics().containsKey("shadowmancer_full:shadow_crown"));
         }
     }
 }
