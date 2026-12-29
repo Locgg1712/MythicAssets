@@ -107,6 +107,11 @@ Or drop `mythicassets-api-0.5.0.jar` directly into your project's `libs/` folder
 
 ## Build & Verify
 
+Run `./gradlew quickCheck --continuous` while editing Java, pack fixtures or plugin YAML.
+See the [shift-left testing guide](docs/KIEM_THU_SHIFT_LEFT.md) for JaCoCo, PIT,
+and saving a baseline before refactoring. The [product roadmap](docs/KE-HOACH-CAI-TIEN.md)
+describes proposed features beyond v0.5.0.
+
 ```bash
 # Default (Paper 26.3.build.278-stable)
 ./gradlew clean check --no-daemon

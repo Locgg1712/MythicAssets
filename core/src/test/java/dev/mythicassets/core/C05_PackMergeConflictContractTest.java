@@ -4,6 +4,7 @@ import dev.mythicassets.core.loader.DefaultMaterialCatalog;
 import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class C05_PackMergeConflictContractTest {
 
     @Test

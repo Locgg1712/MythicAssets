@@ -6,6 +6,7 @@ import dev.mythicassets.core.storage.BuildStore;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
 import dev.mythicassets.paper.hud.HudManager;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class HudAndLifecycleContractTest {
 
     @Test

@@ -3,6 +3,7 @@ package dev.mythicassets.core;
 import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.zip.SafeZipReader;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,6 +18,7 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class C06_ZipSecurityContractTest {
 
     @Test

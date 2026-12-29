@@ -2,6 +2,7 @@ package dev.mythicassets.paper;
 
 import dev.mythicassets.paper.item.PaperItemFactory;
 import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@Tag("contract")
 class GiveCommandContractTest {
 
     @Test

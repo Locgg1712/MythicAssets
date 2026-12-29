@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.model.ValidationIssue;
 import dev.mythicassets.core.zip.SoundsJsonMerger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class C07_SoundsMergeContractTest {
 
     @Test

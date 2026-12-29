@@ -1,6 +1,7 @@
 package dev.mythicassets.core;
 
 import dev.mythicassets.core.model.AssetId;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class FixtureIntegrityTest {
 
     private static final byte[] PNG_MAGIC = new byte[] {

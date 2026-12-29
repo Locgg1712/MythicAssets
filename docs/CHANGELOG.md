@@ -5,6 +5,10 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+- [test] (core, paper) Thêm `quickCheck`, JaCoCo, PIT và [công cụ so mốc trước và sau khi sửa](KIEM_THU_SHIFT_LEFT.md). Bổ sung các ca biên cho luật world, đồ rơi, hồi chiêu Shadow Staff, URL và giới hạn tải pack.
+- [ci] Chạy bộ kiểm tra mở rộng trên Paper 26.3 và lưu báo cáo 14 ngày. Giữ kiểm tra JAR trên cả năm cấu hình.
+- [docs] Bổ sung [đánh giá v0.5.0](review-v0.5.0.md), mẫu kiểm tra importer và [kế hoạch phát triển nội dung tùy biến](KE-HOACH-CAI-TIEN.md).
+
 ## 2026-12-29 — v0.5.0 (Benchmarks, Runtime Migration & Admin Diff/Conflict Tools)
 
 - [bench] (core): bổ sung benchmark `BuildPerformanceBenchmarkTest#benchmarksUniqueModelsAndTexturesVsSharedTexture` (100/500/1000 item, median 3 lần chạy) và tài liệu [benchmarks.md](benchmarks.md)

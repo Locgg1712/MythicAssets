@@ -1,8 +1,10 @@
 package dev.mythicassets.core;
 
 import dev.mythicassets.core.loader.DefaultMaterialCatalog;
+import dev.mythicassets.core.model.BehaviorSpec;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class ShadowmancerFullFixtureTest {
 
     @Test
@@ -77,6 +80,11 @@ class ShadowmancerFullFixtureTest {
             assertNotNull(staff);
             assertEquals("shadowmancer_full:shadow_staff", staff.itemModelKey().asString());
             assertEquals("shadowmancer_full:item/shadow_staff", staff.modelAssetKey().asString());
+            var cast = staff.behaviors().getFirst();
+            assertEquals(BehaviorSpec.Trigger.RIGHT_CLICK, cast.trigger());
+            assertEquals(1500L, cast.cooldownMs());
+            assertEquals("shadowmancer_full:shadow_burst_cast", cast.sound());
+            assertTrue(res.snapshot().sounds().containsKey(cast.sound()));
         }
     }
 }

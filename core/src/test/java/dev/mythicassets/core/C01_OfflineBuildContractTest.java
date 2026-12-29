@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import dev.mythicassets.core.loader.DefaultMaterialCatalog;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,6 +21,7 @@ import java.util.zip.ZipFile;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class C01_OfflineBuildContractTest {
 
     @Test

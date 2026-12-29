@@ -3,6 +3,7 @@ package dev.mythicassets.core;
 import dev.mythicassets.core.loader.DefaultMaterialCatalog;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +16,7 @@ import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class C04_DeterministicZipContractTest {
 
     private static final byte[] PNG_A = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1};

@@ -19,6 +19,13 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 - [ ] Chạy [P01–P05 và G01–G03](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên môi trường thử nghiệm. Ghi phiên bản Paper, client, plugin, mã commit và kết quả từng ca.
 - [x] Đo thời gian build, mức sử dụng RAM (heap delta) với pack có nhiều model/texture riêng so sánh với mẫu dùng chung texture — xem [benchmarks.md](benchmarks.md). *(Thời gian chiếm luồng chính vẫn cần đo trực tiếp trên server Paper sống.)*
 
+## Sau v0.5.0
+
+- [x] Thêm [kiểm thử sớm](KIEM_THU_SHIFT_LEFT.md) cho core và Paper, đo độ phủ, chạy PIT trên năm lớp và so sánh trước khi rút gọn code.
+- [ ] Đối chiếu các lỗi chuyển pack và chuyển dữ liệu trong [đánh giá v0.5.0](review-v0.5.0.md) trước khi mở rộng tính năng.
+
+[Kế hoạch sản phẩm và nội dung tùy biến](KE-HOACH-CAI-TIEN.md) trình bày hướng thử nghiệm hiệu ứng, entity, emote và các giai đoạn sau 1.0. Các mốc này là đề xuất, chưa phải tính năng đã phát hành.
+
 ## Hướng phát triển tiếp theo
 
 Các mốc dưới đây phản ánh trạng thái sau **v0.5.0**. Ưu tiên khả năng vận hành và chuyển đổi dữ liệu cho server RPG dùng Paper 1.21.4+ hoặc 26.x.

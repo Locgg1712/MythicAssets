@@ -11,6 +11,7 @@ import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.BlockDropSpec;
 import dev.mythicassets.core.model.BlockToolSpec;
 import dev.mythicassets.core.model.CustomBlockDefinition;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class BlockLootAndEmojiTest {
 
     @Test
