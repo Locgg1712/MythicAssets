@@ -40,11 +40,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "build", "apply", "rollback", "reload", "list", "give", "inspect",
-        "gui", "emoji", "hud", "playsound", "repair", "status", "import"
+        "rename", "item", "furniture", "gui", "emoji", "hud", "playsound", "repair", "status", "import"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
-        "items", "blocks", "furniture", "fonts", "huds", "sounds", "recipes", "builds"
+        "items", "blocks", "furniture", "fonts", "huds", "sounds", "recipes", "loots", "builds"
     );
 
     private final MythicAssetsPlugin plugin;
@@ -70,6 +70,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "list" -> handleList(sender, args);
             case "give" -> handleGive(sender, args);
             case "inspect" -> handleInspect(sender);
+            case "rename" -> handleRename(sender, args);
+            case "item" -> handleItem(sender, args);
+            case "furniture" -> handleFurniture(sender, args);
             case "gui" -> handleGui(sender, args);
             case "emoji" -> handleEmoji(sender, args);
             case "hud" -> handleHud(sender, args);
@@ -259,6 +262,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "huds" -> new ArrayList<>(snap.huds().keySet());
             case "sounds" -> new ArrayList<>(snap.sounds().keySet());
             case "recipes" -> new ArrayList<>(snap.recipes().keySet());
+            case "loots" -> new ArrayList<>(snap.loots().keySet());
             case "builds" -> plugin.getBuildStore().listBuildIds();
             default -> null;
         };
@@ -325,6 +329,75 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
 
         sender.sendMessage("[MythicAssets] Vật phẩm trên tay không phải item MythicAssets (" + hand.getType() + ").");
+        return true;
+    }
+
+    private boolean handleRename(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.rename")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Cú pháp: /ma rename <tên mới>");
+            return true;
+        }
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        String newName = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+        boolean ok = plugin.getItemFactory().renameItem(hand, newName, plugin.getEmojiReplacer());
+        sender.sendMessage(ok
+            ? "[MythicAssets] Đã đổi tên vật phẩm trên tay."
+            : "[MythicAssets] Vui lòng cầm một vật phẩm hợp lệ trên tay.");
+        return true;
+    }
+
+    private boolean handleItem(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        if (args.length < 3 || !"auto-update".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("Cú pháp: /ma item auto-update <true|false>");
+            return true;
+        }
+        String raw = args[2].toLowerCase(Locale.ROOT);
+        if (!"true".equals(raw) && !"false".equals(raw)) {
+            sender.sendMessage("Giá trị không hợp lệ: " + args[2] + " (dùng true hoặc false)");
+            return true;
+        }
+        boolean enabled = Boolean.parseBoolean(raw);
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        boolean ok = plugin.getItemFactory().setItemAutoUpdateOverride(hand, enabled);
+        sender.sendMessage(ok
+            ? "[MythicAssets] Đã đặt auto-update=" + enabled + " cho vật phẩm trên tay."
+            : "[MythicAssets] Vui lòng cầm một item MythicAssets hợp lệ trên tay.");
+        return true;
+    }
+
+    private boolean handleFurniture(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.inspect")) {
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        if (args.length < 2 || !"hitbox".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("Cú pháp: /ma furniture hitbox [radius]");
+            return true;
+        }
+        double radius = args.length >= 3 ? Math.max(1.0, Math.min(64.0, parseFloat(args[2], 10.0f))) : 10.0;
+        List<String> lines = plugin.getFurnitureManager().inspectNearbyHitboxes(player, radius);
+        if (lines.isEmpty()) {
+            sender.sendMessage("[MythicAssets] Không tìm thấy hitbox nội thất nào trong bán kính " + radius + " block.");
+            return true;
+        }
+        sender.sendMessage("[MythicAssets] Furniture hitboxes (" + lines.size() + "):\n  " + String.join("\n  ", lines));
         return true;
     }
 
@@ -460,13 +533,18 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + " Blocks=" + snap.blocks().size()
             + " Furniture=" + snap.furniture().size()
             + " Recipes=" + snap.recipes().size()
+            + " Loots=" + snap.loots().size()
+            + "\n  Auto-Updater: " + (plugin.getItemAutoUpdater().isEnabled()
+                ? "ENABLED (" + plugin.getItemAutoUpdater().getEnchantmentMode() + ")" : "DISABLED")
             + "\n  Delivery Mode: " + plugin.getDeliveryManager().getDeliveryModeLabel()
+            + " | Proxy Managed: " + plugin.getDeliveryManager().isProxyManaged()
             + "\n  HTTP Server: " + (plugin.getHttpServer().isRunning() ? "RUNNING (port " + plugin.getHttpServer().getPort() + ")" : "OFF")
             + " | RateLimit Blocked: " + plugin.getHttpServer().getRateLimiter().blockedCount()
             + "\n  Pack URL: " + (plugin.getDeliveryManager().getActiveUrl() == null ? "none" : plugin.getDeliveryManager().getActiveUrl())
             + "\n  Pack-Locked Players: " + plugin.getDeliveryManager().getPackLockService().lockedCount()
             + "\n  Client Statuses: " + counts
             + "\n  Protection Hooks: " + plugin.getProtectionService().activeHookNames()
+            + "\n  MythicMobs Hook: " + (plugin.getMythicMobsHook().isAvailable() ? "AVAILABLE" : "inactive")
             + "\n  ItemsAdder Bridge: " + (plugin.getItemsAdderBridge().isAvailable() ? "AVAILABLE" : "inactive"));
         return true;
     }
@@ -547,6 +625,18 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "hud".equals(sub)) {
             return List.of("list", "show", "hide");
+        }
+        if (args.length == 2 && "item".equals(sub)) {
+            return List.of("auto-update");
+        }
+        if (args.length == 3 && "item".equals(sub) && "auto-update".equalsIgnoreCase(args[1])) {
+            return List.of("true", "false");
+        }
+        if (args.length == 2 && "furniture".equals(sub)) {
+            return List.of("hitbox");
+        }
+        if (args.length == 3 && "furniture".equals(sub) && "hitbox".equalsIgnoreCase(args[1])) {
+            return List.of("5", "10", "20");
         }
         if (args.length == 3 && "hud".equals(sub)) {
             return new ArrayList<>(plugin.getActiveSnapshot().huds().keySet());

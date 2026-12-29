@@ -3,18 +3,22 @@ package dev.mythicassets.paper.world;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.BehaviorSpec;
 import dev.mythicassets.core.model.FurnitureDefinition;
+import dev.mythicassets.core.model.FurnitureTransformSpec;
 import dev.mythicassets.paper.api.event.FurnitureBreakEvent;
 import dev.mythicassets.paper.api.event.FurniturePlaceEvent;
 import dev.mythicassets.paper.hook.BukkitFakeEventHook;
 import dev.mythicassets.paper.hook.ProtectionService;
 import dev.mythicassets.paper.item.PaperItemFactory;
+import dev.mythicassets.paper.item.TextFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.SoundCategory;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.type.Light;
 import org.bukkit.entity.ArmorStand;
@@ -27,19 +31,26 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDismountEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.util.Transformation;
-import org.joml.AxisAngle4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -48,9 +59,11 @@ import java.util.function.Supplier;
 
 /**
  * Display-backed custom furniture manager using {@link ItemDisplay} + {@link Interaction}
- * hitbox entities with 8-way rotation, optional seating with occupied guard, solid barrier,
- * light block, orphan seat cleanup, region protection checks, cancellable API events,
- * and restart persistence.
+ * hitbox entities with 8-way rotation, {@code placeable_on} restrictions, permissions,
+ * multi-block solid barrier footprints (up to 3x3x3), {@code display_transformation} with
+ * {@code auto_update_in_world}, PDC-backed storage inventories, right-click actions,
+ * optional seating with occupied guard, light block, orphan seat cleanup, region protection
+ * checks, cancellable API events, and restart persistence.
  */
 public final class FurnitureManager implements Listener {
 
@@ -62,6 +75,8 @@ public final class FurnitureManager implements Listener {
     private final NamespacedKey furnitureIdKey;
     private final NamespacedKey displayUuidKey;
     private final NamespacedKey seatMarkerKey;
+    private final NamespacedKey barriersKey;
+    private final NamespacedKey storageKey;
     private final Map<UUID, UUID> activeSeatsByPlayer = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> activeSeatByFurniture = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> seatToFurniture = new ConcurrentHashMap<>();
@@ -89,6 +104,8 @@ public final class FurnitureManager implements Listener {
         this.furnitureIdKey = new NamespacedKey(plugin, "furniture_id");
         this.displayUuidKey = new NamespacedKey(plugin, "furniture_display_uuid");
         this.seatMarkerKey = new NamespacedKey(plugin, "furniture_seat");
+        this.barriersKey = new NamespacedKey(plugin, "furniture_barriers");
+        this.storageKey = new NamespacedKey(plugin, "furniture_storage");
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -114,14 +131,32 @@ public final class FurnitureManager implements Listener {
         }
         event.setCancelled(true);
 
-        Block targetBlock = event.getClickedBlock().getRelative(event.getBlockFace());
+        Player player = event.getPlayer();
+        if (def.permission() != null && !player.hasPermission(def.permission())) {
+            player.sendMessage(TextFormatter.format("&cBạn không có quyền đặt nội thất này.", emojiSupplier.get()));
+            return;
+        }
+        org.bukkit.block.BlockFace face = event.getBlockFace() != null ? event.getBlockFace() : org.bukkit.block.BlockFace.UP;
+        if (!def.placeableOn().allowsFace(face.name())) {
+            player.sendMessage(TextFormatter.format("&cKhông thể đặt nội thất này lên bề mặt đó.", emojiSupplier.get()));
+            return;
+        }
+
+        Block targetBlock = event.getClickedBlock().getRelative(face);
         if (!targetBlock.getType().isAir()) {
             return;
         }
-        Player player = event.getPlayer();
         if (!protectionService.canPlaceOrNotify(player, targetBlock.getLocation())) {
             return;
         }
+
+        List<Block> solidFootprint = def.solid() ? computeSolidFootprint(targetBlock, def) : List.of();
+        for (Block b : solidFootprint) {
+            if (!b.getType().isAir()) {
+                return;
+            }
+        }
+
         float yaw = def.rotatable() ? Math.round((player.getLocation().getYaw() + 180f) / 45f) * 45f : 0f;
         Location baseLoc = targetBlock.getLocation().add(0.5, 0.0, 0.5);
         baseLoc.setYaw(yaw);
@@ -140,17 +175,27 @@ public final class FurnitureManager implements Listener {
 
         Location displayLoc = baseLoc.clone().add(0.0, 0.5 + def.offsetY(), 0.0);
         ItemDisplay display = targetBlock.getWorld().spawn(displayLoc, ItemDisplay.class, entity -> {
-            entity.setItemStack(displayItem);
-            entity.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-            entity.setTransformation(new Transformation(
-                new Vector3f(0f, 0f, 0f),
-                new AxisAngle4f(),
-                new Vector3f((float) def.scaleX(), (float) def.scaleY(), (float) def.scaleZ()),
-                new AxisAngle4f()
-            ));
+            applyDisplayDefinition(entity, displayItem, def);
             entity.setPersistent(true);
         });
 
+        StringBuilder barrierCoords = new StringBuilder();
+        for (Block b : solidFootprint) {
+            b.setType(Material.BARRIER, false);
+            if (!barrierCoords.isEmpty()) {
+                barrierCoords.append(';');
+            }
+            barrierCoords.append(b.getX()).append(',').append(b.getY()).append(',').append(b.getZ());
+        }
+        if (!def.solid() && def.lightLevel() > 0) {
+            targetBlock.setType(Material.LIGHT, false);
+            if (targetBlock.getBlockData() instanceof Light lightData) {
+                lightData.setLevel(Math.clamp(def.lightLevel(), 0, 15));
+                targetBlock.setBlockData(lightData, false);
+            }
+        }
+
+        String barrierStr = barrierCoords.toString();
         targetBlock.getWorld().spawn(baseLoc, Interaction.class, hitbox -> {
             hitbox.setInteractionWidth((float) def.hitboxWidth());
             hitbox.setInteractionHeight((float) def.hitboxHeight());
@@ -159,17 +204,10 @@ public final class FurnitureManager implements Listener {
             PersistentDataContainer pdc = hitbox.getPersistentDataContainer();
             pdc.set(furnitureIdKey, PersistentDataType.STRING, def.id().asString());
             pdc.set(displayUuidKey, PersistentDataType.STRING, display.getUniqueId().toString());
-        });
-
-        if (def.solid()) {
-            targetBlock.setType(Material.BARRIER, false);
-        } else if (def.lightLevel() > 0) {
-            targetBlock.setType(Material.LIGHT, false);
-            if (targetBlock.getBlockData() instanceof Light lightData) {
-                lightData.setLevel(Math.clamp(def.lightLevel(), 0, 15));
-                targetBlock.setBlockData(lightData, false);
+            if (!barrierStr.isEmpty()) {
+                pdc.set(barriersKey, PersistentDataType.STRING, barrierStr);
             }
-        }
+        });
 
         if (def.placeSound() != null && !def.placeSound().isBlank()) {
             targetBlock.getWorld().playSound(baseLoc, def.placeSound(), SoundCategory.BLOCKS, 1.0f, 1.0f);
@@ -196,43 +234,47 @@ public final class FurnitureManager implements Listener {
             return;
         }
         FurnitureDefinition def = snapshot.furniture().get(furnId);
-        if (def == null || !def.sittable()) {
+        if (def == null) {
+            return;
+        }
+        boolean hasInteraction = def.sittable() || def.storageRows() > 0 || !def.actions().isEmpty();
+        if (!hasInteraction) {
             return;
         }
         event.setCancelled(true);
         Player player = event.getPlayer();
+        if (def.permission() != null && !player.hasPermission(def.permission())) {
+            player.sendMessage(TextFormatter.format("&cBạn không có quyền sử dụng nội thất này.", emojiSupplier.get()));
+            return;
+        }
         if (!protectionService.canInteractOrNotify(player, hitbox.getLocation())) {
             return;
         }
-        UUID hitboxId = hitbox.getUniqueId();
-        UUID existingSeatId = activeSeatByFurniture.get(hitboxId);
-        if (existingSeatId != null) {
-            Entity existingSeat = Bukkit.getEntity(existingSeatId);
-            if (existingSeat != null && !existingSeat.getPassengers().isEmpty()) {
-                return;
-            }
-            if (existingSeat != null) {
-                existingSeat.remove();
-            }
-            activeSeatByFurniture.remove(hitboxId);
-            seatToFurniture.remove(existingSeatId);
+
+        if (!def.actions().isEmpty()) {
+            executeFurnitureActions(player, hitbox.getLocation(), def.actions());
         }
 
-        removePlayerSeat(player.getUniqueId());
+        if (def.storageRows() > 0) {
+            openFurnitureStorage(player, hitbox, def);
+            return;
+        }
 
-        Location seatLoc = hitbox.getLocation().clone().add(0.0, 0.35, 0.0);
-        ArmorStand seat = hitbox.getWorld().spawn(seatLoc, ArmorStand.class, stand -> {
-            stand.setInvisible(true);
-            stand.setMarker(true);
-            stand.setGravity(false);
-            stand.setSilent(true);
-            stand.setPersistent(false);
-            stand.getPersistentDataContainer().set(seatMarkerKey, PersistentDataType.BYTE, (byte) 1);
-        });
-        seat.addPassenger(player);
-        activeSeatsByPlayer.put(player.getUniqueId(), seat.getUniqueId());
-        activeSeatByFurniture.put(hitboxId, seat.getUniqueId());
-        seatToFurniture.put(seat.getUniqueId(), hitboxId);
+        if (def.sittable()) {
+            sitPlayer(player, hitbox);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClose(InventoryCloseEvent event) {
+        if (!(event.getInventory().getHolder() instanceof StorageHolder holder)) {
+            return;
+        }
+        Entity entity = Bukkit.getEntity(holder.hitboxUuid);
+        if (!(entity instanceof Interaction hitbox)) {
+            return;
+        }
+        saveStorageToPdc(hitbox, event.getInventory().getContents());
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -297,6 +339,63 @@ public final class FurnitureManager implements Listener {
         }
     }
 
+    public int refreshLoadedFurniture() {
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null || snapshot.furniture().isEmpty()) {
+            return 0;
+        }
+        int refreshed = 0;
+        for (World world : Bukkit.getWorlds()) {
+            for (Interaction hitbox : world.getEntitiesByClass(Interaction.class)) {
+                PersistentDataContainer pdc = hitbox.getPersistentDataContainer();
+                String furnId = pdc.get(furnitureIdKey, PersistentDataType.STRING);
+                if (furnId == null) {
+                    continue;
+                }
+                FurnitureDefinition def = snapshot.furniture().get(furnId);
+                if (def == null || !def.displayTransform().autoUpdateInWorld()) {
+                    continue;
+                }
+                String displayUuid = pdc.get(displayUuidKey, PersistentDataType.STRING);
+                if (displayUuid == null) {
+                    continue;
+                }
+                try {
+                    Entity displayEntity = Bukkit.getEntity(UUID.fromString(displayUuid));
+                    if (displayEntity instanceof ItemDisplay display) {
+                        ItemStack item = itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1).orElse(null);
+                        if (item != null) {
+                            applyDisplayDefinition(display, item, def);
+                            refreshed++;
+                        }
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        return refreshed;
+    }
+
+    public List<String> inspectNearbyHitboxes(Player player, double radius) {
+        List<String> lines = new ArrayList<>();
+        if (player == null) {
+            return lines;
+        }
+        for (Entity entity : player.getNearbyEntities(radius, radius, radius)) {
+            if (entity instanceof Interaction hitbox) {
+                String furnId = hitbox.getPersistentDataContainer().get(furnitureIdKey, PersistentDataType.STRING);
+                if (furnId != null) {
+                    Location l = hitbox.getLocation();
+                    lines.add(String.format(Locale.ROOT,
+                        "%s @ (%.1f, %.1f, %.1f) size=%.2fx%.2f",
+                        furnId, l.getX(), l.getY(), l.getZ(),
+                        hitbox.getInteractionWidth(), hitbox.getInteractionHeight()));
+                }
+            }
+        }
+        return lines;
+    }
+
     public Optional<AssetId> getFurnitureId(Entity entity) {
         if (!(entity instanceof Interaction hitbox)) {
             return Optional.empty();
@@ -345,6 +444,35 @@ public final class FurnitureManager implements Listener {
         }
 
         Location loc = hitbox.getLocation();
+        // Drop stored items before deleting hitbox
+        String storageB64 = pdc.get(storageKey, PersistentDataType.STRING);
+        if (storageB64 != null && !storageB64.isBlank()) {
+            for (ItemStack stored : deserializeItems(storageB64)) {
+                if (stored != null && !stored.isEmpty()) {
+                    loc.getWorld().dropItemNaturally(loc, stored);
+                }
+            }
+        }
+
+        // Remove all multi-block solid barriers recorded in PDC
+        String barriers = pdc.get(barriersKey, PersistentDataType.STRING);
+        if (barriers != null && !barriers.isBlank()) {
+            for (String coord : barriers.split(";")) {
+                String[] xyz = coord.split(",");
+                if (xyz.length == 3) {
+                    try {
+                        Block b = loc.getWorld().getBlockAt(
+                            Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2])
+                        );
+                        if (b.getType() == Material.BARRIER) {
+                            b.setType(Material.AIR, false);
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+
         Block block = loc.getBlock();
         if (block.getType() == Material.BARRIER || block.getType() == Material.LIGHT) {
             block.setType(Material.AIR, false);
@@ -380,6 +508,134 @@ public final class FurnitureManager implements Listener {
         seatToFurniture.clear();
     }
 
+    private void sitPlayer(Player player, Interaction hitbox) {
+        UUID hitboxId = hitbox.getUniqueId();
+        UUID existingSeatId = activeSeatByFurniture.get(hitboxId);
+        if (existingSeatId != null) {
+            Entity existingSeat = Bukkit.getEntity(existingSeatId);
+            if (existingSeat != null && !existingSeat.getPassengers().isEmpty()) {
+                return;
+            }
+            if (existingSeat != null) {
+                existingSeat.remove();
+            }
+            activeSeatByFurniture.remove(hitboxId);
+            seatToFurniture.remove(existingSeatId);
+        }
+
+        removePlayerSeat(player.getUniqueId());
+
+        Location seatLoc = hitbox.getLocation().clone().add(0.0, 0.35, 0.0);
+        ArmorStand seat = hitbox.getWorld().spawn(seatLoc, ArmorStand.class, stand -> {
+            stand.setInvisible(true);
+            stand.setMarker(true);
+            stand.setGravity(false);
+            stand.setSilent(true);
+            stand.setPersistent(false);
+            stand.getPersistentDataContainer().set(seatMarkerKey, PersistentDataType.BYTE, (byte) 1);
+        });
+        seat.addPassenger(player);
+        activeSeatsByPlayer.put(player.getUniqueId(), seat.getUniqueId());
+        activeSeatByFurniture.put(hitboxId, seat.getUniqueId());
+        seatToFurniture.put(seat.getUniqueId(), hitboxId);
+    }
+
+    private void openFurnitureStorage(Player player, Interaction hitbox, FurnitureDefinition def) {
+        int size = def.storageRows() * 9;
+        StorageHolder holder = new StorageHolder(hitbox.getUniqueId());
+        Inventory inv = Bukkit.createInventory(holder, size,
+            TextFormatter.format(def.id().path(), emojiSupplier.get()));
+        holder.inventory = inv;
+        String storedB64 = hitbox.getPersistentDataContainer().get(storageKey, PersistentDataType.STRING);
+        if (storedB64 != null && !storedB64.isBlank()) {
+            ItemStack[] items = deserializeItems(storedB64);
+            for (int i = 0; i < Math.min(size, items.length); i++) {
+                if (items[i] != null) {
+                    inv.setItem(i, items[i]);
+                }
+            }
+        }
+        player.openInventory(inv);
+    }
+
+    private void saveStorageToPdc(Interaction hitbox, ItemStack[] contents) {
+        try {
+            byte[] raw = ItemStack.serializeItemsAsBytes(contents);
+            hitbox.getPersistentDataContainer().set(
+                storageKey, PersistentDataType.STRING, Base64.getEncoder().encodeToString(raw)
+            );
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static ItemStack[] deserializeItems(String base64) {
+        try {
+            byte[] raw = Base64.getDecoder().decode(base64);
+            return ItemStack.deserializeItemsFromBytes(raw);
+        } catch (Throwable ignored) {
+            return new ItemStack[0];
+        }
+    }
+
+    private void executeFurnitureActions(Player player, Location loc, List<BehaviorSpec> actions) {
+        EmojiReplacer emoji = emojiSupplier.get();
+        for (BehaviorSpec spec : actions) {
+            if (spec.sound() != null && !spec.sound().isBlank()) {
+                loc.getWorld().playSound(loc, spec.sound(), SoundCategory.BLOCKS, 1.0f, 1.0f);
+            }
+            if (spec.message() != null && !spec.message().isBlank()) {
+                player.sendMessage(TextFormatter.format(spec.message().replace("{player}", player.getName()), emoji));
+            }
+            if (spec.command() != null && !spec.command().isBlank()) {
+                String resolved = spec.command().replace("{player}", player.getName());
+                if (resolved.startsWith("/")) {
+                    resolved = resolved.substring(1);
+                }
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), resolved);
+            }
+        }
+    }
+
+    private static void applyDisplayDefinition(ItemDisplay entity, ItemStack item, FurnitureDefinition def) {
+        FurnitureTransformSpec t = def.displayTransform();
+        entity.setItemStack(item);
+        ItemDisplay.ItemDisplayTransform transform;
+        try {
+            transform = ItemDisplay.ItemDisplayTransform.valueOf(t.displayTransform());
+        } catch (IllegalArgumentException ex) {
+            transform = ItemDisplay.ItemDisplayTransform.FIXED;
+        }
+        entity.setItemDisplayTransform(transform);
+        Quaternionf rot = new Quaternionf().rotateXYZ(
+            (float) Math.toRadians(t.rotX()),
+            (float) Math.toRadians(t.rotY()),
+            (float) Math.toRadians(t.rotZ())
+        );
+        entity.setTransformation(new Transformation(
+            new Vector3f((float) t.tx(), (float) t.ty(), (float) t.tz()),
+            rot,
+            new Vector3f((float) def.scaleX(), (float) def.scaleY(), (float) def.scaleZ()),
+            new Quaternionf()
+        ));
+    }
+
+    private static List<Block> computeSolidFootprint(Block origin, FurnitureDefinition def) {
+        List<Block> out = new ArrayList<>();
+        int w = def.solidWidth();
+        int h = def.solidHeight();
+        int d = def.solidDepth();
+        int minX = -(w / 2);
+        int minZ = -(d / 2);
+        for (int dx = 0; dx < w; dx++) {
+            for (int dy = 0; dy < h; dy++) {
+                for (int dz = 0; dz < d; dz++) {
+                    out.add(origin.getRelative(minX + dx, dy, minZ + dz));
+                }
+            }
+        }
+        return out;
+    }
+
     private void removePlayerSeat(UUID playerId) {
         UUID seatId = activeSeatsByPlayer.remove(playerId);
         if (seatId != null) {
@@ -391,6 +647,20 @@ public final class FurnitureManager implements Listener {
             if (seat != null) {
                 seat.remove();
             }
+        }
+    }
+
+    private static final class StorageHolder implements InventoryHolder {
+        final UUID hitboxUuid;
+        Inventory inventory;
+
+        StorageHolder(UUID hitboxUuid) {
+            this.hitboxUuid = hitboxUuid;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
         }
     }
 }

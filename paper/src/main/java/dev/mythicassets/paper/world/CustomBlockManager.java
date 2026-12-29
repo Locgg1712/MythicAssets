@@ -1,6 +1,7 @@
 package dev.mythicassets.paper.world;
 
 import dev.mythicassets.core.block.BlockLootCalculator;
+import dev.mythicassets.core.block.WorldRuleMatcher;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
@@ -134,6 +135,12 @@ public final class CustomBlockManager implements Listener {
             return;
         }
         Block block = event.getBlockPlaced();
+        String worldName = block.getWorld() != null ? block.getWorld().getName()
+            : (block.getLocation() != null && block.getLocation().getWorld() != null ? block.getLocation().getWorld().getName() : "");
+        if (!WorldRuleMatcher.isAllowed(worldName, def.enabledWorlds(), def.disabledWorlds())) {
+            event.setCancelled(true);
+            return;
+        }
         if (!protectionService.canPlaceOrNotify(event.getPlayer(), block.getLocation(), def)) {
             event.setCancelled(true);
             return;
@@ -144,7 +151,8 @@ public final class CustomBlockManager implements Listener {
             event.setCancelled(true);
             return;
         }
-        placeDefinition(block, def, snapshot);
+        float yaw = def.directional() ? cardinalYaw(event.getPlayer()) : 0f;
+        placeDefinition(block, def, snapshot, yaw);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -153,6 +161,11 @@ public final class CustomBlockManager implements Listener {
             return;
         }
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return;
+        }
+        Block clicked = event.getClickedBlock();
+        if (clicked != null && tryToggleBlock(event.getPlayer(), clicked)) {
+            event.setCancelled(true);
             return;
         }
         ItemStack hand = event.getItem();
@@ -168,16 +181,19 @@ public final class CustomBlockManager implements Listener {
             return;
         }
         CustomBlockDefinition def = snapshot.findBlockByItem(itemIdOpt.get());
-        if (def == null || event.getClickedBlock() == null) {
+        if (def == null || clicked == null) {
             return;
         }
-        Block targetBlock = event.getClickedBlock().getRelative(event.getBlockFace());
+        Block targetBlock = clicked.getRelative(event.getBlockFace());
         if (!targetBlock.isReplaceable() && !targetBlock.getType().isAir()) {
             return;
         }
         event.setCancelled(true);
 
         Player player = event.getPlayer();
+        if (!WorldRuleMatcher.isAllowed(targetBlock.getWorld().getName(), def.enabledWorlds(), def.disabledWorlds())) {
+            return;
+        }
         if (!protectionService.canPlaceOrNotify(player, targetBlock.getLocation(), def)) {
             return;
         }
@@ -186,9 +202,55 @@ public final class CustomBlockManager implements Listener {
         if (customEvent.isCancelled()) {
             return;
         }
-        if (placeDefinition(targetBlock, def, snapshot) && player.getGameMode() != GameMode.CREATIVE) {
+        float yaw = def.directional() ? cardinalYaw(player) : 0f;
+        if (placeDefinition(targetBlock, def, snapshot, yaw) && player.getGameMode() != GameMode.CREATIVE) {
             hand.setAmount(hand.getAmount() - 1);
         }
+    }
+
+    private boolean tryToggleBlock(Player player, Block block) {
+        String record = getRecord(block);
+        if (record == null) {
+            return false;
+        }
+        AssetId blockId = parseBlockIdFromRecord(record);
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null || blockId == null) {
+            return false;
+        }
+        CustomBlockDefinition current = snapshot.blocks().get(blockId.asString());
+        if (current == null || current.toggleBlockId() == null) {
+            return false;
+        }
+        CustomBlockDefinition target = snapshot.blocks().get(current.toggleBlockId().asString());
+        if (target == null) {
+            return false;
+        }
+        if (!protectionService.canInteractOrNotify(player, block.getLocation(), current)) {
+            return true;
+        }
+        float yaw = 0f;
+        String[] parts = record.split("\\|", 2);
+        if (parts.length == 2) {
+            try {
+                Entity display = Bukkit.getEntity(UUID.fromString(parts[1]));
+                if (display != null) {
+                    yaw = display.getLocation().getYaw();
+                    display.remove();
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        deleteRecord(block);
+        placeDefinition(block, target, snapshot, yaw);
+        return true;
+    }
+
+    private static float cardinalYaw(Player player) {
+        if (player == null || player.getLocation() == null) {
+            return 0f;
+        }
+        return Math.round((player.getLocation().getYaw() + 180f) / 90f) * 90f;
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -390,6 +452,10 @@ public final class CustomBlockManager implements Listener {
     }
 
     private boolean placeDefinition(Block block, CustomBlockDefinition def, AssetRegistrySnapshot snapshot) {
+        return placeDefinition(block, def, snapshot, 0f);
+    }
+
+    private boolean placeDefinition(Block block, CustomBlockDefinition def, AssetRegistrySnapshot snapshot, float yaw) {
         Material baseMat = Material.matchMaterial(def.baseBlock());
         if (baseMat == null || (!baseMat.isBlock() && baseMat != Material.AIR)) {
             baseMat = Material.BARRIER;
@@ -409,6 +475,7 @@ public final class CustomBlockManager implements Listener {
             return false;
         }
         Location center = block.getLocation().add(0.5, 0.5, 0.5);
+        center.setYaw(yaw);
         ItemDisplay display = block.getWorld().spawn(center, ItemDisplay.class, entity -> {
             entity.setItemStack(displayItem);
             entity.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);

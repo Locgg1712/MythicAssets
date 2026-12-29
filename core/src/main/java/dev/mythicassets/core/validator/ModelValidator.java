@@ -78,6 +78,7 @@ public final class ModelValidator {
 
             if (obj.has("textures") && obj.get("textures").isJsonObject()) {
                 JsonObject textures = obj.getAsJsonObject("textures");
+                java.util.Set<String> atlasBuckets = new java.util.TreeSet<>();
                 for (Map.Entry<String, JsonElement> tex : textures.entrySet()) {
                     if (!tex.getValue().isJsonPrimitive()) {
                         continue;
@@ -87,6 +88,7 @@ public final class ModelValidator {
                         continue;
                     }
                     String texKey = normalizeKey(ref);
+                    atlasBuckets.add(classifyAtlasBucket(texKey));
                     if (texKey.startsWith("minecraft:")) {
                         continue;
                     }
@@ -96,6 +98,13 @@ public final class ModelValidator {
                             "Model " + modelKey + " tham chiếu texture không tồn tại: " + texKey
                         ));
                     }
+                }
+                if (atlasBuckets.size() > 1) {
+                    issues.add(ValidationIssue.warning(
+                        ErrorCodes.W_MULTIPLE_ATLASES, source, path + ".textures",
+                        "Model " + modelKey + " trộn nhiều atlas texture " + atlasBuckets
+                            + " (có thể lỗi hiển thị trên Minecraft 1.21.11+ / 26.x)."
+                    ));
                 }
             }
         }
@@ -110,6 +119,24 @@ public final class ModelValidator {
         }
 
         return issues;
+    }
+
+    private static String classifyAtlasBucket(String texKey) {
+        int colon = texKey.indexOf(':');
+        String rel = colon >= 0 ? texKey.substring(colon + 1) : texKey;
+        if (rel.startsWith("gui/")) {
+            return "gui";
+        }
+        if (rel.startsWith("entity/")) {
+            return "entity";
+        }
+        if (rel.startsWith("painting/")) {
+            return "paintings";
+        }
+        if (rel.startsWith("particle/")) {
+            return "particles";
+        }
+        return "blocks_items";
     }
 
     private static void dfsDetectCycle(

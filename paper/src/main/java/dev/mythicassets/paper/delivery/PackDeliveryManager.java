@@ -120,6 +120,9 @@ public final class PackDeliveryManager implements Listener {
     }
 
     public boolean broadcastIfReachable() {
+        if (proxyManaged) {
+            return true;
+        }
         String url = this.activeUrl;
         byte[] hash = this.activeSha1Bytes;
         boolean external = externalHostResolver.isActive();
@@ -196,6 +199,24 @@ public final class PackDeliveryManager implements Listener {
         return counts;
     }
 
+    private volatile boolean proxyManaged = false;
+    private volatile long proxyDedupSeconds = 0L;
+    private record SentEntry(String buildId, long sentAtMs) {}
+    private final Map<UUID, SentEntry> lastSent = new ConcurrentHashMap<>();
+
+    public void updateProxyConfig(boolean proxyManaged, long proxyDedupSeconds) {
+        this.proxyManaged = proxyManaged;
+        this.proxyDedupSeconds = Math.max(0L, proxyDedupSeconds);
+    }
+
+    public boolean isProxyManaged() {
+        return proxyManaged;
+    }
+
+    public long getProxyDedupSeconds() {
+        return proxyDedupSeconds;
+    }
+
     public void clearStatuses() {
         statuses.clear();
     }
@@ -203,6 +224,7 @@ public final class PackDeliveryManager implements Listener {
     public void shutdown() {
         packLockService.clearAll();
         statuses.clear();
+        lastSent.clear();
     }
 
     public String getActiveUrl() {
@@ -215,9 +237,20 @@ public final class PackDeliveryManager implements Listener {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        if (sendOnJoin) {
-            pushTo(event.getPlayer());
+        if (!sendOnJoin || proxyManaged) {
+            return;
         }
+        Player player = event.getPlayer();
+        if (proxyDedupSeconds > 0L && activeBuildId != null) {
+            SentEntry prev = lastSent.get(player.getUniqueId());
+            long now = System.currentTimeMillis();
+            if (prev != null && activeBuildId.equals(prev.buildId())
+                && (now - prev.sentAtMs()) < proxyDedupSeconds * 1000L) {
+                return;
+            }
+            lastSent.put(player.getUniqueId(), new SentEntry(activeBuildId, now));
+        }
+        pushTo(player);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -232,6 +265,9 @@ public final class PackDeliveryManager implements Listener {
         UUID playerId = event.getPlayer().getUniqueId();
         statuses.remove(playerId);
         packLockService.unlock(playerId);
+        if (proxyDedupSeconds <= 0L) {
+            lastSent.remove(playerId);
+        }
     }
 
     @EventHandler

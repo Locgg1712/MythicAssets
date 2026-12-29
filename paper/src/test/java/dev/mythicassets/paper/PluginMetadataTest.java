@@ -34,6 +34,7 @@ class PluginMetadataTest {
             assertTrue(softdepend.contains("WorldGuard"));
             assertTrue(softdepend.contains("GriefPrevention"));
             assertTrue(softdepend.contains("Towny"));
+            assertTrue(softdepend.contains("MythicMobs"));
 
             Map<String, Object> commands = assertInstanceOf(Map.class, yml.get("commands"));
             assertTrue(commands.containsKey("ma"));
@@ -45,6 +46,7 @@ class PluginMetadataTest {
                 "mythicassets.build",
                 "mythicassets.give",
                 "mythicassets.inspect",
+                "mythicassets.rename",
                 "mythicassets.playsound",
                 "mythicassets.gui",
                 "mythicassets.emoji",

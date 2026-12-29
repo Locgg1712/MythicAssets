@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import dev.mythicassets.core.MinecraftPackFormats;
 import dev.mythicassets.core.PackFormatConfig;
 import dev.mythicassets.core.emoji.FontJsonGenerator;
+import dev.mythicassets.core.item.ItemModelJsonGenerator;
 import dev.mythicassets.core.loader.MaterialCatalog;
 import dev.mythicassets.core.loader.PackLoader;
 import dev.mythicassets.core.model.AssetId;
@@ -21,7 +22,9 @@ import dev.mythicassets.core.model.FontImageDefinition;
 import dev.mythicassets.core.model.FurnitureDefinition;
 import dev.mythicassets.core.model.HudDefinition;
 import dev.mythicassets.core.model.ItemDefinition;
+import dev.mythicassets.core.model.LootTableDefinition;
 import dev.mythicassets.core.model.PackDefinition;
+import dev.mythicassets.core.model.PackOverlaySpec;
 import dev.mythicassets.core.model.RecipeDefinition;
 import dev.mythicassets.core.model.SoundDefinition;
 import dev.mythicassets.core.model.ValidationIssue;
@@ -129,6 +132,8 @@ public final class DeterministicPackBuilder {
         Map<String, CustomBlockDefinition> allBlocks = new TreeMap<>();
         Map<String, FurnitureDefinition> allFurniture = new TreeMap<>();
         Map<String, RecipeDefinition> allRecipes = new TreeMap<>();
+        Map<String, LootTableDefinition> allLoots = new TreeMap<>();
+        List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
 
@@ -141,6 +146,21 @@ public final class DeterministicPackBuilder {
             for (ItemDefinition item : pack.items().values()) {
                 allItems.put(item.id().asString(), item);
                 String itemDefPath = "assets/" + item.id().namespace() + "/items/" + item.id().path() + ".json";
+                if (item.graphics() != null && item.graphics().hasVisualAsset()) {
+                    ItemModelJsonGenerator.GeneratedItemAssets gen = ItemModelJsonGenerator.generate(item);
+                    putEntry(files, fileSources, lowerCasePaths, itemDefPath, jsonBytes(gen.itemDefinitionJson()), item.sourceFile(), issues, true);
+                    for (Map.Entry<String, JsonObject> me : gen.generatedModels().entrySet()) {
+                        putEntry(files, fileSources, lowerCasePaths, me.getKey(), jsonBytes(me.getValue()), item.sourceFile(), issues, true);
+                    }
+                    for (Map.Entry<String, String> te : gen.textureCopies().entrySet()) {
+                        Path pngPath = PackLoader.resolveSafe(packDir, te.getValue());
+                        if (pngPath != null && Files.isRegularFile(pngPath)) {
+                            copyFile(pngPath, te.getKey(), packLabel + "/" + te.getValue(),
+                                files, fileSources, lowerCasePaths, issues, true);
+                        }
+                    }
+                    continue;
+                }
                 JsonObject itemJson = createItemDefinitionJson(item.itemModelKey());
                 putEntry(files, fileSources, lowerCasePaths, itemDefPath, jsonBytes(itemJson), item.sourceFile(), issues);
 
@@ -258,15 +278,39 @@ public final class DeterministicPackBuilder {
                 putEntry(files, fileSources, lowerCasePaths, eqPath, jsonBytes(eqJson), eq.sourceFile(), issues);
             }
 
-            // 7. Blocks, furniture, recipes
+            // 7. Blocks, furniture, recipes, loots, overlays
             for (CustomBlockDefinition block : pack.blocks().values()) {
                 allBlocks.put(block.id().asString(), block);
+                if (!block.faceTextures().isEmpty()) {
+                    JsonObject blockModel = new JsonObject();
+                    String parent = block.modelParent() != null ? block.modelParent() : "minecraft:block/cube";
+                    blockModel.addProperty("parent", parent.contains(":") ? parent : "minecraft:" + parent);
+                    JsonObject tex = new JsonObject();
+                    for (Map.Entry<String, String> fe : new TreeMap<>(block.faceTextures()).entrySet()) {
+                        String val = fe.getValue();
+                        tex.addProperty(fe.getKey(), val.contains(":") ? val : block.id().namespace() + ":" + val);
+                    }
+                    blockModel.add("textures", tex);
+                    String modelZipPath = "assets/" + block.id().namespace() + "/models/block/" + block.id().path() + ".json";
+                    putEntry(files, fileSources, lowerCasePaths, modelZipPath, jsonBytes(blockModel), block.sourceFile(), issues, true);
+                }
             }
             for (FurnitureDefinition furn : pack.furniture().values()) {
                 allFurniture.put(furn.id().asString(), furn);
             }
             for (RecipeDefinition recipe : pack.recipes().values()) {
                 allRecipes.put(recipe.id().asString(), recipe);
+            }
+            for (LootTableDefinition loot : pack.loots().values()) {
+                allLoots.put(loot.id().asString(), loot);
+            }
+            for (PackOverlaySpec ov : pack.overlays()) {
+                allOverlays.add(ov);
+                Path ovDir = PackLoader.resolveSafe(packDir, "overlays/" + ov.directory());
+                if (ovDir != null && Files.isDirectory(ovDir)) {
+                    copyDirectoryFiles(ovDir, ov.directory(), "", packLabel + "/overlays/" + ov.directory(),
+                        files, fileSources, lowerCasePaths, issues, true);
+                }
             }
         }
 
@@ -343,10 +387,24 @@ public final class DeterministicPackBuilder {
         }
         issues.addAll(ModelValidator.validate(files, fileSources, availableTextureKeys));
 
-        // Emit single root pack.mcmeta
-        putEntry(files, fileSources, lowerCasePaths, "pack.mcmeta",
-            jsonBytes(createPackMcmeta(minFormat, maxFormat, formatConfig.description())),
-            "generated:pack.mcmeta", issues);
+        // Emit single root pack.mcmeta (with overlays only if declared)
+        JsonObject mcmeta = createPackMcmeta(minFormat, maxFormat, formatConfig.description());
+        if (!allOverlays.isEmpty()) {
+            JsonObject overlaysObj = new JsonObject();
+            JsonArray entries = new JsonArray();
+            for (PackOverlaySpec ov : allOverlays) {
+                JsonObject e = new JsonObject();
+                JsonArray fmts = new JsonArray();
+                fmts.add(ov.minFormat());
+                fmts.add(ov.maxFormat());
+                e.add("formats", fmts);
+                e.addProperty("directory", ov.directory());
+                entries.add(e);
+            }
+            overlaysObj.add("entries", entries);
+            mcmeta.add("overlays", overlaysObj);
+        }
+        putEntry(files, fileSources, lowerCasePaths, "pack.mcmeta", jsonBytes(mcmeta), "generated:pack.mcmeta", issues);
 
         // Verify inputs did not change mid-build
         Map<String, String> fingerprintAfter = snapshotInputFingerprints(packsDir, importsDir, new ArrayList<>());
@@ -396,7 +454,8 @@ public final class DeterministicPackBuilder {
             allBlocks,
             allFurniture,
             allRecipes,
-            assignedGlyphs
+            assignedGlyphs,
+            allLoots
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }

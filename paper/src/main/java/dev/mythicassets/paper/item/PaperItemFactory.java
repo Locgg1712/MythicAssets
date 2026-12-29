@@ -5,6 +5,7 @@ import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.AttributeSpec;
 import dev.mythicassets.core.model.EquipmentRef;
+import dev.mythicassets.core.model.ItemComponentsSpec;
 import dev.mythicassets.core.model.ItemDefinition;
 import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
@@ -29,6 +30,8 @@ import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.inventory.meta.components.EquippableComponent;
 import org.bukkit.inventory.meta.components.FoodComponent;
+import org.bukkit.inventory.meta.components.JukeboxPlayableComponent;
+import org.bukkit.inventory.meta.components.UseCooldownComponent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -39,9 +42,9 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Builds, identifies, repairs, and safely grants MythicAssets custom {@link ItemStack}s
- * using Paper 26.3 public APIs ({@code ItemMeta#setItemModel}, {@code EquippableComponent},
- * {@code FoodComponent}, PDC identity).
+ * Builds, identifies, repairs, renames, and safely grants MythicAssets custom {@link ItemStack}s
+ * using Paper 1.21.4+ / 26.x public APIs ({@code ItemMeta#setItemModel}, {@code EquippableComponent},
+ * {@code FoodComponent}, {@code UseCooldownComponent}, {@code JukeboxPlayableComponent}, PDC identity).
  */
 public final class PaperItemFactory {
 
@@ -49,11 +52,18 @@ public final class PaperItemFactory {
     }
 
     private final NamespacedKey itemIdKey;
+    private final NamespacedKey itemHashKey;
+    private final NamespacedKey autoUpdateOptKey;
     private final String pluginNamespace;
 
     public PaperItemFactory(NamespacedKey itemIdKey, String pluginNamespace) {
         this.itemIdKey = itemIdKey;
         this.pluginNamespace = pluginNamespace;
+        String ns = itemIdKey != null
+            ? itemIdKey.getNamespace()
+            : (pluginNamespace != null && !pluginNamespace.isBlank() ? pluginNamespace : "mythicassets");
+        this.itemHashKey = itemIdKey != null ? new NamespacedKey(ns, "item_hash") : null;
+        this.autoUpdateOptKey = itemIdKey != null ? new NamespacedKey(ns, "auto_update") : null;
     }
 
     public Optional<ItemStack> createItem(AssetRegistrySnapshot snapshot, EmojiReplacer emojiReplacer, AssetId id, int amount) {
@@ -137,8 +147,104 @@ public final class PaperItemFactory {
             applyEquippable(meta, def.equipment());
         }
 
+        // Stamp content hash for ItemAutoUpdater
+        meta.getPersistentDataContainer().set(itemHashKey, PersistentDataType.STRING, def.contentFingerprint());
+
+        if (def.components() != null) {
+            applyComponents(meta, def.components());
+        }
+
         stack.setItemMeta(meta);
         return Optional.of(stack);
+    }
+
+    private static void applyComponents(ItemMeta meta, ItemComponentsSpec c) {
+        if (c.maxStackSize() != null) {
+            meta.setMaxStackSize(c.maxStackSize());
+        }
+        if (c.tooltipStyle() != null) {
+            NamespacedKey k = parseKey(c.tooltipStyle());
+            if (k != null) {
+                meta.setTooltipStyle(k);
+            }
+        }
+        if (c.useCooldownSeconds() != null && c.useCooldownSeconds() > 0f) {
+            UseCooldownComponent cd = meta.getUseCooldown();
+            cd.setCooldownSeconds(c.useCooldownSeconds());
+            if (c.useCooldownGroup() != null) {
+                NamespacedKey gKey = parseKey(c.useCooldownGroup());
+                if (gKey != null) {
+                    cd.setCooldownGroup(gKey);
+                }
+            }
+            meta.setUseCooldown(cd);
+        }
+        if (c.jukeboxSong() != null) {
+            NamespacedKey songKey = parseKey(c.jukeboxSong());
+            if (songKey != null) {
+                JukeboxPlayableComponent jp = meta.getJukeboxPlayable();
+                jp.setSongKey(songKey);
+                meta.setJukeboxPlayable(jp);
+            }
+        }
+    }
+
+    public Optional<String> readItemHash(ItemStack stack) {
+        if (itemHashKey == null || stack == null || !stack.hasItemMeta()) {
+            return Optional.empty();
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return Optional.empty();
+        }
+        String hash = meta.getPersistentDataContainer().get(itemHashKey, PersistentDataType.STRING);
+        return (hash == null || hash.isBlank()) ? Optional.empty() : Optional.of(hash);
+    }
+
+    public Optional<Boolean> readItemAutoUpdateOverride(ItemStack stack) {
+        if (autoUpdateOptKey == null || stack == null || !stack.hasItemMeta()) {
+            return Optional.empty();
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return Optional.empty();
+        }
+        Byte flag = meta.getPersistentDataContainer().get(autoUpdateOptKey, PersistentDataType.BYTE);
+        return flag == null ? Optional.empty() : Optional.of(flag != 0);
+    }
+
+    public boolean setItemAutoUpdateOverride(ItemStack stack, boolean enabled) {
+        if (autoUpdateOptKey == null || stack == null || stack.isEmpty() || !stack.hasItemMeta()) {
+            return false;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return false;
+        }
+        meta.getPersistentDataContainer().set(autoUpdateOptKey, PersistentDataType.BYTE, (byte) (enabled ? 1 : 0));
+        stack.setItemMeta(meta);
+        return true;
+    }
+
+    public boolean renameItem(ItemStack stack, String rawName, EmojiReplacer emojiReplacer) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return false;
+        }
+        meta.displayName(TextFormatter.formatItemText(rawName, emojiReplacer));
+        stack.setItemMeta(meta);
+        return true;
+    }
+
+    public NamespacedKey getItemHashKey() {
+        return itemHashKey;
+    }
+
+    public NamespacedKey getAutoUpdateOptKey() {
+        return autoUpdateOptKey;
     }
 
     public Optional<AssetId> identify(ItemStack stack) {

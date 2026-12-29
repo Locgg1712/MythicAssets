@@ -13,9 +13,15 @@ import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.model.FontImageDefinition;
 import dev.mythicassets.core.model.FoodSpec;
 import dev.mythicassets.core.model.FurnitureDefinition;
+import dev.mythicassets.core.model.FurniturePlacementSpec;
+import dev.mythicassets.core.model.FurnitureTransformSpec;
 import dev.mythicassets.core.model.HudDefinition;
+import dev.mythicassets.core.model.ItemComponentsSpec;
 import dev.mythicassets.core.model.ItemDefinition;
+import dev.mythicassets.core.model.ItemGraphicsSpec;
+import dev.mythicassets.core.model.LootTableDefinition;
 import dev.mythicassets.core.model.PackDefinition;
+import dev.mythicassets.core.model.PackOverlaySpec;
 import dev.mythicassets.core.model.PotionSpec;
 import dev.mythicassets.core.model.RecipeDefinition;
 import dev.mythicassets.core.model.SoundDefinition;
@@ -47,12 +53,19 @@ public final class PackLoader {
 
     private static final Set<String> TOP_LEVEL_KEYS = Set.of(
         "schema", "namespace", "items", "font_images", "huds",
-        "sounds", "equipment", "blocks", "furniture", "recipes"
+        "sounds", "equipment", "blocks", "furniture", "recipes",
+        "loots", "overlays"
     );
     private static final Set<String> ITEM_KEYS = Set.of(
         "material", "name", "display_name", "lore", "texture", "model",
         "custom_model_data", "max_durability", "unbreakable", "glow", "hide_flags",
-        "dye_color", "enchantments", "attributes", "food", "equipment", "behaviors", "category"
+        "dye_color", "enchantments", "attributes", "food", "equipment", "behaviors", "category",
+        "template", "variant_of", "graphics", "max_stack_size", "tooltip_style",
+        "use_cooldown", "use_cooldown_group", "fuel_burn_ticks", "jukebox_song", "auto_update"
+    );
+    private static final Set<String> GRAPHICS_KEYS = Set.of(
+        "texture", "model", "icon", "parent", "textures", "models",
+        "oversized_in_gui", "hand_animation_on_swap"
     );
     private static final Set<String> FONT_KEYS = Set.of("texture", "ascent", "height", "symbol");
     private static final Set<String> HUD_KEYS = Set.of("type", "template", "color", "overlay", "update_ticks", "enabled");
@@ -60,7 +73,9 @@ public final class PackLoader {
     private static final Set<String> EQUIPMENT_KEYS = Set.of("humanoid", "humanoid_leggings", "wings");
     private static final Set<String> BLOCK_KEYS = Set.of(
         "item", "base_block", "texture", "model", "hardness", "light_level",
-        "drop_self", "custom_drop", "place_sound", "break_sound", "tool", "drops"
+        "drop_self", "custom_drop", "place_sound", "break_sound", "tool", "drops",
+        "directional", "toggle_block", "enabled_worlds", "disabled_worlds",
+        "face_textures", "model_parent"
     );
     private static final Set<String> BLOCK_TOOL_KEYS = Set.of(
         "type", "tier", "cancel_break_wrong_tool", "cancel-break-wrong-tool"
@@ -70,12 +85,17 @@ public final class PackLoader {
     );
     private static final Set<String> FURNITURE_KEYS = Set.of(
         "item", "hitbox_width", "hitbox_height", "scale_x", "scale_y", "scale_z",
-        "offset_y", "rotatable", "sittable", "light_level", "solid", "place_sound", "break_sound"
+        "offset_y", "rotatable", "sittable", "light_level", "solid", "place_sound", "break_sound",
+        "placeable_on", "display_transformation", "storage_rows", "permission", "actions", "solid_size"
     );
     private static final Set<String> RECIPE_KEYS = Set.of(
         "type", "result", "amount", "pattern", "key", "ingredients",
         "template", "base", "addition", "experience", "cooking_time"
     );
+    private static final Set<String> LOOT_KEYS = Set.of(
+        "type", "target", "drop_only_first", "ignore_spawner", "worlds", "biomes", "drops"
+    );
+    private static final Set<String> OVERLAY_KEYS = Set.of("directory", "min_format", "max_format");
 
     public record LoadOutcome(List<PackDefinition> packs, List<ValidationIssue> issues) {
     }
@@ -201,8 +221,10 @@ public final class PackLoader {
         Map<AssetId, CustomBlockDefinition> blocks = parseBlocks(packDir, namespace, source, root.get("blocks"), issues, seenBlockIds);
         Map<AssetId, FurnitureDefinition> furniture = parseFurniture(namespace, source, root.get("furniture"), issues, seenFurnitureIds);
         Map<AssetId, RecipeDefinition> recipes = parseRecipes(namespace, source, root.get("recipes"), issues, seenRecipeIds);
+        Map<AssetId, LootTableDefinition> loots = parseLoots(namespace, source, root.get("loots"), issues);
+        List<PackOverlaySpec> overlays = parseOverlays(source, root.get("overlays"), issues);
 
-        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes);
+        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays);
     }
 
     @SuppressWarnings("unchecked")
@@ -220,8 +242,24 @@ public final class PackLoader {
         }
 
         List<String> keys = sortedKeys(section);
+        Map<String, Map<String, Object>> templates = new LinkedHashMap<>();
         for (String key : keys) {
+            if (section.get(key) instanceof Map<?, ?> entryRaw && asBoolean(entryRaw.get("template"), false)) {
+                templates.put(key, (Map<String, Object>) entryRaw);
+            }
+        }
+
+        for (String key : keys) {
+            Object entryObj = section.get(key);
             String field = "items." + key;
+            if (!(entryObj instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Định nghĩa item phải là mapping."));
+                continue;
+            }
+            if (asBoolean(entryRaw.get("template"), false)) {
+                checkUnknownKeys((Map<String, Object>) entryRaw, ITEM_KEYS, source, field, issues);
+                continue;
+            }
             AssetId id = safeId(namespace, key, source, field, issues);
             if (id == null) {
                 continue;
@@ -229,15 +267,18 @@ public final class PackLoader {
             if (!checkUniqueId(seenIds, id, source, field, issues)) {
                 continue;
             }
-            Object entryObj = section.get(key);
-            if (!(entryObj instanceof Map<?, ?> entryRaw)) {
-                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Định nghĩa item phải là mapping."));
+            Map<String, Object> entry = resolveVariantChain(
+                key, (Map<String, Object>) entryRaw, templates, section, source, field, issues
+            );
+            if (entry == null) {
                 continue;
             }
-            Map<String, Object> entry = (Map<String, Object>) entryRaw;
             checkUnknownKeys(entry, ITEM_KEYS, source, field, issues);
 
             String material = asString(entry.get("material"));
+            if (material == null && entry.containsKey("graphics")) {
+                material = "PAPER";
+            }
             if (material == null || !materialCatalog.isValidMaterial(material)) {
                 issues.add(ValidationIssue.error(
                     ErrorCodes.E_MATERIAL_INVALID, source, field + ".material",
@@ -249,12 +290,19 @@ public final class PackLoader {
             String modelRaw = asString(entry.get("model"));
             boolean hasTexture = texture != null && !texture.isBlank();
             boolean hasModel = modelRaw != null && !modelRaw.isBlank();
+            ItemGraphicsSpec graphics = parseGraphics(packDir, namespace, source, field + ".graphics", entry.get("graphics"), issues);
+            boolean hasGraphics = graphics != null && graphics.hasVisualAsset();
 
             AssetId modelId = null;
-            if (hasTexture == hasModel) {
+            if (!hasGraphics && hasTexture == hasModel) {
                 issues.add(ValidationIssue.error(
                     ErrorCodes.E_SCHEMA_INVALID, source, field,
                     "Item " + id.asString() + " phải khai báo đúng một trong hai trường: texture hoặc model."
+                ));
+            } else if (hasTexture && hasModel) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_SCHEMA_INVALID, source, field,
+                    "Item " + id.asString() + " không được khai báo đồng thời texture và model."
                 ));
             } else if (hasTexture) {
                 if (!validateAssetPath(texture, source, field + ".texture", issues)) {
@@ -268,7 +316,7 @@ public final class PackLoader {
                         ));
                     }
                 }
-            } else {
+            } else if (hasModel) {
                 try {
                     modelId = modelRaw.contains(":") ? AssetId.parse(modelRaw) : AssetId.of(namespace, modelRaw);
                     if (modelId.namespace().equals(namespace)) {
@@ -316,6 +364,7 @@ public final class PackLoader {
             FoodSpec food = parseFood(entry.get("food"));
             EquipmentRef equipRef = parseEquipmentRef(namespace, entry.get("equipment"), source, field + ".equipment", issues);
             List<BehaviorSpec> behaviors = parseBehaviors(entry.get("behaviors"), source, field + ".behaviors", issues);
+            ItemComponentsSpec components = parseComponents(entry);
 
             out.put(id, new ItemDefinition(
                 id,
@@ -336,10 +385,188 @@ public final class PackLoader {
                 equipRef,
                 behaviors,
                 category,
-                source
+                source,
+                graphics,
+                components
             ));
         }
         return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> resolveVariantChain(
+        String key, Map<String, Object> entry,
+        Map<String, Map<String, Object>> templates,
+        Map<?, ?> section, String source, String field, List<ValidationIssue> issues
+    ) {
+        String parentKey = asString(entry.get("variant_of"));
+        if (parentKey == null || parentKey.isBlank()) {
+            return entry;
+        }
+        List<Map<String, Object>> chain = new ArrayList<>();
+        chain.add(entry);
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        visited.add(key);
+        String curr = parentKey.trim();
+        for (int depth = 0; depth < 8 && curr != null && !curr.isBlank(); depth++) {
+            String lookup = curr;
+            int colon = lookup.indexOf(':');
+            String localLookup = colon >= 0 ? lookup.substring(colon + 1) : lookup;
+            if (!visited.add(localLookup)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + ".variant_of",
+                    "Vòng lặp kế thừa variant_of tại '" + curr + "' cho item " + key));
+                return null;
+            }
+            Map<String, Object> parentMap = templates.get(lookup);
+            if (parentMap == null) {
+                parentMap = templates.get(localLookup);
+            }
+            if (parentMap == null && section.get(lookup) instanceof Map<?, ?> m) {
+                parentMap = (Map<String, Object>) m;
+            }
+            if (parentMap == null && section.get(localLookup) instanceof Map<?, ?> m) {
+                parentMap = (Map<String, Object>) m;
+            }
+            if (parentMap == null) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + ".variant_of",
+                    "Không tìm thấy template '" + curr + "' cho item " + key));
+                return null;
+            }
+            chain.add(parentMap);
+            curr = asString(parentMap.get("variant_of"));
+        }
+        Map<String, Object> merged = new LinkedHashMap<>();
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            deepMergeMap(merged, chain.get(i));
+        }
+        merged.remove("template");
+        return merged;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void deepMergeMap(Map<String, Object> target, Map<String, Object> overlay) {
+        for (Map.Entry<String, Object> e : overlay.entrySet()) {
+            String k = e.getKey();
+            Object v = e.getValue();
+            if (v instanceof Map<?, ?> ovMap && target.get(k) instanceof Map<?, ?> baseMap) {
+                Map<String, Object> copy = new LinkedHashMap<>((Map<String, Object>) baseMap);
+                deepMergeMap(copy, (Map<String, Object>) ovMap);
+                target.put(k, copy);
+            } else {
+                target.put(k, v);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private ItemGraphicsSpec parseGraphics(
+        Path packDir, String namespace, String source, String field, Object raw, List<ValidationIssue> issues
+    ) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof Map<?, ?> rawMap)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "graphics phải là mapping."));
+            return null;
+        }
+        Map<String, Object> g = (Map<String, Object>) rawMap;
+        checkUnknownKeys(g, GRAPHICS_KEYS, source, field, issues);
+
+        String icon = asString(g.get("icon"));
+        String parent = asString(g.get("parent"));
+        boolean oversized = asBoolean(g.get("oversized_in_gui"), false);
+        Boolean handAnim = g.containsKey("hand_animation_on_swap") ? asBoolean(g.get("hand_animation_on_swap"), true) : null;
+
+        Map<String, String> textures = new LinkedHashMap<>();
+        Map<String, String> stateModels = new LinkedHashMap<>();
+        Map<String, String> stateTextures = new LinkedHashMap<>();
+
+        String singleTex = asString(g.get("texture"));
+        if (singleTex != null && !singleTex.isBlank()) {
+            stateTextures.put("normal", singleTex);
+            verifyLocalGraphicsTexture(packDir, namespace, singleTex, source, field + ".texture", issues);
+        }
+        String singleModel = asString(g.get("model"));
+        if (singleModel != null && !singleModel.isBlank()) {
+            stateModels.put("normal", singleModel);
+        }
+        if (icon != null && !icon.isBlank()) {
+            verifyLocalGraphicsTexture(packDir, namespace, icon, source, field + ".icon", issues);
+        }
+        if (g.get("textures") instanceof Map<?, ?> texMap) {
+            for (Map.Entry<?, ?> e : texMap.entrySet()) {
+                String k = String.valueOf(e.getKey());
+                String v = asString(e.getValue());
+                if (v == null || v.isBlank()) {
+                    continue;
+                }
+                if (isStatefulKey(k)) {
+                    stateTextures.put(k.toLowerCase(java.util.Locale.ROOT), v);
+                } else {
+                    textures.put(k, v);
+                }
+                verifyLocalGraphicsTexture(packDir, namespace, v, source, field + ".textures." + k, issues);
+            }
+        }
+        if (g.get("models") instanceof Map<?, ?> modMap) {
+            for (Map.Entry<?, ?> e : modMap.entrySet()) {
+                String k = String.valueOf(e.getKey()).toLowerCase(java.util.Locale.ROOT);
+                String v = asString(e.getValue());
+                if (v != null && !v.isBlank()) {
+                    stateModels.put(k, v);
+                }
+            }
+        }
+        return new ItemGraphicsSpec(icon, parent, textures, stateModels, stateTextures, oversized, handAnim);
+    }
+
+    private static boolean isStatefulKey(String key) {
+        String k = key.toLowerCase(java.util.Locale.ROOT);
+        return k.equals("normal") || k.startsWith("pulling_") || k.equals("arrow")
+            || k.equals("rocket") || k.equals("blocking") || k.equals("cast") || k.equals("throwing");
+    }
+
+    private void verifyLocalGraphicsTexture(
+        Path packDir, String namespace, String rawRef, String source, String field, List<ValidationIssue> issues
+    ) {
+        String trimmed = rawRef.trim();
+        if (trimmed.contains(":")) {
+            if (!trimmed.startsWith(namespace + ":")) {
+                return;
+            }
+            trimmed = trimmed.substring(namespace.length() + 1);
+        }
+        if (trimmed.toLowerCase(java.util.Locale.ROOT).endsWith(".png")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 4);
+        }
+        if (trimmed.toLowerCase(java.util.Locale.ROOT).startsWith("textures/")) {
+            trimmed = trimmed.substring("textures/".length());
+        }
+        if (!validateAssetPath(trimmed, source, field, issues)) {
+            return;
+        }
+        Path png = resolveSafe(packDir, "textures/" + trimmed + ".png");
+        if (png == null || !Files.isRegularFile(png)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_TEXTURE_MISSING, source, field,
+                "Không tìm thấy textures/" + trimmed + ".png"
+            ));
+        }
+    }
+
+    private ItemComponentsSpec parseComponents(Map<String, Object> entry) {
+        Integer maxStack = entry.containsKey("max_stack_size") ? asInt(entry.get("max_stack_size"), 64) : null;
+        String tooltipStyle = asString(entry.get("tooltip_style"));
+        Float useCooldown = entry.containsKey("use_cooldown") ? (float) asDouble(entry.get("use_cooldown"), 0.0) : null;
+        String cooldownGroup = asString(entry.get("use_cooldown_group"));
+        Integer fuelTicks = entry.containsKey("fuel_burn_ticks") ? asInt(entry.get("fuel_burn_ticks"), 0) : null;
+        String jukeboxSong = asString(entry.get("jukebox_song"));
+        Boolean autoUpdate = entry.containsKey("auto_update") ? asBoolean(entry.get("auto_update"), true) : null;
+        if (maxStack == null && tooltipStyle == null && useCooldown == null && cooldownGroup == null
+            && fuelTicks == null && jukeboxSong == null && autoUpdate == null) {
+            return null;
+        }
+        return new ItemComponentsSpec(maxStack, tooltipStyle, useCooldown, cooldownGroup, fuelTicks, jukeboxSong, autoUpdate);
     }
 
     @SuppressWarnings("unchecked")
@@ -573,6 +800,22 @@ public final class PackLoader {
             AssetId customDrop = customDropRaw != null ? parseRefId(namespace, customDropRaw, source, field + ".custom_drop", issues) : null;
             BlockToolSpec toolSpec = parseBlockTool(entry.get("tool"), source, field + ".tool", issues);
             List<BlockDropSpec> drops = parseBlockDrops(entry.get("drops"), source, field + ".drops", issues);
+            boolean directional = asBoolean(entry.get("directional"), false);
+            String toggleRaw = asString(entry.get("toggle_block"));
+            AssetId toggleBlockId = toggleRaw != null ? parseRefId(namespace, toggleRaw, source, field + ".toggle_block", issues) : null;
+            List<String> enabledWorlds = asStringList(entry.get("enabled_worlds"));
+            List<String> disabledWorlds = asStringList(entry.get("disabled_worlds"));
+            Map<String, String> faceTextures = new LinkedHashMap<>();
+            if (entry.get("face_textures") instanceof Map<?, ?> ftMap) {
+                for (Map.Entry<?, ?> e : ftMap.entrySet()) {
+                    String texVal = asString(e.getValue());
+                    if (texVal != null && !texVal.isBlank()) {
+                        faceTextures.put(String.valueOf(e.getKey()), texVal);
+                        verifyLocalGraphicsTexture(packDir, namespace, texVal, source, field + ".face_textures." + e.getKey(), issues);
+                    }
+                }
+            }
+            String modelParent = asString(entry.get("model_parent"));
             out.put(id, new CustomBlockDefinition(
                 id, itemId, baseBlock, texture, modelId,
                 asDouble(entry.get("hardness"), 1.5),
@@ -583,7 +826,13 @@ public final class PackLoader {
                 asString(entry.get("break_sound")),
                 source,
                 toolSpec,
-                drops
+                drops,
+                directional,
+                toggleBlockId,
+                enabledWorlds,
+                disabledWorlds,
+                faceTextures,
+                modelParent
             ));
         }
         return out;
@@ -687,6 +936,42 @@ public final class PackLoader {
             if (w <= 0 || h <= 0) {
                 issues.add(ValidationIssue.error(ErrorCodes.E_FURNITURE_INVALID, source, field, "hitbox_width và hitbox_height phải > 0."));
             }
+            FurniturePlacementSpec placeableOn = FurniturePlacementSpec.DEFAULT;
+            if (entry.get("placeable_on") instanceof Map<?, ?> po) {
+                placeableOn = new FurniturePlacementSpec(
+                    asBoolean(po.get("floor"), true),
+                    asBoolean(po.get("walls"), false),
+                    asBoolean(po.get("ceiling"), false)
+                );
+            }
+            FurnitureTransformSpec displayTransform = FurnitureTransformSpec.DEFAULT;
+            if (entry.get("display_transformation") instanceof Map<?, ?> dt) {
+                double tx = 0, ty = 0, tz = 0, rx = 0, ry = 0, rz = 0;
+                if (dt.get("translation") instanceof Map<?, ?> tr) {
+                    tx = asDouble(tr.get("x"), 0.0);
+                    ty = asDouble(tr.get("y"), 0.0);
+                    tz = asDouble(tr.get("z"), 0.0);
+                }
+                if (dt.get("rotation") instanceof Map<?, ?> ro) {
+                    rx = asDouble(ro.get("x"), 0.0);
+                    ry = asDouble(ro.get("y"), 0.0);
+                    rz = asDouble(ro.get("z"), 0.0);
+                }
+                displayTransform = new FurnitureTransformSpec(
+                    asString(dt.get("transform")),
+                    tx, ty, tz, rx, ry, rz,
+                    asBoolean(dt.get("auto_update_in_world"), false)
+                );
+            }
+            int storageRows = asInt(entry.get("storage_rows"), 0);
+            String permission = asString(entry.get("permission"));
+            List<BehaviorSpec> actions = parseBehaviors(entry.get("actions"), source, field + ".actions", issues);
+            int solidW = 1, solidH = 1, solidD = 1;
+            if (entry.get("solid_size") instanceof Map<?, ?> ss) {
+                solidW = asInt(ss.get("width"), 1);
+                solidH = asInt(ss.get("height"), 1);
+                solidD = asInt(ss.get("depth"), 1);
+            }
             out.put(id, new FurnitureDefinition(
                 id, itemId, w, h,
                 asDouble(entry.get("scale_x"), 1.0),
@@ -699,7 +984,13 @@ public final class PackLoader {
                 asBoolean(entry.get("solid"), false),
                 asString(entry.get("place_sound")),
                 asString(entry.get("break_sound")),
-                source
+                source,
+                placeableOn,
+                displayTransform,
+                storageRows,
+                permission,
+                actions,
+                solidW, solidH, solidD
             ));
         }
         return out;
@@ -738,7 +1029,12 @@ public final class PackLoader {
                 issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field + ".type", "Loại recipe không hợp lệ: " + typeRaw));
                 continue;
             }
+            String base = asString(entry.get("base"));
+            String addition = asString(entry.get("addition"));
             String result = asString(entry.get("result"));
+            if ((result == null || result.isBlank()) && type == RecipeDefinition.RecipeType.ANVIL_REPAIR) {
+                result = base;
+            }
             if (result == null || result.isBlank()) {
                 issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field + ".result", "Recipe thiếu result."));
                 continue;
@@ -763,16 +1059,104 @@ public final class PackLoader {
                 issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field, "SHAPELESS recipe cần danh sách ingredients."));
                 continue;
             }
+            if (type == RecipeDefinition.RecipeType.CAMPFIRE && ingredients.isEmpty()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field, "CAMPFIRE recipe cần ít nhất một ingredient."));
+                continue;
+            }
+            if ((type == RecipeDefinition.RecipeType.ANVIL_REPAIR || type == RecipeDefinition.RecipeType.BREWING)
+                && (base == null || base.isBlank() || addition == null || addition.isBlank())) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_RECIPE_INVALID, source, field, type + " recipe cần cả base và addition."));
+                continue;
+            }
+            int defaultCook = type == RecipeDefinition.RecipeType.CAMPFIRE ? 600 : 200;
             out.put(id, new RecipeDefinition(
                 id, type, result, asInt(entry.get("amount"), 1),
                 pattern, keyMap, ingredients,
                 asString(entry.get("template")),
-                asString(entry.get("base")),
-                asString(entry.get("addition")),
+                base,
+                addition,
                 (float) asDouble(entry.get("experience"), 0.0),
-                asInt(entry.get("cooking_time"), 200),
+                asInt(entry.get("cooking_time"), defaultCook),
                 source
             ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, LootTableDefinition> parseLoots(
+        String namespace, String source, Object raw, List<ValidationIssue> issues
+    ) {
+        Map<AssetId, LootTableDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "loots", "Mục loots phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "loots." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Loot entry phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, LOOT_KEYS, source, field, issues);
+            String typeRaw = asString(entry.get("type"));
+            LootTableDefinition.TargetType targetType;
+            try {
+                targetType = LootTableDefinition.TargetType.valueOf((typeRaw == null ? "BLOCK" : typeRaw).trim().toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + ".type", "Loại loot không hợp lệ: " + typeRaw));
+                continue;
+            }
+            List<BlockDropSpec> drops = parseBlockDrops(entry.get("drops"), source, field + ".drops", issues);
+            out.put(id, new LootTableDefinition(
+                id,
+                targetType,
+                asString(entry.get("target")),
+                asBoolean(entry.get("drop_only_first"), false),
+                asBoolean(entry.get("ignore_spawner"), false),
+                asStringList(entry.get("worlds")),
+                asStringList(entry.get("biomes")),
+                drops,
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<PackOverlaySpec> parseOverlays(String source, Object raw, List<ValidationIssue> issues) {
+        if (raw == null) {
+            return List.of();
+        }
+        if (!(raw instanceof List<?> list)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "overlays", "overlays phải là danh sách."));
+            return List.of();
+        }
+        List<PackOverlaySpec> out = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            String field = "overlays[" + i + "]";
+            if (!(list.get(i) instanceof Map<?, ?> rawMap)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field, "Overlay entry phải là mapping."));
+                continue;
+            }
+            Map<String, Object> m = (Map<String, Object>) rawMap;
+            checkUnknownKeys(m, OVERLAY_KEYS, source, field, issues);
+            String dir = asString(m.get("directory"));
+            if (dir == null || dir.isBlank() || dir.contains("..") || dir.startsWith("/") || dir.contains("\\")) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, field + ".directory", "directory overlay không hợp lệ: " + dir));
+                continue;
+            }
+            int minF = asInt(m.get("min_format"), 1);
+            int maxF = asInt(m.get("max_format"), minF);
+            out.add(new PackOverlaySpec(dir, minF, maxF));
         }
         return out;
     }

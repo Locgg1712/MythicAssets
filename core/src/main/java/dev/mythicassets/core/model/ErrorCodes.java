@@ -28,6 +28,7 @@ public final class ErrorCodes {
     public static final String E_SOURCE_CHANGED = "E_SOURCE_CHANGED";
     public static final String E_IO_ERROR = "E_IO_ERROR";
     public static final String W_PACK_FORMAT_DRIFT = "W_PACK_FORMAT_DRIFT";
+    public static final String W_MULTIPLE_ATLASES = "W_MULTIPLE_ATLASES";
 
     private ErrorCodes() {
     }

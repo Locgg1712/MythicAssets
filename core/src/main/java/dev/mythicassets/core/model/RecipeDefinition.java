@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Custom crafting, smelting, stonecutting, or smithing recipe definition.
+ * Custom crafting, smelting, campfire, stonecutting, smithing, anvil repair, or brewing recipe definition.
  */
 public record RecipeDefinition(
     AssetId id,
@@ -28,8 +28,11 @@ public record RecipeDefinition(
         FURNACE,
         BLASTING,
         SMOKING,
+        CAMPFIRE,
         STONECUTTING,
-        SMITHING
+        SMITHING,
+        ANVIL_REPAIR,
+        BREWING
     }
 
     public RecipeDefinition {
@@ -40,7 +43,7 @@ public record RecipeDefinition(
         pattern = pattern == null ? List.of() : List.copyOf(pattern);
         key = key == null ? Map.of() : Map.copyOf(key);
         ingredients = ingredients == null ? List.of() : List.copyOf(ingredients);
-        cookingTime = cookingTime <= 0 ? 200 : cookingTime;
+        cookingTime = cookingTime <= 0 ? (type == RecipeType.CAMPFIRE ? 600 : 200) : cookingTime;
         sourceFile = sourceFile == null ? "" : sourceFile;
     }
 }

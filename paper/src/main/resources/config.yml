@@ -44,12 +44,23 @@ delivery:
     enabled: false
     timeout-seconds: 30
     hide-hud: true
+  # Set true when a reverse proxy (Velocity/BungeeCord) manages resource pack delivery.
+  proxy-mode: false
+  # Suppress duplicate pack sends for the same buildId within N seconds (0 = disabled).
+  proxy-dedup-seconds: 0
 
 zip-limits:
   max-files: 10000
   max-total-mb: 256
   max-single-mb: 32
   max-compression-ratio: 100.0
+
+items:
+  auto-update:
+    # Automatically refresh outdated MythicAssets items in player inventories on reload/join/open/hold.
+    enabled: true
+    # MERGE keeps player enchantments while applying new item definitions; REPLACE overwrites them.
+    enchantment-mode: MERGE
 
 crafting:
   # Block MythicAssets custom items from being consumed as ingredients in vanilla recipes

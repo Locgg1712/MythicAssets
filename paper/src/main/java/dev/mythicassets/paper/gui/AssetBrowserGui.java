@@ -151,6 +151,11 @@ public final class AssetBrowserGui implements Listener {
                 inv.setItem(SLOT_WORKSTATION, navItem(Material.SMOKER,
                     "Smoking (" + recipe.cookingTime() + " ticks, " + recipe.experience() + " XP)"));
             }
+            case CAMPFIRE -> {
+                placeFirstIngredient(inv, snapshot, emoji, recipe, 11);
+                inv.setItem(SLOT_WORKSTATION, navItem(Material.CAMPFIRE,
+                    "Campfire (" + recipe.cookingTime() + " ticks, " + recipe.experience() + " XP)"));
+            }
             case STONECUTTING -> {
                 placeFirstIngredient(inv, snapshot, emoji, recipe, 11);
                 inv.setItem(SLOT_WORKSTATION, navItem(Material.STONECUTTER, "Stonecutting"));
@@ -160,6 +165,16 @@ public final class AssetBrowserGui implements Listener {
                 placeSpec(inv, snapshot, emoji, recipe.base(), 11);
                 placeSpec(inv, snapshot, emoji, recipe.addition(), 12);
                 inv.setItem(SLOT_WORKSTATION, navItem(Material.SMITHING_TABLE, "Smithing Table"));
+            }
+            case ANVIL_REPAIR -> {
+                placeSpec(inv, snapshot, emoji, recipe.base(), 10);
+                placeSpec(inv, snapshot, emoji, recipe.addition(), 12);
+                inv.setItem(SLOT_WORKSTATION, navItem(Material.ANVIL, "Anvil Repair"));
+            }
+            case BREWING -> {
+                placeSpec(inv, snapshot, emoji, recipe.base(), 10);
+                placeSpec(inv, snapshot, emoji, recipe.addition(), 12);
+                inv.setItem(SLOT_WORKSTATION, navItem(Material.BREWING_STAND, "Brewing Stand"));
             }
         }
 

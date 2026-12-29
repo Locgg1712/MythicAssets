@@ -161,7 +161,7 @@ public final class ItemsAdderImporter {
                 convertFonts(ns, root.get("font_images"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported, warnings);
                 convertSounds(ns, root.get("sounds"), relSource, doc, rpDir, legacyRpDir, copies, counts, unsupported);
                 convertRecipes(ns, root.get("recipes"), relSource, doc, counts, unsupported);
-                collectLoots(ns, root.get("loots"), relSource, pendingBlockLoots, unsupported);
+                collectLoots(ns, root.get("loots"), relSource, doc, pendingBlockLoots, counts, unsupported);
             }
         }
 
@@ -229,16 +229,44 @@ public final class ItemsAdderImporter {
             String field = "items." + e.getKey();
             Map<String, Object> dst = new LinkedHashMap<>();
 
-            // Display name & lore
+            // Display name, lore, templates/variants, modern components
             if (src.containsKey("display_name")) {
                 dst.put("name", String.valueOf(src.get("display_name")));
+            } else if (src.containsKey("name")) {
+                dst.put("name", String.valueOf(src.get("name")));
             }
             if (src.get("lore") instanceof List<?> lore) {
                 dst.put("lore", lore.stream().map(String::valueOf).toList());
             }
+            if (src.get("template") != null && Boolean.parseBoolean(String.valueOf(src.get("template")))) {
+                dst.put("template", true);
+            }
+            if (src.get("variant_of") != null) {
+                String rawRef = String.valueOf(src.get("variant_of")).trim();
+                int colon = rawRef.indexOf(':');
+                String cleanRef = colon >= 0
+                    ? sanitizeIdSegment(rawRef.substring(0, colon)) + ":" + sanitizeIdSegment(rawRef.substring(colon + 1))
+                    : sanitizeIdSegment(rawRef);
+                dst.put("variant_of", cleanRef);
+            }
+            if (src.get("max_stack_size") instanceof Number n) {
+                dst.put("max_stack_size", n.intValue());
+            }
+            if (src.get("auto_update") instanceof Map<?, ?> au && au.containsKey("enabled")) {
+                dst.put("auto_update", Boolean.parseBoolean(String.valueOf(au.get("enabled"))));
+            } else if (src.get("auto_update") instanceof Boolean b) {
+                dst.put("auto_update", b);
+            }
+            if (src.get("fuel") instanceof Number n) {
+                dst.put("fuel_burn_ticks", n.intValue());
+            } else if (src.get("fuel") instanceof Map<?, ?> fMap && fMap.get("burn_ticks") instanceof Number n) {
+                dst.put("fuel_burn_ticks", n.intValue());
+            }
 
-            // Resource mapping
-            String material = "PAPER";
+            // Material + legacy resource mapping OR modern IA 4.0.13+ graphics mapping
+            String material = src.get("material") != null
+                ? String.valueOf(src.get("material")).trim().toUpperCase(Locale.ROOT)
+                : null;
             if (src.get("resource") instanceof Map<?, ?> resRaw) {
                 Map<String, Object> res = (Map<String, Object>) resRaw;
                 if (res.get("material") != null) {
@@ -265,7 +293,17 @@ public final class ItemsAdderImporter {
                     }
                 }
             }
-            dst.put("material", material);
+            if (src.get("graphics") instanceof Map<?, ?> gRaw) {
+                Map<String, Object> gDst = convertGraphics(ns, (Map<String, Object>) gRaw, rpDir, legacyRpDir, copies);
+                if (!gDst.isEmpty()) {
+                    dst.put("graphics", gDst);
+                }
+            }
+            if (material != null) {
+                dst.put("material", material);
+            } else if (!dst.containsKey("variant_of")) {
+                dst.put("material", "PAPER");
+            }
 
             // Durability
             if (src.get("durability") instanceof Map<?, ?> dur) {
@@ -435,7 +473,12 @@ public final class ItemsAdderImporter {
 
             // Unknown item fields reported explicitly
             for (String ik : src.keySet()) {
-                if (!Set.of("display_name", "lore", "resource", "durability", "enchants", "specific_properties", "behaviours", "enabled", "permission").contains(ik)) {
+                if (!Set.of(
+                    "display_name", "name", "material", "lore", "resource", "graphics",
+                    "durability", "enchants", "specific_properties", "behaviours",
+                    "enabled", "permission", "template", "variant_of", "max_stack_size",
+                    "auto_update", "fuel"
+                ).contains(ik)) {
                     unsupported.add(new UnsupportedField(source, field + "." + ik, "Trường item chưa được ánh xạ"));
                 }
             }
@@ -609,9 +652,71 @@ public final class ItemsAdderImporter {
     }
 
     @SuppressWarnings("unchecked")
+    private static Map<String, Object> convertGraphics(
+        String ns, Map<String, Object> g, Path rpDir, Path legacyRpDir, List<AssetCopyOp> copies
+    ) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (g.get("texture") != null) {
+            String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("texture"))), ".png"), "textures/");
+            out.put("texture", rel);
+            queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+        }
+        if (g.get("model") != null) {
+            String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("model"))), ".json"), "models/");
+            out.put("model", rel.contains(":") ? rel : ns + ":" + rel);
+            queueAsset(rpDir, legacyRpDir, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
+        }
+        if (g.get("icon") != null) {
+            String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(g.get("icon"))), ".png"), "textures/");
+            out.put("icon", rel);
+            queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+        }
+        if (g.get("parent") != null) {
+            out.put("parent", String.valueOf(g.get("parent")));
+        }
+        if (g.get("oversized_in_gui") != null) {
+            out.put("oversized_in_gui", Boolean.parseBoolean(String.valueOf(g.get("oversized_in_gui"))));
+        }
+        if (g.get("hand_animation_on_swap") != null) {
+            out.put("hand_animation_on_swap", Boolean.parseBoolean(String.valueOf(g.get("hand_animation_on_swap"))));
+        }
+        if (g.get("textures") instanceof Map<?, ?> texMap) {
+            Map<String, String> dstTex = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : texMap.entrySet()) {
+                String raw = String.valueOf(e.getValue());
+                if (raw.contains(":")) {
+                    dstTex.put(String.valueOf(e.getKey()), raw);
+                } else {
+                    String rel = stripPrefix(stripExtension(normalizeRel(raw), ".png"), "textures/");
+                    dstTex.put(String.valueOf(e.getKey()), rel);
+                    queueAsset(rpDir, legacyRpDir, ns, "textures/" + rel + ".png", "textures/" + rel + ".png", copies);
+                }
+            }
+            if (!dstTex.isEmpty()) {
+                out.put("textures", dstTex);
+            }
+        }
+        if (g.get("models") instanceof Map<?, ?> modMap) {
+            Map<String, String> dstMod = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : modMap.entrySet()) {
+                String rel = stripPrefix(stripExtension(normalizeRel(String.valueOf(e.getValue())), ".json"), "models/");
+                dstMod.put(String.valueOf(e.getKey()), rel.contains(":") ? rel : ns + ":" + rel);
+                if (!rel.contains(":")) {
+                    queueAsset(rpDir, legacyRpDir, ns, "models/" + rel + ".json", "models/" + rel + ".json", copies);
+                }
+            }
+            if (!dstMod.isEmpty()) {
+                out.put("models", dstMod);
+            }
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
     private static void collectLoots(
-        String ns, Object raw, String source,
+        String ns, Object raw, String source, Map<String, Object> doc,
         Map<String, List<Map<String, Object>>> pendingBlockLoots,
+        Map<String, Integer> counts,
         List<UnsupportedField> unsupported
     ) {
         if (!(raw instanceof Map<?, ?> lootRoot)) {
@@ -624,22 +729,79 @@ public final class ItemsAdderImporter {
                 }
                 Map<String, Object> entry = (Map<String, Object>) entryRaw;
                 String targetRaw = entry.get("type") != null ? String.valueOf(entry.get("type")).trim() : String.valueOf(e.getKey()).trim();
-                int colon = targetRaw.indexOf(':');
-                String fullId = colon > 0
-                    ? sanitizeIdSegment(targetRaw.substring(0, colon)) + ":" + sanitizeIdSegment(targetRaw.substring(colon + 1))
-                    : ns + ":" + sanitizeIdSegment(targetRaw);
+                List<Map<String, Object>> drops = convertLootItems(entry.get("items"));
+                if (drops.isEmpty()) {
+                    continue;
+                }
+                if (targetRaw.contains(":")) {
+                    int colon = targetRaw.indexOf(':');
+                    String fullId = sanitizeIdSegment(targetRaw.substring(0, colon)) + ":" + sanitizeIdSegment(targetRaw.substring(colon + 1));
+                    pendingBlockLoots.computeIfAbsent(fullId, k -> new ArrayList<>()).addAll(drops);
+                } else if (targetRaw.equals(targetRaw.toUpperCase(Locale.ROOT))) {
+                    // Vanilla block material loot table (e.g. NETHER_QUARTZ_ORE, SAND)
+                    addTopLevelLoot(doc, sanitizeIdSegment("blk_" + e.getKey()), "BLOCK", targetRaw, entry, drops, counts);
+                } else {
+                    String fullId = ns + ":" + sanitizeIdSegment(targetRaw);
+                    pendingBlockLoots.computeIfAbsent(fullId, k -> new ArrayList<>()).addAll(drops);
+                }
+            }
+        }
+        if (lootRoot.get("mobs") instanceof Map<?, ?> mobLoots) {
+            for (Map.Entry<?, ?> e : mobLoots.entrySet()) {
+                if (!(e.getValue() instanceof Map<?, ?> entryRaw)) {
+                    continue;
+                }
+                Map<String, Object> entry = (Map<String, Object>) entryRaw;
+                String targetRaw = entry.get("type") != null ? String.valueOf(entry.get("type")).trim() : String.valueOf(e.getKey()).trim();
                 List<Map<String, Object>> drops = convertLootItems(entry.get("items"));
                 if (!drops.isEmpty()) {
-                    pendingBlockLoots.computeIfAbsent(fullId, k -> new ArrayList<>()).addAll(drops);
+                    addTopLevelLoot(doc, sanitizeIdSegment("mob_" + e.getKey()), "MOB", targetRaw, entry, drops, counts);
+                }
+            }
+        }
+        if (lootRoot.get("fishing") instanceof Map<?, ?> fishLoots) {
+            for (Map.Entry<?, ?> e : fishLoots.entrySet()) {
+                if (!(e.getValue() instanceof Map<?, ?> entryRaw)) {
+                    continue;
+                }
+                Map<String, Object> entry = (Map<String, Object>) entryRaw;
+                List<Map<String, Object>> drops = convertLootItems(entry.get("items"));
+                if (!drops.isEmpty()) {
+                    addTopLevelLoot(doc, sanitizeIdSegment("fish_" + e.getKey()), "FISHING", "ANY", entry, drops, counts);
                 }
             }
         }
         for (Object secObj : lootRoot.keySet()) {
             String sec = String.valueOf(secObj);
-            if (!"blocks".equals(sec)) {
+            if (!Set.of("blocks", "mobs", "fishing").contains(sec)) {
                 unsupported.add(new UnsupportedField(source, "loots." + sec, "Loại loot chưa hỗ trợ tự động"));
             }
         }
+    }
+
+    private static void addTopLevelLoot(
+        Map<String, Object> doc, String key, String type, String target,
+        Map<String, Object> entry, List<Map<String, Object>> drops, Map<String, Integer> counts
+    ) {
+        Map<String, Object> outLoots = getOrCreateSection(doc, "loots");
+        Map<String, Object> dst = new LinkedHashMap<>();
+        dst.put("type", type);
+        dst.put("target", target);
+        if (entry.get("drop_only_first") != null) {
+            dst.put("drop_only_first", Boolean.parseBoolean(String.valueOf(entry.get("drop_only_first"))));
+        }
+        if (entry.get("ignore_spawner") != null) {
+            dst.put("ignore_spawner", Boolean.parseBoolean(String.valueOf(entry.get("ignore_spawner"))));
+        }
+        if (entry.get("worlds") instanceof List<?> w) {
+            dst.put("worlds", w.stream().map(String::valueOf).toList());
+        }
+        if (entry.get("biomes") instanceof List<?> b) {
+            dst.put("biomes", b.stream().map(String::valueOf).toList());
+        }
+        dst.put("drops", drops);
+        outLoots.put(key, dst);
+        counts.merge("loots", 1, Integer::sum);
     }
 
     @SuppressWarnings("unchecked")

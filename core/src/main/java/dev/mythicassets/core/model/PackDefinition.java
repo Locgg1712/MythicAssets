@@ -1,6 +1,7 @@
 package dev.mythicassets.core.model;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -18,8 +19,26 @@ public record PackDefinition(
     Map<AssetId, EquipmentDefinition> equipment,
     Map<AssetId, CustomBlockDefinition> blocks,
     Map<AssetId, FurnitureDefinition> furniture,
-    Map<AssetId, RecipeDefinition> recipes
+    Map<AssetId, RecipeDefinition> recipes,
+    Map<AssetId, LootTableDefinition> loots,
+    List<PackOverlaySpec> overlays
 ) {
+    public PackDefinition(
+        int schema,
+        String namespace,
+        Path packDir,
+        Map<AssetId, ItemDefinition> items,
+        Map<AssetId, FontImageDefinition> fontImages,
+        Map<AssetId, HudDefinition> huds,
+        Map<AssetId, SoundDefinition> sounds,
+        Map<AssetId, EquipmentDefinition> equipment,
+        Map<AssetId, CustomBlockDefinition> blocks,
+        Map<AssetId, FurnitureDefinition> furniture,
+        Map<AssetId, RecipeDefinition> recipes
+    ) {
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, Map.of(), List.of());
+    }
+
     public PackDefinition {
         Objects.requireNonNull(namespace, "namespace");
         Objects.requireNonNull(packDir, "packDir");
@@ -31,5 +50,7 @@ public record PackDefinition(
         blocks = blocks == null ? Map.of() : Map.copyOf(blocks);
         furniture = furniture == null ? Map.of() : Map.copyOf(furniture);
         recipes = recipes == null ? Map.of() : Map.copyOf(recipes);
+        loots = loots == null ? Map.of() : Map.copyOf(loots);
+        overlays = overlays == null ? List.of() : List.copyOf(overlays);
     }
 }

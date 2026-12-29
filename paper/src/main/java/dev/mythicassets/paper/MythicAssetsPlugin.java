@@ -25,14 +25,17 @@ import dev.mythicassets.paper.delivery.PackLockService;
 import dev.mythicassets.paper.delivery.RateLimiter;
 import dev.mythicassets.paper.gui.AssetBrowserGui;
 import dev.mythicassets.paper.hook.HookLoader;
+import dev.mythicassets.paper.hook.MythicMobsHook;
 import dev.mythicassets.paper.hook.ProtectionService;
 import dev.mythicassets.paper.hud.EmojiChatListener;
 import dev.mythicassets.paper.hud.ExtendedEmojiListener;
 import dev.mythicassets.paper.hud.HudManager;
+import dev.mythicassets.paper.item.ItemAutoUpdater;
 import dev.mythicassets.paper.item.PaperItemFactory;
 import dev.mythicassets.paper.recipe.RecipeChoiceCompat;
 import dev.mythicassets.paper.recipe.RecipeManager;
 import dev.mythicassets.paper.world.CustomBlockManager;
+import dev.mythicassets.paper.world.ExtendedLootListener;
 import dev.mythicassets.paper.world.FurnitureManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -68,11 +71,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private Path buildsDir;
     private BuildStore buildStore;
     private PaperItemFactory itemFactory;
+    private ItemAutoUpdater itemAutoUpdater;
     private RecipeManager recipeManager;
     private HudManager hudManager;
     private ExtendedEmojiListener extendedEmojiListener;
     private ProtectionService protectionService;
+    private MythicMobsHook mythicMobsHook;
     private CustomBlockManager customBlockManager;
+    private ExtendedLootListener extendedLootListener;
     private FurnitureManager furnitureManager;
     private AssetBrowserGui browserGui;
     private HttpPackServer httpServer;
@@ -99,7 +105,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         this.buildStore = new BuildStore(buildsDir);
         this.itemFactory = new PaperItemFactory(itemIdKey, getName().toLowerCase());
+        this.itemAutoUpdater = new ItemAutoUpdater(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
+        applyItemUpdaterConfig();
         this.itemsAdderBridge = new ItemsAdderBridge();
+        this.mythicMobsHook = new MythicMobsHook();
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
@@ -108,6 +117,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
         this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
+        this.extendedLootListener = new ExtendedLootListener(this, itemFactory, customBlockManager, mythicMobsHook, this::getActiveSnapshot, this::getEmojiReplacer);
         applyBlockToolConfig();
         this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
@@ -137,8 +147,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(recipeManager, this);
+        pm.registerEvents(itemAutoUpdater, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer), this);
         pm.registerEvents(customBlockManager, this);
+        pm.registerEvents(extendedLootListener, this);
         pm.registerEvents(furnitureManager, this);
         pm.registerEvents(hudManager, this);
         pm.registerEvents(new EmojiChatListener(this::getEmojiReplacer), this);
@@ -178,6 +190,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             + ", packFormats=" + packFmt.minFormat() + ".." + packFmt.maxFormat() + " (" + packFmt.eraLabel() + ")"
             + ", recipeChoice=" + RecipeChoiceCompat.activeModeName()
             + ", protectionHooks=" + protectionService.activeHookNames()
+            + ", mythicMobsHook=" + mythicMobsHook.isAvailable()
             + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", key=" + itemIdKey.asString()
             + ", activeBuild=" + (activeBuildId == null ? "none" : activeBuildId)
@@ -213,6 +226,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         reloadConfig();
         boolean allowInVanilla = getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false);
         recipeManager.setAllowCustomInVanilla(allowInVanilla);
+        applyItemUpdaterConfig();
         applyEmojiConfig();
         applyBlockToolConfig();
         reloadProtectionService();
@@ -243,10 +257,23 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
         return "allowCustomInVanilla=" + allowInVanilla
+            + ", autoUpdate=" + itemAutoUpdater.isEnabled()
             + ", protectionHooks=" + protectionService.activeHookNames()
             + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", http=" + httpState
             + ", activeBuild=" + activeBuildId();
+    }
+
+    private void applyItemUpdaterConfig() {
+        if (itemAutoUpdater == null) {
+            return;
+        }
+        boolean enabled = getConfig().getBoolean("items.auto-update.enabled", true);
+        String modeRaw = getConfig().getString("items.auto-update.enchantment-mode", "MERGE");
+        ItemAutoUpdater.EnchantmentMode mode = "REPLACE".equalsIgnoreCase(modeRaw)
+            ? ItemAutoUpdater.EnchantmentMode.REPLACE
+            : ItemAutoUpdater.EnchantmentMode.MERGE;
+        itemAutoUpdater.reloadConfig(enabled, mode);
     }
 
     private void applyDeliveryHardeningConfig() {
@@ -284,6 +311,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             hudManager.setHudSuppressedCheck(lockService::shouldHideHud);
         }
         deliveryManager.updateHardeningConfig(extResolver, kickDecline, kickDeclineMsg, kickFail, kickFailMsg, lockService);
+
+        boolean proxyManaged = getConfig().getBoolean("delivery.proxy-mode", false);
+        long proxyDedupSeconds = getConfig().getLong("delivery.proxy-dedup-seconds", 0L);
+        deliveryManager.updateProxyConfig(proxyManaged, proxyDedupSeconds);
     }
 
     private ProtectionService loadProtectionService() {
@@ -326,11 +357,15 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         if (customBlockManager == null) {
             return;
         }
+        double fortuneBonus = getConfig().getDouble("blocks.fortune-bonus-per-level", BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL);
         customBlockManager.reloadConfig(
             getConfig().getBoolean("blocks.cancel-break-wrong-tool", true),
             getConfig().getString("blocks.wrong-tool-message", CustomBlockManager.DEFAULT_WRONG_TOOL_MESSAGE),
-            getConfig().getDouble("blocks.fortune-bonus-per-level", BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL)
+            fortuneBonus
         );
+        if (extendedLootListener != null) {
+            extendedLootListener.setFortuneBonusPerLevel(fortuneBonus);
+        }
     }
 
     public void activateBuildOnMainThread(BuildStore.StoredBuild build) {
@@ -341,6 +376,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         recipeManager.reloadRecipes();
         hudManager.onRegistryReload(build.snapshot());
+        if (furnitureManager != null) {
+            furnitureManager.refreshLoadedFurniture();
+        }
         if (extendedEmojiListener != null) {
             org.bukkit.scoreboard.ScoreboardManager sbMgr = Bukkit.getScoreboardManager();
             if (sbMgr != null) {
@@ -522,12 +560,24 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return itemFactory;
     }
 
+    public ItemAutoUpdater getItemAutoUpdater() {
+        return itemAutoUpdater;
+    }
+
     public ProtectionService getProtectionService() {
         return protectionService;
     }
 
+    public MythicMobsHook getMythicMobsHook() {
+        return mythicMobsHook;
+    }
+
     public CustomBlockManager getCustomBlockManager() {
         return customBlockManager;
+    }
+
+    public ExtendedLootListener getExtendedLootListener() {
+        return extendedLootListener;
     }
 
     public FurnitureManager getFurnitureManager() {

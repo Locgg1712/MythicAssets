@@ -24,6 +24,7 @@ public final class AssetRegistrySnapshot {
     private final Map<String, FurnitureDefinition> furniture;
     private final Map<String, RecipeDefinition> recipes;
     private final Map<String, String> fontGlyphs;
+    private final Map<String, LootTableDefinition> loots;
 
     public AssetRegistrySnapshot(
         BuildManifest manifest,
@@ -37,6 +38,22 @@ public final class AssetRegistrySnapshot {
         Map<String, RecipeDefinition> recipes,
         Map<String, String> fontGlyphs
     ) {
+        this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs, Map.of());
+    }
+
+    public AssetRegistrySnapshot(
+        BuildManifest manifest,
+        Map<String, ItemDefinition> items,
+        Map<String, FontImageDefinition> fontImages,
+        Map<String, HudDefinition> huds,
+        Map<String, SoundDefinition> sounds,
+        Map<String, EquipmentDefinition> equipment,
+        Map<String, CustomBlockDefinition> blocks,
+        Map<String, FurnitureDefinition> furniture,
+        Map<String, RecipeDefinition> recipes,
+        Map<String, String> fontGlyphs,
+        Map<String, LootTableDefinition> loots
+    ) {
         this.manifest = manifest;
         this.items = copyMap(items);
         this.fontImages = copyMap(fontImages);
@@ -47,6 +64,7 @@ public final class AssetRegistrySnapshot {
         this.furniture = copyMap(furniture);
         this.recipes = copyMap(recipes);
         this.fontGlyphs = copyMap(fontGlyphs);
+        this.loots = copyMap(loots);
     }
 
     public static AssetRegistrySnapshot empty() {
@@ -54,7 +72,7 @@ public final class AssetRegistrySnapshot {
             null,
             Map.of(), Map.of(), Map.of(), Map.of(),
             Map.of(), Map.of(), Map.of(), Map.of(),
-            Map.of()
+            Map.of(), Map.of()
         );
     }
 
@@ -98,6 +116,10 @@ public final class AssetRegistrySnapshot {
         return fontGlyphs;
     }
 
+    public Map<String, LootTableDefinition> loots() {
+        return loots;
+    }
+
     public ItemDefinition findItem(AssetId id) {
         return items.get(id.asString());
     }
@@ -139,7 +161,8 @@ public final class AssetRegistrySnapshot {
             raw.blocks,
             raw.furniture,
             raw.recipes,
-            raw.fontGlyphs
+            raw.fontGlyphs,
+            raw.loots
         );
     }
 
