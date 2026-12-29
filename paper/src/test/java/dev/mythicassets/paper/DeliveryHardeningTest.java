@@ -54,7 +54,8 @@ class DeliveryHardeningTest {
 
     @Test
     void httpPackServerReturns429WhenRateLimitExceeded() throws IOException, InterruptedException {
-        RateLimiter limiter = new RateLimiter(true, 10);
+        AtomicLong nowNanos = new AtomicLong(1_000_000_000L);
+        RateLimiter limiter = new RateLimiter(true, 10, nowNanos::get);
         HttpPackServer server = new HttpPackServer("127.0.0.1", 0, limiter);
         server.start();
         try {
