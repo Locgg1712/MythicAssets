@@ -1,12 +1,17 @@
 package dev.mythicassets.paper.world;
 
+import dev.mythicassets.core.block.BlockLootCalculator;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.BlockToolSpec;
 import dev.mythicassets.core.model.CustomBlockDefinition;
 import dev.mythicassets.paper.api.event.CustomBlockBreakEvent;
 import dev.mythicassets.paper.api.event.CustomBlockPlaceEvent;
+import dev.mythicassets.paper.hook.BukkitFakeEventHook;
+import dev.mythicassets.paper.hook.ProtectionService;
 import dev.mythicassets.paper.item.PaperItemFactory;
+import dev.mythicassets.paper.item.TextFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.GameMode;
@@ -16,6 +21,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.SoundCategory;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.type.Light;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
@@ -31,6 +37,7 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
@@ -40,20 +47,24 @@ import org.joml.Vector3f;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 
 /**
  * Display-backed custom block manager persisting block records inside chunk PDC
  * so placed blocks survive restarts without external databases. Supports non-block
  * item placement, Survival {@code BARRIER} breaking by hardness, light levels,
- * Creative no-drop breaks, and cancellable API events.
+ * Creative no-drop breaks, region protection checks, and cancellable API events.
  */
 public final class CustomBlockManager implements Listener {
 
+    public static final String DEFAULT_WRONG_TOOL_MESSAGE = "&cBạn cần dùng đúng công cụ để phá khối này.";
     private static final long BARRIER_HIT_WINDOW_MS = 3_000L;
 
     private record HitState(int hits, long lastHitMs) {
@@ -63,7 +74,12 @@ public final class CustomBlockManager implements Listener {
     private final PaperItemFactory itemFactory;
     private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
     private final Supplier<EmojiReplacer> emojiSupplier;
+    private final ProtectionService protectionService;
     private final Map<String, HitState> barrierHits = new ConcurrentHashMap<>();
+    private volatile boolean cancelBreakWrongToolDefault = true;
+    private volatile String wrongToolMessage = DEFAULT_WRONG_TOOL_MESSAGE;
+    private volatile double fortuneBonusPerLevel = BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL;
+    private volatile ToIntBiFunction<ItemStack, String> enchantLevelReader = CustomBlockManager::readEnchantLevel;
 
     public CustomBlockManager(
         Plugin plugin,
@@ -71,14 +87,40 @@ public final class CustomBlockManager implements Listener {
         Supplier<AssetRegistrySnapshot> snapshotSupplier,
         Supplier<EmojiReplacer> emojiSupplier
     ) {
+        this(plugin, itemFactory, snapshotSupplier, emojiSupplier, ProtectionService.allowAll());
+    }
+
+    public CustomBlockManager(
+        Plugin plugin,
+        PaperItemFactory itemFactory,
+        Supplier<AssetRegistrySnapshot> snapshotSupplier,
+        Supplier<EmojiReplacer> emojiSupplier,
+        ProtectionService protectionService
+    ) {
         this.plugin = plugin;
         this.itemFactory = itemFactory;
         this.snapshotSupplier = snapshotSupplier;
         this.emojiSupplier = emojiSupplier;
+        this.protectionService = protectionService == null ? ProtectionService.allowAll() : protectionService;
+    }
+
+    public void reloadConfig(boolean cancelBreakWrongToolDefault, String wrongToolMessage, double fortuneBonusPerLevel) {
+        this.cancelBreakWrongToolDefault = cancelBreakWrongToolDefault;
+        this.wrongToolMessage = (wrongToolMessage == null || wrongToolMessage.isBlank())
+            ? DEFAULT_WRONG_TOOL_MESSAGE
+            : wrongToolMessage;
+        this.fortuneBonusPerLevel = Math.max(0.0, fortuneBonusPerLevel);
+    }
+
+    public void setEnchantLevelReader(ToIntBiFunction<ItemStack, String> enchantLevelReader) {
+        this.enchantLevelReader = enchantLevelReader == null ? CustomBlockManager::readEnchantLevel : enchantLevelReader;
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         Optional<AssetId> itemIdOpt = itemFactory.identify(event.getItemInHand());
         if (itemIdOpt.isEmpty()) {
             return;
@@ -92,6 +134,10 @@ public final class CustomBlockManager implements Listener {
             return;
         }
         Block block = event.getBlockPlaced();
+        if (!protectionService.canPlaceOrNotify(event.getPlayer(), block.getLocation(), def)) {
+            event.setCancelled(true);
+            return;
+        }
         CustomBlockPlaceEvent customEvent = new CustomBlockPlaceEvent(event.getPlayer(), block, def.id());
         Bukkit.getPluginManager().callEvent(customEvent);
         if (customEvent.isCancelled()) {
@@ -103,6 +149,9 @@ public final class CustomBlockManager implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onInteractPlace(PlayerInteractEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
@@ -129,6 +178,9 @@ public final class CustomBlockManager implements Listener {
         event.setCancelled(true);
 
         Player player = event.getPlayer();
+        if (!protectionService.canPlaceOrNotify(player, targetBlock.getLocation(), def)) {
+            return;
+        }
         CustomBlockPlaceEvent customEvent = new CustomBlockPlaceEvent(player, targetBlock, def.id());
         Bukkit.getPluginManager().callEvent(customEvent);
         if (customEvent.isCancelled()) {
@@ -141,13 +193,40 @@ public final class CustomBlockManager implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         Block block = event.getBlock();
         String record = getRecord(block);
         if (record == null) {
             return;
         }
         AssetId blockId = parseBlockIdFromRecord(record);
-        boolean defaultDrop = event.getPlayer().getGameMode() != GameMode.CREATIVE;
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        CustomBlockDefinition def = (snapshot != null && blockId != null) ? snapshot.blocks().get(blockId.asString()) : null;
+        if (!protectionService.canBreakOrNotify(event.getPlayer(), block.getLocation(), def)) {
+            event.setCancelled(true);
+            return;
+        }
+        boolean isCreative = event.getPlayer().getGameMode() == GameMode.CREATIVE;
+        boolean defaultDrop = !isCreative;
+        ItemStack tool = event.getPlayer().getInventory() != null
+            ? event.getPlayer().getInventory().getItemInMainHand()
+            : null;
+        if (!isCreative && def != null && def.tool() != null
+            && !BlockLootCalculator.matchesTool(def.tool(), toolMaterialName(tool))) {
+            boolean shouldCancel = def.tool().cancelBreakWrongTool() != null
+                ? def.tool().cancelBreakWrongTool()
+                : cancelBreakWrongToolDefault;
+            if (shouldCancel) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage(TextFormatter.format(wrongToolMessage, emojiSupplier.get()));
+                return;
+            }
+            defaultDrop = false;
+        }
+        int fortuneLevel = isCreative ? 0 : enchantLevelReader.applyAsInt(tool, "fortune");
+        int silkTouchLevel = isCreative ? 0 : enchantLevelReader.applyAsInt(tool, "silk_touch");
         if (blockId != null) {
             CustomBlockBreakEvent customEvent = new CustomBlockBreakEvent(event.getPlayer(), block, blockId, defaultDrop);
             Bukkit.getPluginManager().callEvent(customEvent);
@@ -159,11 +238,14 @@ public final class CustomBlockManager implements Listener {
         }
         event.setDropItems(false);
         clearBarrierHitState(block);
-        removeCustomBlock(block, record, defaultDrop);
+        removeCustomBlock(block, record, defaultDrop, fortuneLevel, silkTouchLevel);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onLeftClickBarrierBlock(PlayerInteractEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.LEFT_CLICK_BLOCK) {
             return;
         }
@@ -182,6 +264,21 @@ public final class CustomBlockManager implements Listener {
         AssetId blockId = parseBlockIdFromRecord(record);
         AssetRegistrySnapshot snapshot = snapshotSupplier.get();
         CustomBlockDefinition def = (snapshot != null && blockId != null) ? snapshot.blocks().get(blockId.asString()) : null;
+        if (!protectionService.canBreakOrNotify(player, block.getLocation(), def)) {
+            return;
+        }
+        ItemStack tool = player.getInventory() != null ? player.getInventory().getItemInMainHand() : null;
+        boolean toolMatches = def == null || def.tool() == null
+            || BlockLootCalculator.matchesTool(def.tool(), toolMaterialName(tool));
+        if (!toolMatches) {
+            boolean shouldCancel = def.tool().cancelBreakWrongTool() != null
+                ? def.tool().cancelBreakWrongTool()
+                : cancelBreakWrongToolDefault;
+            if (shouldCancel) {
+                player.sendMessage(TextFormatter.format(wrongToolMessage, emojiSupplier.get()));
+                return;
+            }
+        }
         double hardness = def == null ? 1.0 : def.hardness();
         int requiredHits = hardness <= 0.5 ? 1 : Math.max(1, (int) Math.ceil(hardness));
 
@@ -200,9 +297,11 @@ public final class CustomBlockManager implements Listener {
         }
 
         barrierHits.remove(hitKey);
-        boolean dropItems = true;
+        boolean dropItems = toolMatches;
+        int fortuneLevel = toolMatches ? enchantLevelReader.applyAsInt(tool, "fortune") : 0;
+        int silkTouchLevel = toolMatches ? enchantLevelReader.applyAsInt(tool, "silk_touch") : 0;
         if (blockId != null) {
-            CustomBlockBreakEvent customEvent = new CustomBlockBreakEvent(player, block, blockId, true);
+            CustomBlockBreakEvent customEvent = new CustomBlockBreakEvent(player, block, blockId, dropItems);
             Bukkit.getPluginManager().callEvent(customEvent);
             if (customEvent.isCancelled()) {
                 return;
@@ -210,7 +309,7 @@ public final class CustomBlockManager implements Listener {
             dropItems = customEvent.isDropItems();
         }
         block.setType(Material.AIR, false);
-        removeCustomBlock(block, record, dropItems);
+        removeCustomBlock(block, record, dropItems, fortuneLevel, silkTouchLevel);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -338,6 +437,10 @@ public final class CustomBlockManager implements Listener {
     }
 
     private void removeCustomBlock(Block block, String record, boolean drop) {
+        removeCustomBlock(block, record, drop, 0, 0);
+    }
+
+    private void removeCustomBlock(Block block, String record, boolean drop, int fortuneLevel, int silkTouchLevel) {
         String[] parts = record.split("\\|", 2);
         String blockIdRaw = parts[0];
         if (parts.length == 2) {
@@ -364,12 +467,83 @@ public final class CustomBlockManager implements Listener {
             block.getWorld().playSound(center, def.breakSound(), SoundCategory.BLOCKS, 1.0f, 1.0f);
         }
         if (drop) {
-            AssetId dropId = def.customDrop() != null ? def.customDrop() : (def.dropSelf() ? def.itemId() : null);
-            if (dropId != null) {
-                itemFactory.createItem(snapshot, emojiSupplier.get(), dropId, 1)
+            List<BlockLootCalculator.DropRoll> rolls = BlockLootCalculator.computeDrops(
+                def, fortuneLevel, silkTouchLevel, fortuneBonusPerLevel, ThreadLocalRandom.current()
+            );
+            for (BlockLootCalculator.DropRoll roll : rolls) {
+                resolveDropStack(snapshot, roll.itemRef(), roll.amount())
                     .ifPresent(stack -> block.getWorld().dropItemNaturally(center, stack));
             }
         }
+    }
+
+    private Optional<ItemStack> resolveDropStack(AssetRegistrySnapshot snapshot, String itemRef, int amount) {
+        if (itemRef == null || itemRef.isBlank() || amount <= 0) {
+            return Optional.empty();
+        }
+        String trimmed = itemRef.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (trimmed.contains(":") && !lower.startsWith("minecraft:")) {
+            try {
+                AssetId id = AssetId.parse(lower);
+                return itemFactory.createItem(snapshot, emojiSupplier.get(), id, amount);
+            } catch (IllegalArgumentException ignored) {
+                return Optional.empty();
+            }
+        }
+        String vanilla = lower.startsWith("minecraft:") ? lower.substring("minecraft:".length()) : lower;
+        Material mat = Material.matchMaterial(vanilla.toUpperCase(Locale.ROOT));
+        if (mat != null && mat.isItem()) {
+            return Optional.of(new ItemStack(mat, amount));
+        }
+        return Optional.empty();
+    }
+
+    private static String toolMaterialName(ItemStack tool) {
+        if (tool == null || tool.getType() == null) {
+            return "AIR";
+        }
+        return tool.getType().name();
+    }
+
+    /**
+     * Reads an enchantment level by vanilla key without touching static {@link Enchantment}
+     * constants (which trigger Paper 1.21.4 Registry bootstrap during headless tests).
+     */
+    private static int readEnchantLevel(ItemStack tool, String vanillaKey) {
+        if (tool == null) {
+            return 0;
+        }
+        try {
+            Map<Enchantment, Integer> enchants = tool.getEnchantments();
+            if (enchants != null && !enchants.isEmpty()) {
+                int level = findEnchantLevel(enchants, vanillaKey);
+                if (level > 0) {
+                    return level;
+                }
+            }
+            ItemMeta meta = tool.getItemMeta();
+            if (meta != null && meta.getEnchants() != null) {
+                return findEnchantLevel(meta.getEnchants(), vanillaKey);
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static int findEnchantLevel(Map<Enchantment, Integer> enchants, String vanillaKey) {
+        for (Map.Entry<Enchantment, Integer> entry : enchants.entrySet()) {
+            Enchantment ench = entry.getKey();
+            Integer level = entry.getValue();
+            if (ench == null || level == null || level <= 0) {
+                continue;
+            }
+            NamespacedKey key = ench.getKey();
+            if (key != null && vanillaKey.equalsIgnoreCase(key.getKey())) {
+                return level;
+            }
+        }
+        return 0;
     }
 
     private static AssetId parseBlockIdFromRecord(String record) {

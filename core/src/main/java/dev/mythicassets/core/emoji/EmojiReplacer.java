@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /**
  * Replaces {@code :namespace:name:} and unambiguous {@code :name:} shortcodes with font glyphs.
  */
-public final class EmojiReplacer {
+public final class EmojiReplacer implements FontReplacer {
 
     private static final Pattern SHORTCODE_PATTERN = Pattern.compile(":([a-z0-9_.-]+(?::[a-z0-9_./-]+)?):");
 
@@ -37,6 +37,7 @@ public final class EmojiReplacer {
         this.uniqueByShortName = unique;
     }
 
+    @Override
     public String replace(String input) {
         if (input == null || input.isEmpty() || input.indexOf(':') < 0) {
             return input;

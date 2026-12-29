@@ -4,6 +4,8 @@ import dev.mythicassets.core.MythicAssetsCore;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AttributeSpec;
 import dev.mythicassets.core.model.BehaviorSpec;
+import dev.mythicassets.core.model.BlockDropSpec;
+import dev.mythicassets.core.model.BlockToolSpec;
 import dev.mythicassets.core.model.CustomBlockDefinition;
 import dev.mythicassets.core.model.EquipmentDefinition;
 import dev.mythicassets.core.model.EquipmentRef;
@@ -58,7 +60,13 @@ public final class PackLoader {
     private static final Set<String> EQUIPMENT_KEYS = Set.of("humanoid", "humanoid_leggings", "wings");
     private static final Set<String> BLOCK_KEYS = Set.of(
         "item", "base_block", "texture", "model", "hardness", "light_level",
-        "drop_self", "custom_drop", "place_sound", "break_sound"
+        "drop_self", "custom_drop", "place_sound", "break_sound", "tool", "drops"
+    );
+    private static final Set<String> BLOCK_TOOL_KEYS = Set.of(
+        "type", "tier", "cancel_break_wrong_tool", "cancel-break-wrong-tool"
+    );
+    private static final Set<String> BLOCK_DROP_KEYS = Set.of(
+        "item", "amount", "min", "max", "chance", "fortune", "silk_touch", "silk-touch"
     );
     private static final Set<String> FURNITURE_KEYS = Set.of(
         "item", "hitbox_width", "hitbox_height", "scale_x", "scale_y", "scale_z",
@@ -563,6 +571,8 @@ public final class PackLoader {
             AssetId modelId = modelRaw != null ? parseRefId(namespace, modelRaw, source, field + ".model", issues) : null;
             String customDropRaw = asString(entry.get("custom_drop"));
             AssetId customDrop = customDropRaw != null ? parseRefId(namespace, customDropRaw, source, field + ".custom_drop", issues) : null;
+            BlockToolSpec toolSpec = parseBlockTool(entry.get("tool"), source, field + ".tool", issues);
+            List<BlockDropSpec> drops = parseBlockDrops(entry.get("drops"), source, field + ".drops", issues);
             out.put(id, new CustomBlockDefinition(
                 id, itemId, baseBlock, texture, modelId,
                 asDouble(entry.get("hardness"), 1.5),
@@ -571,8 +581,73 @@ public final class PackLoader {
                 customDrop,
                 asString(entry.get("place_sound")),
                 asString(entry.get("break_sound")),
-                source
+                source,
+                toolSpec,
+                drops
             ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private BlockToolSpec parseBlockTool(Object raw, String source, String field, List<ValidationIssue> issues) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof Map<?, ?> toolRaw)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, field, "block.tool phải là mapping."));
+            return null;
+        }
+        Map<String, Object> toolMap = (Map<String, Object>) toolRaw;
+        checkUnknownKeys(toolMap, BLOCK_TOOL_KEYS, source, field, issues);
+        String type = asString(toolMap.get("type"));
+        String tier = asString(toolMap.get("tier"));
+        Boolean cancelWrong = null;
+        if (toolMap.containsKey("cancel_break_wrong_tool") && toolMap.get("cancel_break_wrong_tool") != null) {
+            cancelWrong = asBoolean(toolMap.get("cancel_break_wrong_tool"), true);
+        } else if (toolMap.containsKey("cancel-break-wrong-tool") && toolMap.get("cancel-break-wrong-tool") != null) {
+            cancelWrong = asBoolean(toolMap.get("cancel-break-wrong-tool"), true);
+        }
+        return new BlockToolSpec(type, tier, cancelWrong);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<BlockDropSpec> parseBlockDrops(Object raw, String source, String field, List<ValidationIssue> issues) {
+        if (raw == null) {
+            return List.of();
+        }
+        if (!(raw instanceof List<?> list)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, field, "block.drops phải là danh sách."));
+            return List.of();
+        }
+        List<BlockDropSpec> out = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            String itemField = field + "[" + i + "]";
+            Object elem = list.get(i);
+            if (!(elem instanceof Map<?, ?> dropRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, itemField, "Phần tử drop phải là mapping."));
+                continue;
+            }
+            Map<String, Object> dropMap = (Map<String, Object>) dropRaw;
+            checkUnknownKeys(dropMap, BLOCK_DROP_KEYS, source, itemField, issues);
+            String item = asString(dropMap.get("item"));
+            if (item == null || item.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, itemField + ".item", "Thiếu trường item trong drop."));
+                continue;
+            }
+            int defaultAmount = dropMap.containsKey("amount") ? asInt(dropMap.get("amount"), 1) : 1;
+            int min = dropMap.containsKey("min") ? asInt(dropMap.get("min"), defaultAmount) : defaultAmount;
+            int max = dropMap.containsKey("max") ? asInt(dropMap.get("max"), min) : Math.max(min, defaultAmount);
+            double chance = dropMap.containsKey("chance") ? asDouble(dropMap.get("chance"), 1.0) : 1.0;
+            if (chance < 0.0 || chance > 1.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BLOCK_INVALID, source, itemField + ".chance", "chance phải nằm trong [0.0, 1.0]: " + chance));
+                chance = Math.max(0.0, Math.min(1.0, chance));
+            }
+            boolean fortune = asBoolean(dropMap.get("fortune"), true);
+            boolean silkTouch = dropMap.containsKey("silk_touch")
+                ? asBoolean(dropMap.get("silk_touch"), false)
+                : asBoolean(dropMap.get("silk-touch"), false);
+            out.add(new BlockDropSpec(item, min, max, chance, fortune, silkTouch));
         }
         return out;
     }
