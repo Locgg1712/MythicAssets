@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|boss|emote|wardrobe|pet|mount|author|playsound|repair|status|import|migrate>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|boss|emote|wardrobe|pet|mount|author|perf|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
@@ -87,3 +87,6 @@ permissions:
   mythicassets.mount:
     description: Allows summoning and dismounting unlocked mounts with /ma mount
     default: true
+  mythicassets.perf:
+    description: Allows inspecting and resetting tick telemetry metrics with /ma perf
+    default: op

@@ -125,6 +125,14 @@ public interface MythicAssetsApi {
         return false;
     }
 
+    default boolean isHidingOtherEmotes(java.util.UUID playerId) {
+        return false;
+    }
+
+    default double getTickP95Ms() {
+        return 0.0;
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

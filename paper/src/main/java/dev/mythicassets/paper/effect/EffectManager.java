@@ -4,6 +4,7 @@ import dev.mythicassets.core.effect.EffectSamplePlanner;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.EffectDefinition;
+import dev.mythicassets.core.perf.TickMetricsTracker;
 import dev.mythicassets.paper.item.TextFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
@@ -46,10 +47,19 @@ public final class EffectManager implements Listener {
     private final Map<UUID, QualityMode> playerQuality = new ConcurrentHashMap<>();
     private final Map<UUID, List<BukkitTask>> activeTasks = new ConcurrentHashMap<>();
     private final Map<String, BukkitTask> readyTimers = new ConcurrentHashMap<>();
+    private volatile TickMetricsTracker metricsTracker;
 
     public EffectManager(Plugin plugin, Supplier<EmojiReplacer> emojiSupplier) {
         this.plugin = plugin;
         this.emojiSupplier = emojiSupplier;
+    }
+
+    public void setMetricsTracker(TickMetricsTracker metricsTracker) {
+        this.metricsTracker = metricsTracker;
+    }
+
+    public TickMetricsTracker getMetricsTracker() {
+        return metricsTracker;
     }
 
     public QualityMode getQuality(UUID playerId) {
@@ -73,6 +83,16 @@ public final class EffectManager implements Listener {
     public int activeTaskCount(UUID playerId) {
         List<BukkitTask> list = activeTasks.get(playerId);
         return list == null ? 0 : list.size();
+    }
+
+    public int totalActiveTaskCount() {
+        int sum = 0;
+        for (List<BukkitTask> list : activeTasks.values()) {
+            if (list != null) {
+                sum += list.size();
+            }
+        }
+        return sum;
     }
 
     public int readyTimerCount() {
@@ -175,6 +195,9 @@ public final class EffectManager implements Listener {
         if (origin == null || def == null) {
             return 0;
         }
+        long t0 = System.nanoTime();
+        TickMetricsTracker tracker = this.metricsTracker;
+        TickMetricsTracker.AdaptiveLod lod = tracker != null ? tracker.recommendedLod() : TickMetricsTracker.AdaptiveLod.FULL;
         double dx = direction != null ? direction.getX() : 0.0;
         double dy = direction != null ? direction.getY() : 0.0;
         double dz = direction != null ? direction.getZ() : 1.0;
@@ -183,9 +206,23 @@ public final class EffectManager implements Listener {
         if (viewers.isEmpty()) {
             return 0;
         }
+        double halfDistSq = (def.viewDistance() * 0.5) * (def.viewDistance() * 0.5);
         int spawned = 0;
         for (Player viewer : viewers) {
+            Location vLoc = viewer.getLocation();
+            boolean isFar = vLoc != null && vLoc.distanceSquared(origin) > halfDistSq;
             boolean reduced = forceReduced || getQuality(viewer.getUniqueId()) == QualityMode.REDUCED;
+            if (lod == TickMetricsTracker.AdaptiveLod.REDUCED_FAR && isFar) {
+                reduced = true;
+            } else if (lod == TickMetricsTracker.AdaptiveLod.COMBAT_ONLY) {
+                if (def.type() != EffectDefinition.EffectType.RING && isFar) {
+                    if (tracker != null) {
+                        tracker.recordDecorativeFrameShed();
+                    }
+                    continue;
+                }
+                reduced = true;
+            }
             Particle particle = resolveParticle(def.effectiveParticle(reduced));
             Object dustData = buildParticleData(particle, def.colorHex(), def.thickness());
             List<EffectSamplePlanner.Point3D> points = EffectSamplePlanner.sample(def, dx, dy, dz, progress01, reduced);
@@ -198,6 +235,10 @@ public final class EffectManager implements Listener {
                 }
                 spawned++;
             }
+        }
+        if (tracker != null) {
+            tracker.recordParticles(spawned);
+            tracker.recordNanos(System.nanoTime() - t0);
         }
         return spawned;
     }

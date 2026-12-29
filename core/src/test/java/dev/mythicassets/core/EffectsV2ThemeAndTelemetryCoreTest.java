@@ -41,6 +41,14 @@ class EffectsV2ThemeAndTelemetryCoreTest {
         return Path.of("../fixtures/packs", name);
     }
 
+    private static Path showcaseDir(String name) {
+        Path direct = Path.of("fixtures/showcase_packs", name);
+        if (Files.isDirectory(direct)) {
+            return direct;
+        }
+        return Path.of("../fixtures/showcase_packs", name);
+    }
+
     @Test
     void effectsV2SamplersHandleNormalReducedAndDegenerateInputs() {
         EffectDefinition.ReducedEffectSpec reducedSpec = new EffectDefinition.ReducedEffectSpec(0.35, 8, null, true);
@@ -246,7 +254,7 @@ class EffectsV2ThemeAndTelemetryCoreTest {
         );
 
         Path lanternRoot = tempDir.resolve("lantern-root");
-        ThemePaletteSwapper.recolorPack(fixtureDir("lantern_festival"), lanternRoot.resolve("lantern_festival"), Map.of("#123456", "#123456"), true);
+        ThemePaletteSwapper.recolorPack(showcaseDir("lantern_festival"), lanternRoot.resolve("lantern_festival"), Map.of("#123456", "#123456"), true);
         var lanternRes = builder.build(lanternRoot, tempDir.resolve("imports-l"), "b-lantern");
         assertTrue(lanternRes.success(), () -> lanternRes.validation().formatReport());
         var lanternSnap = lanternRes.snapshot();
@@ -257,7 +265,7 @@ class EffectsV2ThemeAndTelemetryCoreTest {
         assertEquals(LootTableDefinition.TargetType.CHEST, lanternSnap.loots().get("lantern_festival:festival_chest").targetType());
 
         Path raceRoot = tempDir.resolve("race-root");
-        ThemePaletteSwapper.recolorPack(fixtureDir("sunset_raceway"), raceRoot.resolve("sunset_raceway"), Map.of("#123456", "#123456"), true);
+        ThemePaletteSwapper.recolorPack(showcaseDir("sunset_raceway"), raceRoot.resolve("sunset_raceway"), Map.of("#123456", "#123456"), true);
         var raceRes = builder.build(raceRoot, tempDir.resolve("imports-r"), "b-race");
         assertTrue(raceRes.success(), () -> raceRes.validation().formatReport());
         var raceSnap = raceRes.snapshot();

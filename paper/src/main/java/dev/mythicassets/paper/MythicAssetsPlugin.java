@@ -86,6 +86,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private RecipeManager recipeManager;
     private HudManager hudManager;
     private EffectManager effectManager;
+    private dev.mythicassets.core.perf.TickMetricsTracker metricsTracker;
     private ExtendedEmojiListener extendedEmojiListener;
     private ProtectionService protectionService;
     private MythicMobsHook mythicMobsHook;
@@ -161,7 +162,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.metricsTracker = new dev.mythicassets.core.perf.TickMetricsTracker();
         this.effectManager = new EffectManager(this, this::getEmojiReplacer);
+        this.effectManager.setMetricsTracker(metricsTracker);
         this.wardrobeManager = new WardrobeManager(
             this, itemFactory, effectManager, betterModelHook, wardrobeStore,
             this::getActiveSnapshot, this::getEmojiReplacer
@@ -737,6 +740,16 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return mountStore != null && mountId != null && mountStore.hasMount(playerId, mountId.asString());
     }
 
+    @Override
+    public boolean isHidingOtherEmotes(java.util.UUID playerId) {
+        return wardrobeStore != null && playerId != null && wardrobeStore.getProfile(playerId).hideOtherEmotes();
+    }
+
+    @Override
+    public double getTickP95Ms() {
+        return metricsTracker == null ? 0.0 : metricsTracker.snapshot().p95Ms();
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -829,6 +842,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public EffectManager getEffectManager() {
         return effectManager;
+    }
+
+    public dev.mythicassets.core.perf.TickMetricsTracker getMetricsTracker() {
+        return metricsTracker;
     }
 
     public ExtendedEmojiListener getExtendedEmojiListener() {

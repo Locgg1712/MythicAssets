@@ -45,7 +45,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
         "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
-        "pet", "mount", "author", "playsound", "repair", "status", "import", "migrate"
+        "pet", "mount", "author", "perf", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
@@ -91,6 +91,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "pet" -> handlePet(sender, args);
             case "mount" -> handleMount(sender, args);
             case "author" -> handleAuthor(sender, args);
+            case "perf" -> handlePerf(sender, args);
             case "playsound" -> handlePlaySound(sender, args);
             case "repair" -> handleRepair(sender, args);
             case "status" -> handleStatus(sender);
@@ -737,7 +738,22 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 var res = mgr.playEmote(p, AssetId.parse(args[2].toLowerCase(Locale.ROOT)), "preview".equals(action));
                 sender.sendMessage("[MythicAssets] " + res.message());
             }
-            default -> sender.sendMessage("Cú pháp: /ma emote <list|play|preview|stop|hide-others>");
+            case "invite" -> {
+                if (args.length < 4) {
+                    sender.sendMessage("Cú pháp: /ma emote invite <player> <emoteId>");
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) {
+                    sender.sendMessage("[MythicAssets] Không tìm thấy người chơi: " + args[2]);
+                    return true;
+                }
+                var res = mgr.invitePartnerEmote(p, target, AssetId.parse(args[3].toLowerCase(Locale.ROOT)));
+                sender.sendMessage("[MythicAssets] " + res.message());
+            }
+            case "accept" -> sender.sendMessage("[MythicAssets] " + mgr.acceptPartnerEmote(p).message());
+            case "decline" -> sender.sendMessage("[MythicAssets] " + mgr.declinePartnerEmote(p).message());
+            default -> sender.sendMessage("Cú pháp: /ma emote <list|play|preview|stop|hide-others|invite|accept|decline>");
         }
         return true;
     }
@@ -941,7 +957,47 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             });
             return true;
         }
-        sender.sendMessage("Cú pháp: /ma author <scaffold|review>");
+        if ("recolor".equals(action)) {
+            if (args.length < 5) {
+                sender.sendMessage("Cú pháp: /ma author recolor <sourcePack> <targetPack> <ice|solar|emerald|#from=#to> [--overwrite]");
+                return true;
+            }
+            var colorMap = dev.mythicassets.core.author.ThemePaletteSwapper.parseMappingSpec(args[4]);
+            if (colorMap.isEmpty()) {
+                sender.sendMessage("[MythicAssets] Bảng màu không hợp lệ. Dùng ice, solar, emerald, hoặc #RRGGBB=#RRGGBB.");
+                return true;
+            }
+            boolean overwrite = args.length >= 6 && "--overwrite".equalsIgnoreCase(args[5]);
+            Path packsRoot = plugin.getPacksDir();
+            var res = dev.mythicassets.core.author.ThemePaletteSwapper.recolorPack(
+                packsRoot.resolve(args[2]), packsRoot.resolve(args[3]), colorMap, overwrite
+            );
+            sender.sendMessage("[MythicAssets] " + res.message());
+            return true;
+        }
+        sender.sendMessage("Cú pháp: /ma author <scaffold|review|recolor>");
+        return true;
+    }
+
+    private boolean handlePerf(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.perf")) {
+            return true;
+        }
+        var tracker = plugin.getMetricsTracker();
+        if (tracker == null) {
+            sender.sendMessage("[MythicAssets] Telemetry chưa sẵn sàng.");
+            return true;
+        }
+        if (args.length >= 2 && "reset".equalsIgnoreCase(args[1])) {
+            tracker.reset();
+            sender.sendMessage("[MythicAssets] Đã đặt lại bộ đếm hiệu năng.");
+            return true;
+        }
+        int activeFx = plugin.getEffectManager() != null ? plugin.getEffectManager().totalActiveTaskCount() : 0;
+        int activeBosses = plugin.getBossEncounterManager() != null ? plugin.getBossEncounterManager().activeEncounterCount() : 0;
+        int activePets = plugin.getPetManager() != null ? plugin.getPetManager().activePetCount() : 0;
+        int activeMounts = plugin.getMountManager() != null ? plugin.getMountManager().activeMountCount() : 0;
+        sender.sendMessage(tracker.formatSummary(activeFx, activeBosses, activePets, activeMounts));
         return true;
     }
 
@@ -1262,13 +1318,30 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "emote".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "play", "preview", "stop", "hide-others").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("list", "play", "preview", "stop", "hide-others", "invite", "accept", "decline")
+                .stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 3 && "emote".equals(sub)
             && ("play".equalsIgnoreCase(args[1]) || "preview".equalsIgnoreCase(args[1]))) {
             String prefix = args[2].toLowerCase(Locale.ROOT);
             return plugin.getActiveSnapshot().emotes().keySet().stream()
                 .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 3 && "emote".equals(sub) && "invite".equalsIgnoreCase(args[1])) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+                .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 4 && "emote".equals(sub) && "invite".equalsIgnoreCase(args[1])) {
+            String prefix = args[3].toLowerCase(Locale.ROOT);
+            return plugin.getActiveSnapshot().emotes().values().stream()
+                .filter(dev.mythicassets.core.model.EmoteDefinition::partnerRequired)
+                .map(e -> e.id().asString())
+                .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "perf".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("reset").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 2 && "wardrobe".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
@@ -1317,7 +1390,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "author".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("scaffold", "review").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("scaffold", "review", "recolor").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 5 && "author".equals(sub) && "recolor".equalsIgnoreCase(args[1])) {
+            String prefix = args[4].toLowerCase(Locale.ROOT);
+            return List.of("ice", "solar", "emerald").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 4 && "author".equals(sub) && "scaffold".equalsIgnoreCase(args[1])) {
             String prefix = args[3].toUpperCase(Locale.ROOT);

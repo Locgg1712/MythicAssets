@@ -49,12 +49,19 @@ import java.util.function.Supplier;
 public final class WardrobeManager implements Listener {
 
     private static final double MOVE_CANCEL_DIST_SQ = 0.15 * 0.15;
+    private static final long PARTNER_INVITE_TTL_MS = 15_000L;
     private static final String GUI_TITLE = "MythicAssets Wardrobe";
 
     public record ActionResult(boolean ok, String message) {
     }
 
-    public record ActiveEmote(AssetId emoteId, boolean preview, long startedAtMs, Location startLocation) {
+    public record ActiveEmote(AssetId emoteId, boolean preview, long startedAtMs, Location startLocation, UUID partnerId) {
+        public ActiveEmote(AssetId emoteId, boolean preview, long startedAtMs, Location startLocation) {
+            this(emoteId, preview, startedAtMs, startLocation, null);
+        }
+    }
+
+    public record PendingPartnerInvite(UUID inviterId, String inviterName, UUID targetId, AssetId emoteId, long expiresAtMs) {
     }
 
     private final Plugin plugin;
@@ -67,6 +74,8 @@ public final class WardrobeManager implements Listener {
     private final LongSupplier clockMs;
 
     private final Map<UUID, ActiveEmote> activeEmotes = new ConcurrentHashMap<>();
+    private final Map<UUID, Player> activeEmotePlayers = new ConcurrentHashMap<>();
+    private final Map<UUID, PendingPartnerInvite> pendingInvites = new ConcurrentHashMap<>();
     private final Map<String, Long> emoteCooldownUntilMs = new ConcurrentHashMap<>();
     private final Map<UUID, Map<CosmeticDefinition.CosmeticSlot, ItemStack>> realItemBackups = new ConcurrentHashMap<>();
     private final Map<UUID, Player> activeOverlayPlayers = new ConcurrentHashMap<>();
@@ -190,7 +199,8 @@ public final class WardrobeManager implements Listener {
         }
 
         Location startLoc = player.getLocation() != null ? player.getLocation().clone() : null;
-        activeEmotes.put(uid, new ActiveEmote(emoteId, preview, now, startLoc));
+        activeEmotes.put(uid, new ActiveEmote(emoteId, preview, now, startLoc, null));
+        activeEmotePlayers.put(uid, player);
         if (!preview && def.cooldownMs() > 0L) {
             emoteCooldownUntilMs.put(cdKey, now + def.cooldownMs());
         }
@@ -198,11 +208,107 @@ public final class WardrobeManager implements Listener {
         return new ActionResult(true, (preview ? "Đang xem thử emote " : "Đang phát emote ") + def.displayName() + suffix + ".");
     }
 
+    public ActionResult invitePartnerEmote(Player inviter, Player target, AssetId emoteId) {
+        if (inviter == null || target == null || emoteId == null) {
+            return new ActionResult(false, "Thiếu thông tin lời mời emote đôi.");
+        }
+        if (inviter.getUniqueId().equals(target.getUniqueId())) {
+            return new ActionResult(false, "Không thể tự mời chính mình dùng emote đôi.");
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        EmoteDefinition def = snap == null ? null : snap.emotes().get(emoteId.asString());
+        if (def == null) {
+            return new ActionResult(false, "Không tìm thấy emote: " + emoteId);
+        }
+        if (!def.partnerRequired()) {
+            return new ActionResult(false, "Emote '" + emoteId + "' không phải emote tương tác đôi.");
+        }
+        if (!store.hasEmote(inviter.getUniqueId(), emoteId.asString())) {
+            return new ActionResult(false, "Emote đang khóa (" + def.unlockHint() + ").");
+        }
+        if (store.getProfile(target.getUniqueId()).hideOtherEmotes()) {
+            return new ActionResult(false, target.getName() + " đang tắt emote của người khác.");
+        }
+        String worldName = inviter.getWorld() != null ? inviter.getWorld().getName() : "";
+        if (!WorldRuleMatcher.isAllowed(worldName, List.of(), def.disabledWorlds())
+            || (!def.allowInCombat() && isArenaWorld(worldName))) {
+            return new ActionResult(false, "Không thể mời emote đôi tại khu vực này.");
+        }
+        if (!isWithinPartnerRange(inviter, target, def.maxPartnerDistance())) {
+            return new ActionResult(false, "Cần đứng trong khoảng " + def.maxPartnerDistance() + " block cạnh " + target.getName() + ".");
+        }
+        long expiresAt = clockMs.getAsLong() + PARTNER_INVITE_TTL_MS;
+        pendingInvites.put(target.getUniqueId(), new PendingPartnerInvite(
+            inviter.getUniqueId(), inviter.getName(), target.getUniqueId(), emoteId, expiresAt
+        ));
+        activeEmotePlayers.put(inviter.getUniqueId(), inviter);
+        activeEmotePlayers.put(target.getUniqueId(), target);
+        target.sendMessage("[MythicAssets] " + inviter.getName() + " mời bạn dùng emote đôi " + def.displayName()
+            + ". Dùng /ma emote accept hoặc /ma emote decline.");
+        return new ActionResult(true, "Đã gửi lời mời emote đôi " + def.displayName() + " tới " + target.getName() + ".");
+    }
+
+    public ActionResult acceptPartnerEmote(Player target) {
+        return acceptPartnerEmote(target, null);
+    }
+
+    public ActionResult acceptPartnerEmote(Player target, Player inviterOverride) {
+        if (target == null) {
+            return new ActionResult(false, "Thiếu người nhận lời mời.");
+        }
+        PendingPartnerInvite invite = pendingInvites.remove(target.getUniqueId());
+        if (invite == null) {
+            return new ActionResult(false, "Bạn không có lời mời emote đôi nào đang chờ.");
+        }
+        long now = clockMs.getAsLong();
+        if (now > invite.expiresAtMs()) {
+            return new ActionResult(false, "Lời mời emote đôi đã hết hạn.");
+        }
+        Player inviter = inviterOverride != null ? inviterOverride : resolveOnlinePlayer(invite.inviterId());
+        if (inviter == null || !inviter.isOnline()) {
+            return new ActionResult(false, "Người gửi lời mời không còn trực tuyến.");
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        EmoteDefinition def = snap == null ? null : snap.emotes().get(invite.emoteId().asString());
+        if (def == null) {
+            return new ActionResult(false, "Emote không còn tồn tại trong registry.");
+        }
+        if (!isWithinPartnerRange(inviter, target, def.maxPartnerDistance())) {
+            return new ActionResult(false, "Hai người đã đứng quá xa để bắt đầu emote đôi.");
+        }
+        stopEmote(inviter, null);
+        stopEmote(target, null);
+        startLinkedEmote(inviter, target, def, snap, now);
+        startLinkedEmote(target, inviter, def, snap, now);
+        return new ActionResult(true, "Đã bắt đầu emote đôi " + def.displayName() + " cùng " + inviter.getName() + ".");
+    }
+
+    public ActionResult declinePartnerEmote(Player target) {
+        if (target == null) {
+            return new ActionResult(false, "Thiếu người nhận lời mời.");
+        }
+        PendingPartnerInvite invite = pendingInvites.remove(target.getUniqueId());
+        if (invite == null) {
+            return new ActionResult(false, "Bạn không có lời mời emote đôi nào đang chờ.");
+        }
+        Player inviter = resolveOnlinePlayer(invite.inviterId());
+        if (inviter != null && inviter.isOnline()) {
+            inviter.sendMessage("[MythicAssets] " + target.getName() + " đã từ chối lời mời emote đôi.");
+        }
+        return new ActionResult(true, "Đã từ chối lời mời emote đôi.");
+    }
+
+    public Optional<PendingPartnerInvite> getPendingInvite(UUID targetId) {
+        return targetId == null ? Optional.empty() : Optional.ofNullable(pendingInvites.get(targetId));
+    }
+
     public boolean stopEmote(Player player, String reason) {
         if (player == null) {
             return false;
         }
-        ActiveEmote prev = activeEmotes.remove(player.getUniqueId());
+        UUID uid = player.getUniqueId();
+        ActiveEmote prev = activeEmotes.remove(uid);
+        activeEmotePlayers.remove(uid);
         if (prev == null) {
             return false;
         }
@@ -210,12 +316,69 @@ public final class WardrobeManager implements Listener {
             betterModelHook.stopPlayerEmote(player);
         }
         if (effectManager != null) {
-            effectManager.cancelEffects(player.getUniqueId());
+            effectManager.cancelEffects(uid);
         }
         if (reason != null && !reason.isBlank()) {
             player.sendMessage("[MythicAssets] Đã dừng emote (" + reason + ").");
         }
+        if (prev.partnerId() != null && activeEmotes.containsKey(prev.partnerId())) {
+            Player partner = resolveOnlinePlayer(prev.partnerId());
+            if (partner != null) {
+                stopEmote(partner, reason == null ? "bạn diễn đã dừng" : "bạn diễn: " + reason);
+            } else {
+                activeEmotes.remove(prev.partnerId());
+                activeEmotePlayers.remove(prev.partnerId());
+            }
+        }
         return true;
+    }
+
+    private void startLinkedEmote(Player actor, Player partner, EmoteDefinition def, AssetRegistrySnapshot snap, long now) {
+        if (def.betterModelAnimation() != null && betterModelHook != null && betterModelHook.isAvailable()) {
+            betterModelHook.playPlayerEmote(actor, def.betterModelAnimation(), def.loop());
+        }
+        if (def.previewEffect() != null && effectManager != null && snap != null) {
+            EffectDefinition fx = snap.effects().get(def.previewEffect().toLowerCase(Locale.ROOT));
+            if (fx != null && actor.getLocation() != null && actor.getLocation().getWorld() != null) {
+                effectManager.playEffect(actor, actor.getLocation(), actor.getLocation().getDirection(), fx, false);
+            }
+        }
+        if (def.sound() != null && actor.getLocation() != null && actor.getLocation().getWorld() != null) {
+            actor.getLocation().getWorld().playSound(actor.getLocation(), def.sound(), SoundCategory.PLAYERS, 1.0f, 1.0f);
+        }
+        Location startLoc = actor.getLocation() != null ? actor.getLocation().clone() : null;
+        activeEmotes.put(actor.getUniqueId(), new ActiveEmote(def.id(), false, now, startLoc, partner.getUniqueId()));
+        activeEmotePlayers.put(actor.getUniqueId(), actor);
+    }
+
+    private Player resolveOnlinePlayer(UUID id) {
+        if (id == null) {
+            return null;
+        }
+        Player tracked = activeEmotePlayers.get(id);
+        if (tracked != null) {
+            return tracked;
+        }
+        if (Bukkit.getServer() != null) {
+            try {
+                return Bukkit.getPlayer(id);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isWithinPartnerRange(Player a, Player b, double maxDist) {
+        Location la = a.getLocation();
+        Location lb = b.getLocation();
+        if (la == null || lb == null) {
+            return false;
+        }
+        if (la.getWorld() != null && lb.getWorld() != null && !la.getWorld().equals(lb.getWorld())) {
+            return false;
+        }
+        return la.distanceSquared(lb) <= (maxDist * maxDist);
     }
 
     public ActionResult equipCosmetic(Player player, AssetId cosmeticId) {
@@ -427,15 +590,22 @@ public final class WardrobeManager implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        UUID uid = player.getUniqueId();
         stopEmote(player, null);
+        pendingInvites.remove(uid);
+        pendingInvites.values().removeIf(inv -> uid.equals(inv.inviterId()));
+        activeEmotePlayers.remove(uid);
         restoreAllOverlays(player);
-        hiddenInArena.remove(player.getUniqueId());
+        hiddenInArena.remove(uid);
     }
 
     public void shutdown() {
         for (Player player : new ArrayList<>(activeOverlayPlayers.values())) {
             stopEmote(player, null);
             restoreAllOverlays(player);
+        }
+        for (Player player : new ArrayList<>(activeEmotePlayers.values())) {
+            stopEmote(player, null);
         }
         if (Bukkit.getServer() != null) {
             for (Player player : new ArrayList<>(Bukkit.getOnlinePlayers())) {
@@ -444,6 +614,8 @@ public final class WardrobeManager implements Listener {
             }
         }
         activeEmotes.clear();
+        activeEmotePlayers.clear();
+        pendingInvites.clear();
         realItemBackups.clear();
         activeOverlayPlayers.clear();
         hiddenInArena.clear();

@@ -21,6 +21,7 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.player.PlayerFishEvent;
+import org.bukkit.event.world.LootGenerateEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
@@ -168,6 +169,39 @@ public final class ExtendedLootListener implements Listener {
         for (BlockLootCalculator.DropRoll roll : rolls) {
             resolveStack(snapshot, roll.itemRef(), roll.amount())
                 .ifPresent(stack -> loc.getWorld().dropItemNaturally(event.getPlayer().getLocation(), stack));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onLootGenerate(LootGenerateEvent event) {
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null || snapshot.loots().isEmpty() || event.getLootTable() == null) {
+            return;
+        }
+        String tableKey = event.getLootTable().getKey().toString();
+        Location loc = event.getLootContext() != null ? event.getLootContext().getLocation() : null;
+        String worldName = (loc != null && loc.getWorld() != null)
+            ? loc.getWorld().getName()
+            : (event.getWorld() != null ? event.getWorld().getName() : "");
+        String biomeName = safeBiomeName(loc);
+        List<BlockLootCalculator.DropRoll> rolls = ExtendedLootEvaluator.evaluate(
+            snapshot.loots().values(),
+            LootTableDefinition.TargetType.CHEST,
+            tableKey,
+            null,
+            worldName,
+            biomeName,
+            false,
+            0,
+            fortuneBonusPerLevel,
+            ThreadLocalRandom.current()
+        );
+        if (rolls.isEmpty()) {
+            return;
+        }
+        List<ItemStack> loot = event.getLoot();
+        for (BlockLootCalculator.DropRoll roll : rolls) {
+            resolveStack(snapshot, roll.itemRef(), roll.amount()).ifPresent(loot::add);
         }
     }
 
