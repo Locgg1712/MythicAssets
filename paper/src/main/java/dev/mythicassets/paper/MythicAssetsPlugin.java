@@ -98,6 +98,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private MountOwnershipStore mountStore;
     private PetManager petManager;
     private MountManager mountManager;
+    private dev.mythicassets.paper.model.StandaloneModelEngine standaloneModelEngine;
+    private dev.mythicassets.core.stats.PlayerStatsStore playerStatsStore;
     private BossEncounterManager bossEncounterManager;
     private CustomBlockManager customBlockManager;
     private ExtendedLootListener extendedLootListener;
@@ -138,6 +140,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.wardrobeStore = new PlayerWardrobeStore(root.resolve("data").resolve("wardrobe.json"));
         this.petStore = new PetCollectionStore(root.resolve("data").resolve("pets.json"));
         this.mountStore = new MountOwnershipStore(root.resolve("data").resolve("mounts.json"));
+        this.playerStatsStore = new dev.mythicassets.core.stats.PlayerStatsStore(root.resolve("data").resolve("player-stats.json"));
         try {
             rewardLedger.load();
         } catch (IOException ex) {
@@ -158,18 +161,28 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         } catch (IOException ex) {
             getLogger().warning("[MountStore] Không thể nạp mounts.json: " + ex.getMessage());
         }
+        try {
+            playerStatsStore.load();
+        } catch (IOException ex) {
+            getLogger().warning("[PlayerStatsStore] Không thể nạp player-stats.json: " + ex.getMessage());
+        }
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.hudManager.setStatsStore(playerStatsStore);
         this.metricsTracker = new dev.mythicassets.core.perf.TickMetricsTracker();
         this.effectManager = new EffectManager(this, this::getEmojiReplacer);
         this.effectManager.setMetricsTracker(metricsTracker);
+        this.standaloneModelEngine = new dev.mythicassets.paper.model.StandaloneModelEngine(this);
+        this.betterModelHook.setFallbackBackend(standaloneModelEngine.asFallbackBackend());
         this.wardrobeManager = new WardrobeManager(
             this, itemFactory, effectManager, betterModelHook, wardrobeStore,
             this::getActiveSnapshot, this::getEmojiReplacer
         );
+        this.wardrobeManager.setStatsStore(playerStatsStore);
         this.petManager = new PetManager(this, effectManager, betterModelHook, petStore, this::getActiveSnapshot);
+        this.petManager.setStatsStore(playerStatsStore);
         this.mountManager = new MountManager(this, effectManager, betterModelHook, mountStore, this::getActiveSnapshot);
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
@@ -186,6 +199,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
                 }
                 for (String cosId : grant.unlockedCosmetics()) {
                     wardrobeManager.unlockCosmetic(grant.playerId(), cosId, "boss:" + grant.boss().id());
+                }
+                playerStatsStore.incrementStat(grant.playerId(), "boss_kills", 1.0);
+                try {
+                    playerStatsStore.save();
+                } catch (IOException ex) {
+                    getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
                 }
                 Player p = Bukkit.getPlayer(grant.playerId());
                 if (p != null) {
@@ -226,6 +245,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(recipeManager, this);
         pm.registerEvents(itemAutoUpdater, this);
         pm.registerEvents(effectManager, this);
+        pm.registerEvents(standaloneModelEngine, this);
         pm.registerEvents(wardrobeManager, this);
         pm.registerEvents(petManager, this);
         pm.registerEvents(mountManager, this);
@@ -286,6 +306,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         lifecycleEpoch.incrementAndGet();
         if (bossEncounterManager != null) {
             bossEncounterManager.cancelAll();
+        }
+        if (standaloneModelEngine != null) {
+            standaloneModelEngine.shutdown();
         }
         if (mountManager != null) {
             mountManager.shutdown();
@@ -516,6 +539,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         recipeManager.reloadRecipes();
         hudManager.onRegistryReload(build.snapshot());
+        if (standaloneModelEngine != null) {
+            standaloneModelEngine.reloadFromPacks(packsDir, build.snapshot());
+        }
         if (furnitureManager != null) {
             furnitureManager.refreshLoadedFurniture();
         }
@@ -750,6 +776,47 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return metricsTracker == null ? 0.0 : metricsTracker.snapshot().p95Ms();
     }
 
+    @Override
+    public Collection<AssetId> listModelIds() {
+        return activeSnapshot.models().values().stream().map(dev.mythicassets.core.model.BbModelDefinition::id).toList();
+    }
+
+    @Override
+    public boolean isStandaloneModelEngineAvailable() {
+        return standaloneModelEngine != null && !standaloneModelEngine.listLoadedModelIds().isEmpty();
+    }
+
+    @Override
+    public double getPlayerStat(java.util.UUID playerId, String key) {
+        return playerStatsStore == null ? 0.0 : playerStatsStore.getStat(playerId, key);
+    }
+
+    @Override
+    public void setPlayerStat(java.util.UUID playerId, String key, double value) {
+        if (playerStatsStore != null) {
+            playerStatsStore.setStat(playerId, key, value);
+            try {
+                playerStatsStore.save();
+            } catch (IOException ex) {
+                getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
+            }
+        }
+    }
+
+    @Override
+    public double incrementPlayerStat(java.util.UUID playerId, String key, double delta) {
+        if (playerStatsStore == null) {
+            return 0.0;
+        }
+        double next = playerStatsStore.incrementStat(playerId, key, delta);
+        try {
+            playerStatsStore.save();
+        } catch (IOException ex) {
+            getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
+        }
+        return next;
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -810,6 +877,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public MountManager getMountManager() {
         return mountManager;
+    }
+
+    public dev.mythicassets.paper.model.StandaloneModelEngine getStandaloneModelEngine() {
+        return standaloneModelEngine;
+    }
+
+    public dev.mythicassets.core.stats.PlayerStatsStore getPlayerStatsStore() {
+        return playerStatsStore;
     }
 
     public CustomBlockManager getCustomBlockManager() {

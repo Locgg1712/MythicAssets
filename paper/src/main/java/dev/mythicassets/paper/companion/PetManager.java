@@ -69,6 +69,7 @@ public final class PetManager implements Listener {
     private final Map<UUID, ActivePet> activeByOwner = new ConcurrentHashMap<>();
     private final Map<UUID, String> recalledByWorldRule = new ConcurrentHashMap<>();
     private volatile List<String> arenaWorlds = List.of();
+    private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
 
     public PetManager(
         Plugin plugin,
@@ -98,6 +99,29 @@ public final class PetManager implements Listener {
 
     public void setArenaWorlds(List<String> patterns) {
         this.arenaWorlds = patterns == null ? List.of() : List.copyOf(patterns);
+    }
+
+    public void setStatsStore(dev.mythicassets.core.stats.PlayerStatsStore statsStore) {
+        this.statsStore = statsStore;
+    }
+
+    private void awardPetBond(Player owner, double delta) {
+        dev.mythicassets.core.stats.PlayerStatsStore ss = statsStore;
+        if (owner == null || ss == null || delta <= 0.0) {
+            return;
+        }
+        double before = ss.getStat(owner.getUniqueId(), "pet_bond");
+        double after = ss.incrementStat(owner.getUniqueId(), "pet_bond", delta);
+        try {
+            ss.save();
+        } catch (IOException ignored) {
+            // Keep runtime stat update even if disk save retries later.
+        }
+        int prevLvl = dev.mythicassets.core.stats.PlayerStatsStore.petBondLevel(before);
+        int nextLvl = dev.mythicassets.core.stats.PlayerStatsStore.petBondLevel(after);
+        if (nextLvl > prevLvl) {
+            owner.sendMessage("[MythicAssets] Độ thân thiết với pet đã đạt cấp " + nextLvl + "!");
+        }
     }
 
     public PetCollectionStore getStore() {
@@ -146,7 +170,7 @@ public final class PetManager implements Listener {
         }
 
         boolean bmReady = def.betterModelId() != null && betterModelHook != null
-            && betterModelHook.isAvailable() && betterModelHook.hasModel(def.betterModelId());
+            && betterModelHook.hasAnyBackendAvailable() && betterModelHook.hasModel(def.betterModelId());
         if (!bmReady && def.fallbackEntityType() == null) {
             return new ActionResult(false, "Thiếu model '" + def.betterModelId() + "' trong BetterModel (chưa có entity thay thế).");
         }
@@ -173,6 +197,7 @@ public final class PetManager implements Listener {
         persistQuietly();
 
         playSummonFeedback(owner, loc, def, snap);
+        awardPetBond(owner, 1.0);
         String suffix = bmReady ? "" : " (dùng hình dạng thay thế: " + def.fallbackEntityType() + ")";
         return new ActionResult(true, "Đã gọi " + def.displayName() + suffix + ".");
     }
@@ -229,6 +254,7 @@ public final class PetManager implements Listener {
             ap.entity.setCustomNameVisible(true);
         }
         persistQuietly();
+        awardPetBond(owner, 1.0);
         return new ActionResult(true, "Đã đổi tên pet thành '" + newName.trim() + "'.");
     }
 
@@ -244,6 +270,7 @@ public final class PetManager implements Listener {
         boolean ok = store.setVariant(owner.getUniqueId(), petId, variant);
         if (ok) {
             persistQuietly();
+            awardPetBond(owner, 1.0);
         }
         return new ActionResult(ok, ok ? "Đã đổi biến thể sang '" + variant + "'." : "Bạn chưa sở hữu pet " + petId + ".");
     }

@@ -81,6 +81,7 @@ public final class WardrobeManager implements Listener {
     private final Map<UUID, Player> activeOverlayPlayers = new ConcurrentHashMap<>();
     private final Map<UUID, Map<CosmeticDefinition.CosmeticSlot, Boolean>> hiddenInArena = new ConcurrentHashMap<>();
     private volatile List<String> arenaWorlds = List.of();
+    private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
 
     public WardrobeManager(
         Plugin plugin,
@@ -117,6 +118,10 @@ public final class WardrobeManager implements Listener {
 
     public void setArenaWorlds(List<String> patterns) {
         this.arenaWorlds = patterns == null ? List.of() : List.copyOf(patterns);
+    }
+
+    public void setStatsStore(dev.mythicassets.core.stats.PlayerStatsStore statsStore) {
+        this.statsStore = statsStore;
     }
 
     public PlayerWardrobeStore getStore() {
@@ -185,7 +190,7 @@ public final class WardrobeManager implements Listener {
         stopEmote(player, null);
 
         boolean bmPlayed = false;
-        if (def.betterModelAnimation() != null && betterModelHook != null && betterModelHook.isAvailable()) {
+        if (def.betterModelAnimation() != null && betterModelHook != null && betterModelHook.hasAnyBackendAvailable()) {
             bmPlayed = betterModelHook.playPlayerEmote(player, def.betterModelAnimation(), def.loop());
         }
         if (def.previewEffect() != null && effectManager != null && snap != null) {
@@ -203,6 +208,14 @@ public final class WardrobeManager implements Listener {
         activeEmotePlayers.put(uid, player);
         if (!preview && def.cooldownMs() > 0L) {
             emoteCooldownUntilMs.put(cdKey, now + def.cooldownMs());
+        }
+        if (!preview && statsStore != null) {
+            statsStore.incrementStat(uid, "emote_uses", 1.0);
+            try {
+                statsStore.save();
+            } catch (IOException ignored) {
+                // Keep in-memory increment even if persistence retries later.
+            }
         }
         String suffix = bmPlayed ? "" : " (BetterModel chưa có hoạt ảnh — giữ nguyên quyền mở khóa, phát hiệu ứng xem trước)";
         return new ActionResult(true, (preview ? "Đang xem thử emote " : "Đang phát emote ") + def.displayName() + suffix + ".");
@@ -334,7 +347,7 @@ public final class WardrobeManager implements Listener {
     }
 
     private void startLinkedEmote(Player actor, Player partner, EmoteDefinition def, AssetRegistrySnapshot snap, long now) {
-        if (def.betterModelAnimation() != null && betterModelHook != null && betterModelHook.isAvailable()) {
+        if (def.betterModelAnimation() != null && betterModelHook != null && betterModelHook.hasAnyBackendAvailable()) {
             betterModelHook.playPlayerEmote(actor, def.betterModelAnimation(), def.loop());
         }
         if (def.previewEffect() != null && effectManager != null && snap != null) {

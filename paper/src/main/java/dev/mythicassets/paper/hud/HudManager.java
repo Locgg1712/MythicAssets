@@ -45,6 +45,7 @@ public final class HudManager implements Listener {
     private final Map<UUID, Map<String, BossBar>> bossBars = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSentTick = new ConcurrentHashMap<>();
     private volatile Predicate<UUID> hudSuppressedCheck = id -> false;
+    private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
     private BukkitTask task;
     private long tickCounter = 0L;
 
@@ -59,6 +60,10 @@ public final class HudManager implements Listener {
         this.plugin = plugin;
         this.snapshotSupplier = snapshotSupplier;
         this.emojiSupplier = emojiSupplier;
+    }
+
+    public void setStatsStore(dev.mythicassets.core.stats.PlayerStatsStore statsStore) {
+        this.statsStore = statsStore;
     }
 
     public void setHudSuppressedCheck(Predicate<UUID> check) {
@@ -230,7 +235,38 @@ public final class HudManager implements Listener {
             .replace("{level}", String.valueOf(level))
             .replace("{build}", buildId);
 
+        result = resolveStatPlaceholders(player, result);
         return applyPlaceholderApiIfAvailable(player, result);
+    }
+
+    public String resolveStatPlaceholders(Player player, String input) {
+        if (input == null || statsStore == null || !input.contains("{stat:")) {
+            return input;
+        }
+        StringBuilder out = new StringBuilder(input.length());
+        int pos = 0;
+        while (pos < input.length()) {
+            int start = input.indexOf("{stat:", pos);
+            if (start < 0) {
+                out.append(input, pos, input.length());
+                break;
+            }
+            int end = input.indexOf('}', start + 6);
+            if (end < 0) {
+                out.append(input, pos, input.length());
+                break;
+            }
+            out.append(input, pos, start);
+            String key = input.substring(start + 6, end).trim();
+            try {
+                double value = statsStore.getStat(player.getUniqueId(), key);
+                out.append(dev.mythicassets.core.stats.PlayerStatsStore.formatStatValue(value));
+            } catch (IllegalArgumentException ignored) {
+                out.append("0");
+            }
+            pos = end + 1;
+        }
+        return out.toString();
     }
 
     private String applyPlaceholderApiIfAvailable(Player player, String input) {

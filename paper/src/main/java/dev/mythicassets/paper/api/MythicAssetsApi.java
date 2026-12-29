@@ -133,6 +133,25 @@ public interface MythicAssetsApi {
         return 0.0;
     }
 
+    default Collection<AssetId> listModelIds() {
+        return java.util.List.of();
+    }
+
+    default boolean isStandaloneModelEngineAvailable() {
+        return false;
+    }
+
+    default double getPlayerStat(java.util.UUID playerId, String key) {
+        return 0.0;
+    }
+
+    default void setPlayerStat(java.util.UUID playerId, String key, double value) {
+    }
+
+    default double incrementPlayerStat(java.util.UUID playerId, String key, double delta) {
+        return 0.0;
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

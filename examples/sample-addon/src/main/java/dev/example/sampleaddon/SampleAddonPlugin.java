@@ -63,6 +63,8 @@ public final class SampleAddonPlugin extends JavaPlugin implements Listener {
             + ", cosmetics=" + api.listCosmeticIds().size()
             + ", pets=" + api.listPetIds().size()
             + ", mounts=" + api.listMountIds().size()
+            + ", models=" + api.listModelIds().size()
+            + ", standaloneEngine=" + api.isStandaloneModelEngineAvailable()
             + ", tickP95Ms=" + api.getTickP95Ms()
             + ", betterModel=" + api.isBetterModelAvailable()
             + ", mythicMobs=" + api.isMythicMobsAvailable());
