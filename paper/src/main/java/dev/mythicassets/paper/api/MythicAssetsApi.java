@@ -77,6 +77,38 @@ public interface MythicAssetsApi {
      */
     String pixelSpace(int pixels);
 
+    default Collection<AssetId> listEffectIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listBossIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listEmoteIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listCosmeticIds() {
+        return java.util.List.of();
+    }
+
+    default boolean hasUnlockedEmote(java.util.UUID playerId, AssetId emoteId) {
+        return false;
+    }
+
+    default boolean hasUnlockedCosmetic(java.util.UUID playerId, AssetId cosmeticId) {
+        return false;
+    }
+
+    default boolean isBetterModelAvailable() {
+        return false;
+    }
+
+    default boolean isMythicMobsAvailable() {
+        return false;
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

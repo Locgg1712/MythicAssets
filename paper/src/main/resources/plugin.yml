@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|playsound|repair|status|import|migrate>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|boss|emote|wardrobe|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
@@ -71,4 +71,13 @@ permissions:
     default: op
   mythicassets.effect:
     description: Allows previewing, stopping, and changing quality mode for custom effects with /ma effect
+    default: true
+  mythicassets.boss:
+    description: Allows inspecting, checking readiness, previewing telegraphs, and cancelling boss encounters
+    default: op
+  mythicassets.emote:
+    description: Allows listing, previewing, playing, and stopping unlocked emotes with /ma emote
+    default: true
+  mythicassets.wardrobe:
+    description: Allows viewing, previewing, equipping, and unequipping unlocked cosmetics with /ma wardrobe
     default: true

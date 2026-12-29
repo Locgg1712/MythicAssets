@@ -95,3 +95,11 @@ migration:
   chunk-budget-ms: 15
   # Optional explicit ItemsAdder ID -> MythicAssets ID aliases used during /ma migrate itemsadder.
   aliases: {}
+
+bosses:
+  # Default cooldown (seconds) between ritual summons at the same altar when not overridden in pack.yml.
+  default-ritual-cooldown-seconds: 10
+
+wardrobe:
+  # World names or wildcards where arena-hidden cosmetics and combat-restricted emotes are temporarily suppressed.
+  arena-worlds: []

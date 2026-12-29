@@ -1,0 +1,7 @@
+name: MythicAssetsSampleAddon
+version: '0.1.0'
+main: dev.example.sampleaddon.SampleAddonPlugin
+api-version: '1.21'
+depend:
+  - MythicAssets
+description: Minimal example plugin consuming MythicAssetsApi via Bukkit ServicesManager.

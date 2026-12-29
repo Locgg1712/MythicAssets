@@ -4,17 +4,20 @@ import dev.mythicassets.core.MinecraftPackFormats;
 import dev.mythicassets.core.MythicAssetsCore;
 import dev.mythicassets.core.PackFormatConfig;
 import dev.mythicassets.core.block.BlockLootCalculator;
+import dev.mythicassets.core.boss.RewardLedger;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.loader.MaterialCatalog;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.ItemDefinition;
 import dev.mythicassets.core.storage.BuildStore;
+import dev.mythicassets.core.wardrobe.PlayerWardrobeStore;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.core.zip.ZipSafetyLimits;
 import dev.mythicassets.paper.api.MythicAssetsApi;
 import dev.mythicassets.paper.api.MythicAssetsRegistryReloadEvent;
 import dev.mythicassets.paper.behavior.ItemBehaviorListener;
+import dev.mythicassets.paper.boss.BossEncounterManager;
 import dev.mythicassets.paper.bridge.ItemsAdderBridge;
 import dev.mythicassets.paper.command.MaCommand;
 import dev.mythicassets.paper.compat.PaperRuntimeCompat;
@@ -25,6 +28,7 @@ import dev.mythicassets.paper.delivery.PackLockService;
 import dev.mythicassets.paper.delivery.RateLimiter;
 import dev.mythicassets.paper.effect.EffectManager;
 import dev.mythicassets.paper.gui.AssetBrowserGui;
+import dev.mythicassets.paper.hook.BetterModelHook;
 import dev.mythicassets.paper.hook.HookLoader;
 import dev.mythicassets.paper.hook.MythicMobsHook;
 import dev.mythicassets.paper.hook.ProtectionService;
@@ -36,6 +40,7 @@ import dev.mythicassets.paper.item.PaperItemFactory;
 import dev.mythicassets.paper.migration.ItemsAdderRuntimeMigrator;
 import dev.mythicassets.paper.recipe.RecipeChoiceCompat;
 import dev.mythicassets.paper.recipe.RecipeManager;
+import dev.mythicassets.paper.wardrobe.WardrobeManager;
 import dev.mythicassets.paper.world.CustomBlockManager;
 import dev.mythicassets.paper.world.ExtendedLootListener;
 import dev.mythicassets.paper.world.FurnitureManager;
@@ -80,6 +85,11 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private ExtendedEmojiListener extendedEmojiListener;
     private ProtectionService protectionService;
     private MythicMobsHook mythicMobsHook;
+    private BetterModelHook betterModelHook;
+    private RewardLedger rewardLedger;
+    private PlayerWardrobeStore wardrobeStore;
+    private WardrobeManager wardrobeManager;
+    private BossEncounterManager bossEncounterManager;
     private CustomBlockManager customBlockManager;
     private ExtendedLootListener extendedLootListener;
     private FurnitureManager furnitureManager;
@@ -113,17 +123,53 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         applyItemUpdaterConfig();
         this.itemsAdderBridge = new ItemsAdderBridge();
         this.mythicMobsHook = new MythicMobsHook();
+        this.betterModelHook = new BetterModelHook();
+
+        this.rewardLedger = new RewardLedger(root.resolve("data").resolve("boss-rewards.json"));
+        this.wardrobeStore = new PlayerWardrobeStore(root.resolve("data").resolve("wardrobe.json"));
+        try {
+            rewardLedger.load();
+        } catch (IOException ex) {
+            getLogger().warning("[RewardLedger] Không thể nạp boss-rewards.json: " + ex.getMessage());
+        }
+        try {
+            wardrobeStore.load();
+        } catch (IOException ex) {
+            getLogger().warning("[WardrobeStore] Không thể nạp wardrobe.json: " + ex.getMessage());
+        }
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
         this.effectManager = new EffectManager(this, this::getEmojiReplacer);
+        this.wardrobeManager = new WardrobeManager(
+            this, itemFactory, effectManager, betterModelHook, wardrobeStore,
+            this::getActiveSnapshot, this::getEmojiReplacer
+        );
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
         this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
         this.extendedLootListener = new ExtendedLootListener(this, itemFactory, customBlockManager, mythicMobsHook, this::getActiveSnapshot, this::getEmojiReplacer);
         applyBlockToolConfig();
+        this.bossEncounterManager = new BossEncounterManager(
+            this, itemFactory, customBlockManager, effectManager, betterModelHook, mythicMobsHook,
+            rewardLedger, this::getActiveSnapshot, this::getEmojiReplacer,
+            grant -> {
+                for (String emoteId : grant.unlockedEmotes()) {
+                    wardrobeManager.unlockEmote(grant.playerId(), emoteId, "boss:" + grant.boss().id());
+                }
+                for (String cosId : grant.unlockedCosmetics()) {
+                    wardrobeManager.unlockCosmetic(grant.playerId(), cosId, "boss:" + grant.boss().id());
+                }
+                Player p = Bukkit.getPlayer(grant.playerId());
+                if (p != null) {
+                    p.sendMessage("[MythicAssets] Đã mở khóa phần thưởng từ " + grant.boss().displayName()
+                        + " (emotes=" + grant.unlockedEmotes() + ", cosmetics=" + grant.unlockedCosmetics() + ").");
+                }
+            }
+        );
+        applyBossAndWardrobeConfig();
         this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
         this.runtimeMigrator = new ItemsAdderRuntimeMigrator(itemFactory, itemsAdderBridge, customBlockManager, furnitureManager, this::getEmojiReplacer);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
@@ -155,6 +201,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(recipeManager, this);
         pm.registerEvents(itemAutoUpdater, this);
         pm.registerEvents(effectManager, this);
+        pm.registerEvents(wardrobeManager, this);
+        pm.registerEvents(bossEncounterManager, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, effectManager), this);
         pm.registerEvents(customBlockManager, this);
         pm.registerEvents(extendedLootListener, this);
@@ -198,6 +246,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             + ", recipeChoice=" + RecipeChoiceCompat.activeModeName()
             + ", protectionHooks=" + protectionService.activeHookNames()
             + ", mythicMobsHook=" + mythicMobsHook.isAvailable()
+            + ", betterModelHook=" + betterModelHook.isAvailable()
             + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", key=" + itemIdKey.asString()
             + ", activeBuild=" + (activeBuildId == null ? "none" : activeBuildId)
@@ -208,6 +257,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     public void onDisable() {
         // Invalidate epoch so in-flight async builds never apply after disable (P04)
         lifecycleEpoch.incrementAndGet();
+        if (bossEncounterManager != null) {
+            bossEncounterManager.cancelAll();
+        }
+        if (wardrobeManager != null) {
+            wardrobeManager.shutdown();
+        }
         if (hudManager != null) {
             hudManager.stop();
         }
@@ -240,6 +295,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         applyItemUpdaterConfig();
         applyEmojiConfig();
         applyBlockToolConfig();
+        applyBossAndWardrobeConfig();
         reloadProtectionService();
 
         boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
@@ -401,6 +457,15 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             }
         }
         return java.util.Collections.unmodifiableMap(aliases);
+    }
+
+    private void applyBossAndWardrobeConfig() {
+        if (bossEncounterManager != null) {
+            bossEncounterManager.setDefaultCooldownSeconds(getConfig().getLong("bosses.default-ritual-cooldown-seconds", 10L));
+        }
+        if (wardrobeManager != null) {
+            wardrobeManager.setArenaWorlds(getConfig().getStringList("wardrobe.arena-worlds"));
+        }
     }
 
     public void activateBuildOnMainThread(BuildStore.StoredBuild build) {
@@ -575,6 +640,46 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return dev.mythicassets.core.emoji.SpaceFont.shift(pixels);
     }
 
+    @Override
+    public Collection<AssetId> listEffectIds() {
+        return activeSnapshot.effects().values().stream().map(dev.mythicassets.core.model.EffectDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listBossIds() {
+        return activeSnapshot.bosses().values().stream().map(dev.mythicassets.core.model.BossDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listEmoteIds() {
+        return activeSnapshot.emotes().values().stream().map(dev.mythicassets.core.model.EmoteDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listCosmeticIds() {
+        return activeSnapshot.cosmetics().values().stream().map(dev.mythicassets.core.model.CosmeticDefinition::id).toList();
+    }
+
+    @Override
+    public boolean hasUnlockedEmote(java.util.UUID playerId, AssetId emoteId) {
+        return wardrobeStore != null && emoteId != null && wardrobeStore.hasEmote(playerId, emoteId.asString());
+    }
+
+    @Override
+    public boolean hasUnlockedCosmetic(java.util.UUID playerId, AssetId cosmeticId) {
+        return wardrobeStore != null && cosmeticId != null && wardrobeStore.hasCosmetic(playerId, cosmeticId.asString());
+    }
+
+    @Override
+    public boolean isBetterModelAvailable() {
+        return betterModelHook != null && betterModelHook.isAvailable();
+    }
+
+    @Override
+    public boolean isMythicMobsAvailable() {
+        return mythicMobsHook != null && mythicMobsHook.isAvailable();
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -607,6 +712,18 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public MythicMobsHook getMythicMobsHook() {
         return mythicMobsHook;
+    }
+
+    public BetterModelHook getBetterModelHook() {
+        return betterModelHook;
+    }
+
+    public BossEncounterManager getBossEncounterManager() {
+        return bossEncounterManager;
+    }
+
+    public WardrobeManager getWardrobeManager() {
+        return wardrobeManager;
     }
 
     public CustomBlockManager getCustomBlockManager() {
