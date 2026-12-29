@@ -215,4 +215,123 @@ class CompanionsAndAuthorToolsCoreTest {
         assertTrue(pet.supportsVariant("DARK"));
         assertFalse(pet.supportsVariant("white"));
     }
+
+    @Test
+    void edgeCasesForCompanionsAndUpgradeReadinessAreHandled(@TempDir Path tempDir) throws IOException {
+        // PetCollectionStore edge cases: missing/blank files, null guards, invalid mode, unowned mutations
+        Path missingPets = tempDir.resolve("missing-pets.json");
+        PetCollectionStore petStore = new PetCollectionStore(missingPets);
+        petStore.load();
+        Files.writeString(missingPets, "   ");
+        petStore.load();
+        assertEquals(PetCollectionStore.PlayerPetState.EMPTY, petStore.getState(null));
+        UUID unknown = UUID.randomUUID();
+        assertEquals(PetCollectionStore.PlayerPetState.EMPTY, petStore.getState(unknown));
+        assertFalse(petStore.hasPet(null, "p"));
+        assertFalse(petStore.hasPet(unknown, null));
+        assertFalse(petStore.renamePet(null, "p", "n"));
+        assertFalse(petStore.renamePet(unknown, null, "n"));
+        assertFalse(petStore.renamePet(unknown, "p", "n"));
+        assertFalse(petStore.setVariant(null, "p", "v"));
+        assertFalse(petStore.setVariant(unknown, null, "v"));
+        assertFalse(petStore.setVariant(unknown, "p", "v"));
+        petStore.setActivePet(unknown, "   ");
+        petStore.setMode(unknown, null);
+        assertEquals(PetCollectionStore.PetMode.FOLLOW, petStore.getState(unknown).mode());
+        petStore.save(); // writes valid JSON
+        Path badModePets = tempDir.resolve("bad-mode-pets.json");
+        Files.writeString(badModePets, "{\"" + unknown + "\":{\"ownedPets\":{\"a:b\":{\"petId\":\"a:b\",\"customName\":\"  \",\"variant\":\"  \"}},\"activePetId\":\"  \",\"mode\":\"INVALID_MODE\"}}");
+        PetCollectionStore badModeStore = new PetCollectionStore(badModePets);
+        badModeStore.load();
+        assertEquals(PetCollectionStore.PetMode.FOLLOW, badModeStore.getState(unknown).mode());
+        assertFalse(badModeStore.findMissingAfterUpgrade(null).missingPets().isEmpty());
+        assertEquals(null, badModeStore.getState(unknown).activePetId());
+        assertEquals("default", badModeStore.getState(unknown).ownedPets().get("a:b").variant());
+        assertEquals(null, badModeStore.getState(unknown).ownedPets().get("a:b").customName());
+
+        // MountOwnershipStore edge cases
+        Path missingMounts = tempDir.resolve("missing-mounts.json");
+        MountOwnershipStore mountStore = new MountOwnershipStore(missingMounts);
+        mountStore.load();
+        Files.writeString(missingMounts, "  ");
+        mountStore.load();
+        assertEquals(MountOwnershipStore.PlayerMountState.EMPTY, mountStore.getState(null));
+        assertEquals(MountOwnershipStore.PlayerMountState.EMPTY, mountStore.getState(unknown));
+        assertFalse(mountStore.hasMount(null, "m"));
+        assertFalse(mountStore.hasMount(unknown, null));
+        mountStore.recordLastSafePosition(unknown, null);
+        mountStore.setLastActiveMount(unknown, "  ");
+        assertEquals(null, mountStore.getState(unknown).lastActiveMountId());
+        assertEquals("world", new MountOwnershipStore.SafePosition("  ", 0, 64, 0, 0, 0).worldName());
+        assertTrue(mountStore.unlockMount(unknown, "demo:wolf"));
+        assertFalse(mountStore.unlockMount(unknown, "demo:wolf"));
+
+        // SafeDismountPlanner edge cases
+        assertFalse(SafeDismountPlanner.hasSpawnClearance(0, 64, 0, 2.0, null));
+        assertTrue(SafeDismountPlanner.findSafeDismount(0, 64, 0, 2, null).isEmpty());
+        SafeDismountPlanner.BlockOccupancy airOnly = new SafeDismountPlanner.BlockOccupancy() {
+            @Override public boolean isSolid(int x, int y, int z) { return false; }
+            @Override public boolean isHazardous(int x, int y, int z) { return false; }
+        };
+        assertFalse(SafeDismountPlanner.hasSpawnClearance(0, 64, 0, Double.NaN, airOnly));
+        assertTrue(SafeDismountPlanner.findSafeDismount(0, 64, 0, 2, airOnly).isEmpty());
+        SafeDismountPlanner.BlockOccupancy safeFlat = new SafeDismountPlanner.BlockOccupancy() {
+            @Override public boolean isSolid(int x, int y, int z) { return y <= 63; }
+            @Override public boolean isHazardous(int x, int y, int z) { return false; }
+        };
+        assertTrue(SafeDismountPlanner.hasSpawnClearance(0, 64, 0, Double.POSITIVE_INFINITY, safeFlat));
+        assertEquals(new SafeDismountPlanner.BlockPos(0, 64, 0),
+            SafeDismountPlanner.findSafeDismount(0, 64, 0, -1, safeFlat).orElseThrow());
+        SafeDismountPlanner.BlockOccupancy headHazard = new SafeDismountPlanner.BlockOccupancy() {
+            @Override public boolean isSolid(int x, int y, int z) { return y <= 63; }
+            @Override public boolean isHazardous(int x, int y, int z) { return y == 65; }
+        };
+        assertFalse(SafeDismountPlanner.hasSpawnClearance(0, 64, 0, 2.0, headHazard));
+        assertTrue(SafeDismountPlanner.findSafeDismount(0, 64, 0, 1, headHazard).isEmpty());
+
+        // UpgradeReadinessAnalyzer edge cases: null args + modified model/effects/pets + clean empty sections
+        var emptyReport = UpgradeReadinessAnalyzer.analyze(null, null, null, null);
+        assertFalse(emptyReport.hasBlockers());
+        assertTrue(emptyReport.formatSummary().contains("(none)"));
+        assertTrue(emptyReport.formatSummary().contains("(không có)"));
+
+        var diffWithChanges = new BuildDiffCalculator.BuildDiff(
+            "b1", "b2",
+            List.of("demo:new_item"),
+            List.of(),
+            List.of(new BuildDiffCalculator.ItemChange("demo:sword", List.of("model"), false)),
+            Map.of(
+                "effects", new BuildDiffCalculator.SectionDiff(List.of("demo:fx_a"), List.of(), List.of("demo:fx_b")),
+                "pets", new BuildDiffCalculator.SectionDiff(List.of(), List.of(), List.of("demo:raven")),
+                "mounts", new BuildDiffCalculator.SectionDiff(List.of(), List.of(), List.of())
+            ),
+            List.of(),
+            List.of(),
+            List.of(),
+            0L,
+            List.of()
+        );
+        var bossNoAttack = new dev.mythicassets.core.model.BossDefinition(
+            AssetId.parse("demo:boss"), "Boss", "boss_model", null, "ZOMBIE",
+            false, false, null, List.of(), List.of(), null, "pack.yml"
+        );
+        AssetRegistrySnapshot snapWithBoss = new AssetRegistrySnapshot(
+            null, Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of("demo:boss", bossNoAttack),
+            Map.of(), Map.of(), Map.of(), Map.of()
+        );
+        var detailed = UpgradeReadinessAnalyzer.analyze(diffWithChanges, snapWithBoss, new PlayerWardrobeStore(null), new PetCollectionStore(null));
+        assertTrue(detailed.hasBlockers());
+        assertTrue(detailed.ready().stream().anyMatch(s -> s.contains("item mới")));
+        assertTrue(detailed.ready().stream().anyMatch(s -> s.contains("giữ nguyên ID")));
+        assertTrue(detailed.ready().stream().anyMatch(s -> s.contains("effect")));
+        assertTrue(detailed.needsPreview().stream().anyMatch(s -> s.contains("model/texture")));
+        assertTrue(detailed.needsPreview().stream().anyMatch(s -> s.contains("pet thay đổi")));
+        assertTrue(detailed.blocking().stream().anyMatch(s -> s.contains("fallback mob")));
+
+        // PackScaffolder null/blank checks
+        assertFalse(PackScaffolder.scaffold(tempDir, "   ", PackScaffolder.TemplateType.EFFECT).created());
+        assertFalse(PackScaffolder.scaffold(null, "demo", PackScaffolder.TemplateType.EFFECT).created());
+    }
 }
