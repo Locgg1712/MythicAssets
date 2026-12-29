@@ -29,6 +29,8 @@ public final class AssetRegistrySnapshot {
     private final Map<String, BossDefinition> bosses;
     private final Map<String, EmoteDefinition> emotes;
     private final Map<String, CosmeticDefinition> cosmetics;
+    private final Map<String, PetDefinition> pets;
+    private final Map<String, MountDefinition> mounts;
 
     public AssetRegistrySnapshot(
         BuildManifest manifest,
@@ -43,7 +45,7 @@ public final class AssetRegistrySnapshot {
         Map<String, String> fontGlyphs
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -60,7 +62,7 @@ public final class AssetRegistrySnapshot {
         Map<String, LootTableDefinition> loots
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, Map.of(), Map.of(), Map.of(), Map.of());
+            loots, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -78,7 +80,7 @@ public final class AssetRegistrySnapshot {
         Map<String, EffectDefinition> effects
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, effects, Map.of(), Map.of(), Map.of());
+            loots, effects, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -98,6 +100,29 @@ public final class AssetRegistrySnapshot {
         Map<String, EmoteDefinition> emotes,
         Map<String, CosmeticDefinition> cosmetics
     ) {
+        this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
+            loots, effects, bosses, emotes, cosmetics, Map.of(), Map.of());
+    }
+
+    public AssetRegistrySnapshot(
+        BuildManifest manifest,
+        Map<String, ItemDefinition> items,
+        Map<String, FontImageDefinition> fontImages,
+        Map<String, HudDefinition> huds,
+        Map<String, SoundDefinition> sounds,
+        Map<String, EquipmentDefinition> equipment,
+        Map<String, CustomBlockDefinition> blocks,
+        Map<String, FurnitureDefinition> furniture,
+        Map<String, RecipeDefinition> recipes,
+        Map<String, String> fontGlyphs,
+        Map<String, LootTableDefinition> loots,
+        Map<String, EffectDefinition> effects,
+        Map<String, BossDefinition> bosses,
+        Map<String, EmoteDefinition> emotes,
+        Map<String, CosmeticDefinition> cosmetics,
+        Map<String, PetDefinition> pets,
+        Map<String, MountDefinition> mounts
+    ) {
         this.manifest = manifest;
         this.items = copyMap(items);
         this.fontImages = copyMap(fontImages);
@@ -113,6 +138,8 @@ public final class AssetRegistrySnapshot {
         this.bosses = copyMap(bosses);
         this.emotes = copyMap(emotes);
         this.cosmetics = copyMap(cosmetics);
+        this.pets = copyMap(pets);
+        this.mounts = copyMap(mounts);
     }
 
     public static AssetRegistrySnapshot empty() {
@@ -121,7 +148,8 @@ public final class AssetRegistrySnapshot {
             Map.of(), Map.of(), Map.of(), Map.of(),
             Map.of(), Map.of(), Map.of(), Map.of(),
             Map.of(), Map.of(), Map.of(),
-            Map.of(), Map.of(), Map.of()
+            Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of()
         );
     }
 
@@ -185,6 +213,14 @@ public final class AssetRegistrySnapshot {
         return cosmetics;
     }
 
+    public Map<String, PetDefinition> pets() {
+        return pets;
+    }
+
+    public Map<String, MountDefinition> mounts() {
+        return mounts;
+    }
+
     public ItemDefinition findItem(AssetId id) {
         return items.get(id.asString());
     }
@@ -226,7 +262,7 @@ public final class AssetRegistrySnapshot {
         String[] mapFields = {
             "items", "fontImages", "huds", "sounds", "equipment",
             "blocks", "furniture", "recipes", "fontGlyphs", "loots", "effects",
-            "bosses", "emotes", "cosmetics"
+            "bosses", "emotes", "cosmetics", "pets", "mounts"
         };
         boolean hasKnownField = obj.has("manifest");
         if (obj.has("manifest") && !obj.get("manifest").isJsonNull() && !obj.get("manifest").isJsonObject()) {
@@ -263,7 +299,9 @@ public final class AssetRegistrySnapshot {
             raw.effects,
             raw.bosses,
             raw.emotes,
-            raw.cosmetics
+            raw.cosmetics,
+            raw.pets,
+            raw.mounts
         );
     }
 

@@ -27,8 +27,10 @@ import dev.mythicassets.core.model.FurnitureDefinition;
 import dev.mythicassets.core.model.HudDefinition;
 import dev.mythicassets.core.model.ItemDefinition;
 import dev.mythicassets.core.model.LootTableDefinition;
+import dev.mythicassets.core.model.MountDefinition;
 import dev.mythicassets.core.model.PackDefinition;
 import dev.mythicassets.core.model.PackOverlaySpec;
+import dev.mythicassets.core.model.PetDefinition;
 import dev.mythicassets.core.model.RecipeDefinition;
 import dev.mythicassets.core.model.SoundDefinition;
 import dev.mythicassets.core.model.ValidationIssue;
@@ -141,6 +143,8 @@ public final class DeterministicPackBuilder {
         Map<String, BossDefinition> allBosses = new TreeMap<>();
         Map<String, EmoteDefinition> allEmotes = new TreeMap<>();
         Map<String, CosmeticDefinition> allCosmetics = new TreeMap<>();
+        Map<String, PetDefinition> allPets = new TreeMap<>();
+        Map<String, MountDefinition> allMounts = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
@@ -324,6 +328,12 @@ public final class DeterministicPackBuilder {
             for (CosmeticDefinition cos : pack.cosmetics().values()) {
                 allCosmetics.put(cos.id().asString(), cos);
             }
+            for (PetDefinition pet : pack.pets().values()) {
+                allPets.put(pet.id().asString(), pet);
+            }
+            for (MountDefinition mount : pack.mounts().values()) {
+                allMounts.put(mount.id().asString(), mount);
+            }
             for (PackOverlaySpec ov : pack.overlays()) {
                 allOverlays.add(ov);
                 Path ovDir = PackLoader.resolveSafe(packDir, "overlays/" + ov.directory());
@@ -353,7 +363,7 @@ public final class DeterministicPackBuilder {
                 validateBehaviorEffectRef(item, i, "miss_effect", b.missEffect(), allEffects, issues);
             }
         }
-        validateBossEmoteCosmeticRefs(allBosses, allEmotes, allCosmetics, allItems, allBlocks, allEffects, issues);
+        validateBossEmoteCosmeticRefs(allBosses, allEmotes, allCosmetics, allPets, allMounts, allItems, allBlocks, allEffects, issues);
 
         int minFormat = formatConfig.resolvedMinFormat().orElse(DEFAULT_FALLBACK_MIN_FORMAT);
         int maxFormat = Math.max(minFormat, formatConfig.resolvedMaxFormat().orElse(DEFAULT_FALLBACK_MAX_FORMAT));
@@ -486,7 +496,9 @@ public final class DeterministicPackBuilder {
             allEffects,
             allBosses,
             allEmotes,
-            allCosmetics
+            allCosmetics,
+            allPets,
+            allMounts
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }
@@ -513,6 +525,8 @@ public final class DeterministicPackBuilder {
         Map<String, BossDefinition> allBosses,
         Map<String, EmoteDefinition> allEmotes,
         Map<String, CosmeticDefinition> allCosmetics,
+        Map<String, PetDefinition> allPets,
+        Map<String, MountDefinition> allMounts,
         Map<String, ItemDefinition> allItems,
         Map<String, CustomBlockDefinition> allBlocks,
         Map<String, EffectDefinition> allEffects,
@@ -582,6 +596,16 @@ public final class DeterministicPackBuilder {
                     "cosmetics." + cos.id().path() + ".item",
                     "Cosmetic " + cos.id() + " tham chiếu item không tồn tại: " + cos.itemId()));
             }
+        }
+        for (PetDefinition pet : allPets.values()) {
+            validateEffectRef(ErrorCodes.E_PET_INVALID, pet.sourceFile(),
+                "pets." + pet.id().path() + ".summon_effect",
+                pet.id().namespace(), pet.summonEffect(), allEffects, issues);
+        }
+        for (MountDefinition mount : allMounts.values()) {
+            validateEffectRef(ErrorCodes.E_MOUNT_INVALID, mount.sourceFile(),
+                "mounts." + mount.id().path() + ".summon_effect",
+                mount.id().namespace(), mount.summonEffect(), allEffects, issues);
         }
     }
 

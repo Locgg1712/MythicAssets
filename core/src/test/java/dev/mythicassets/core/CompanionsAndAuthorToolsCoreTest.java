@@ -1,0 +1,218 @@
+package dev.mythicassets.core;
+
+import dev.mythicassets.core.author.PackScaffolder;
+import dev.mythicassets.core.author.UpgradeReadinessAnalyzer;
+import dev.mythicassets.core.companion.MountOwnershipStore;
+import dev.mythicassets.core.companion.PetCollectionStore;
+import dev.mythicassets.core.companion.SafeDismountPlanner;
+import dev.mythicassets.core.loader.DefaultMaterialCatalog;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.AssetRegistrySnapshot;
+import dev.mythicassets.core.model.CosmeticDefinition;
+import dev.mythicassets.core.model.ErrorCodes;
+import dev.mythicassets.core.model.MountDefinition;
+import dev.mythicassets.core.model.PetDefinition;
+import dev.mythicassets.core.storage.BuildDiffCalculator;
+import dev.mythicassets.core.storage.BuildStore;
+import dev.mythicassets.core.wardrobe.PlayerWardrobeStore;
+import dev.mythicassets.core.zip.DeterministicPackBuilder;
+import dev.mythicassets.core.zip.ZipSafetyLimits;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("contract")
+class CompanionsAndAuthorToolsCoreTest {
+
+    @Test
+    void wardrobeLoadoutsAndIdRemappingPersistCorrectly(@TempDir Path tempDir) throws IOException {
+        Path file = tempDir.resolve("wardrobe.json");
+        PlayerWardrobeStore store = new PlayerWardrobeStore(file);
+        UUID player = UUID.randomUUID();
+
+        store.unlockEmote(player, "shadow:bow", "boss");
+        store.unlockCosmetic(player, "shadow:crown", "boss");
+        store.unlockCosmetic(player, "shadow:cape", "event");
+        store.equipCosmetic(player, CosmeticDefinition.CosmeticSlot.HEAD, "shadow:crown");
+        store.equipCosmetic(player, CosmeticDefinition.CosmeticSlot.BACK, "shadow:cape");
+        store.setFavoriteEmote(player, "shadow:bow");
+
+        var saved = store.saveLoadout(player, "lobby_set", "lobby");
+        assertEquals("lobby_set", saved.name());
+        assertEquals("lobby", saved.context());
+        assertEquals("shadow:crown", saved.equippedCosmetics().get(CosmeticDefinition.CosmeticSlot.HEAD));
+
+        // Unequip and apply loadout back
+        store.unequipSlot(player, CosmeticDefinition.CosmeticSlot.HEAD);
+        assertTrue(store.applyLoadout(player, "lobby_set").isPresent());
+        assertEquals("shadow:crown", store.getProfile(player).equippedCosmetics().get(CosmeticDefinition.CosmeticSlot.HEAD));
+
+        // Remap cosmetic & emote IDs across unlocks, equipped, favorite, and loadouts
+        assertEquals(1, store.remapCosmeticId("shadow:crown", "ice:crown"));
+        assertEquals(1, store.remapEmoteId("shadow:bow", "ice:bow"));
+        assertEquals(0, store.remapCosmeticId("ice:crown", "ice:crown"));
+        store.save();
+
+        PlayerWardrobeStore reloaded = new PlayerWardrobeStore(file);
+        reloaded.load();
+        var profile = reloaded.getProfile(player);
+        assertTrue(profile.unlockedCosmetics().contains("ice:crown"));
+        assertFalse(profile.unlockedCosmetics().contains("shadow:crown"));
+        assertEquals("ice:crown", profile.equippedCosmetics().get(CosmeticDefinition.CosmeticSlot.HEAD));
+        assertEquals("ice:bow", profile.favoriteEmote());
+        assertEquals("ice:crown", reloaded.getLoadout(player, "lobby_set").orElseThrow().equippedCosmetics().get(CosmeticDefinition.CosmeticSlot.HEAD));
+        assertEquals("ice:bow", reloaded.getLoadout(player, "lobby_set").orElseThrow().favoriteEmote());
+        assertTrue(reloaded.deleteLoadout(player, "lobby_set"));
+        assertFalse(reloaded.deleteLoadout(player, "lobby_set"));
+    }
+
+    @Test
+    void petAndMountStoresPersistAndSafeDismountAvoidsHazards(@TempDir Path tempDir) throws IOException {
+        Path petFile = tempDir.resolve("pets.json");
+        PetCollectionStore petStore = new PetCollectionStore(petFile);
+        UUID p = UUID.randomUUID();
+        assertTrue(petStore.unlockPet(p, "shadow:void_raven", "obsidian"));
+        assertFalse(petStore.unlockPet(p, "shadow:void_raven", "amethyst"));
+        assertTrue(petStore.renamePet(p, "shadow:void_raven", "Corvus"));
+        assertTrue(petStore.setVariant(p, "shadow:void_raven", "amethyst"));
+        petStore.setActivePet(p, "shadow:void_raven");
+        petStore.setMode(p, PetCollectionStore.PetMode.SHOULDER);
+        petStore.save();
+
+        PetCollectionStore petReloaded = new PetCollectionStore(petFile);
+        petReloaded.load();
+        var st = petReloaded.getState(p);
+        assertEquals("shadow:void_raven", st.activePetId());
+        assertEquals(PetCollectionStore.PetMode.SHOULDER, st.mode());
+        assertEquals("Corvus", st.ownedPets().get("shadow:void_raven").customName());
+        assertEquals("amethyst", st.ownedPets().get("shadow:void_raven").variant());
+        assertTrue(petReloaded.findMissingAfterUpgrade(AssetRegistrySnapshot.empty()).hasMissing());
+
+        Path mountFile = tempDir.resolve("mounts.json");
+        MountOwnershipStore mountStore = new MountOwnershipStore(mountFile);
+        assertTrue(mountStore.unlockMount(p, "shadow:duskfang"));
+        assertTrue(mountStore.hasMount(p, "SHADOW:DUSKFANG"));
+        mountStore.setLastActiveMount(p, "shadow:duskfang");
+        mountStore.recordLastSafePosition(p, new MountOwnershipStore.SafePosition("world", 10.5, 64.0, -5.5, 90f, 0f));
+        mountStore.save();
+
+        MountOwnershipStore mountReloaded = new MountOwnershipStore(mountFile);
+        mountReloaded.load();
+        assertEquals("shadow:duskfang", mountReloaded.getState(p).lastActiveMountId());
+        assertEquals(10.5, mountReloaded.getState(p).lastSafePosition().x());
+
+        // SafeDismountPlanner: origin (0,64,0) is lava floor, (1,64,0) has solid safe floor and headroom
+        SafeDismountPlanner.BlockOccupancy world = new SafeDismountPlanner.BlockOccupancy() {
+            @Override public boolean isSolid(int x, int y, int z) { return y <= 63 || (x == -1 && y == 64 && z == 0); }
+            @Override public boolean isHazardous(int x, int y, int z) { return x == 0 && z == 0 && y == 63; }
+        };
+        assertFalse(SafeDismountPlanner.hasSpawnClearance(0, 64, 0, 2.0, world));
+        assertTrue(SafeDismountPlanner.hasSpawnClearance(1, 64, 0, 2.0, world));
+        assertFalse(SafeDismountPlanner.hasSpawnClearance(-1, 64, 0, 2.0, world));
+        var spot = SafeDismountPlanner.findSafeDismount(0, 64, 0, 2, world);
+        assertTrue(spot.isPresent());
+        assertFalse(spot.get().x() == 0 && spot.get().z() == 0);
+        assertTrue(SafeDismountPlanner.exceedsHeightLimit(205.0, 200));
+        assertFalse(SafeDismountPlanner.exceedsHeightLimit(180.0, 200));
+        assertFalse(SafeDismountPlanner.exceedsHeightLimit(500.0, 0));
+    }
+
+    @Test
+    void packScaffolderBuildsAllFourTemplatesCleanly(@TempDir Path tempDir) {
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+        for (PackScaffolder.TemplateType type : PackScaffolder.TemplateType.values()) {
+            Path packsRoot = tempDir.resolve("packs-" + type.name().toLowerCase());
+            String name = "demo_" + type.name().toLowerCase();
+            var res = PackScaffolder.scaffold(packsRoot, name, type);
+            assertTrue(res.created(), res.message());
+            // Reject duplicate overwrite
+            assertFalse(PackScaffolder.scaffold(packsRoot, name, type).created());
+            // Every generated starter pack must build cleanly
+            var buildRes = builder.build(packsRoot, tempDir.resolve("imports-" + type.name()), "b1");
+            assertTrue(buildRes.success(), () -> type + " failed: " + buildRes.validation().formatReport());
+        }
+        assertFalse(PackScaffolder.scaffold(tempDir, "BAD NAME!", PackScaffolder.TemplateType.EFFECT).created());
+    }
+
+    @Test
+    void builderValidatesPetsMountsAndUpgradeReadinessAnalyzerFlagsBlockers(@TempDir Path tempDir) throws IOException {
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+        Path badPacks = tempDir.resolve("bad-packs");
+        Path badDir = badPacks.resolve("bad");
+        Files.createDirectories(badDir);
+        Files.writeString(badDir.resolve("pack.yml"), """
+            schema: 1
+            namespace: bad
+            pets:
+              p1:
+                summon_effect: missing_fx
+            mounts:
+              m1:
+                summon_effect: missing_fx2
+            """);
+        var badRes = builder.build(badPacks, tempDir.resolve("imports"), "b-bad");
+        assertFalse(badRes.success());
+        assertTrue(badRes.validation().issues().stream().anyMatch(i -> ErrorCodes.E_PET_INVALID.equals(i.code())));
+        assertTrue(badRes.validation().issues().stream().anyMatch(i -> ErrorCodes.E_MOUNT_INVALID.equals(i.code())));
+
+        // UpgradeReadinessAnalyzer catches removed owned cosmetics/pets
+        Path goodPacks = tempDir.resolve("good-packs");
+        assertTrue(PackScaffolder.scaffold(goodPacks, "season1", PackScaffolder.TemplateType.COMPANION).created());
+        BuildStore store = new BuildStore(tempDir.resolve("builds"));
+        var b1 = store.saveStaged("b1", builder.build(goodPacks, tempDir.resolve("imports"), "b1"));
+
+        Path season2Packs = tempDir.resolve("good-packs-2");
+        assertTrue(PackScaffolder.scaffold(season2Packs, "season1", PackScaffolder.TemplateType.EFFECT).created());
+        var b2 = store.saveStaged("b2", builder.build(season2Packs, tempDir.resolve("imports"), "b2"));
+
+        var diff = BuildDiffCalculator.diff(b1, b2);
+        assertEquals(List.of("season1:sample_pet"), diff.sectionDiffs().get("pets").removed());
+        assertEquals(List.of("season1:sample_mount"), diff.sectionDiffs().get("mounts").removed());
+
+        PlayerWardrobeStore wStore = new PlayerWardrobeStore(null);
+        PetCollectionStore pStore = new PetCollectionStore(null);
+        UUID u = UUID.randomUUID();
+        wStore.unlockCosmetic(u, "old:missing_crown", "boss");
+        pStore.unlockPet(u, "season1:sample_pet", "obsidian");
+
+        var report = UpgradeReadinessAnalyzer.analyze(diff, b2.snapshot(), wStore, pStore);
+        assertTrue(report.hasBlockers());
+        assertFalse(report.ready().isEmpty());
+        assertFalse(report.unverified().isEmpty());
+        String text = report.formatSummary();
+        assertTrue(text.contains("Có thể áp dụng"));
+        assertTrue(text.contains("Đang chặn phát hành"));
+        assertTrue(text.contains("Chưa xác nhận"));
+
+        // JSON round-trip preserves pets & mounts
+        PetDefinition pet = new PetDefinition(AssetId.parse("demo:raven"), "Raven", "raven", "PARROT", List.of("dark"), true, 3, 16, null, null, "hint", List.of(), true, "pack.yml");
+        MountDefinition mount = new MountDefinition(AssetId.parse("demo:wolf"), "Wolf", "wolf", "WOLF", 0.34, 0.6, 1.0, 2.0, 200, null, null, "hint", List.of(), List.of(), false, "pack.yml");
+        AssetRegistrySnapshot snap = new AssetRegistrySnapshot(
+            null, Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(),
+            Map.of("demo:raven", pet), Map.of("demo:wolf", mount)
+        );
+        var rt = AssetRegistrySnapshot.fromJson(snap.toJson());
+        assertEquals(1, rt.pets().size());
+        assertEquals(1, rt.mounts().size());
+        assertTrue(pet.supportsVariant("DARK"));
+        assertFalse(pet.supportsVariant("white"));
+    }
+}

@@ -35,17 +35,45 @@ public final class PlayerWardrobeStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final Type MAP_TYPE = new TypeToken<Map<String, StoredProfile>>() {}.getType();
 
+    public record WardrobeLoadout(
+        String name,
+        String context,
+        Map<CosmeticDefinition.CosmeticSlot, String> equippedCosmetics,
+        String favoriteEmote
+    ) {
+        public WardrobeLoadout {
+            name = normalizeId(name);
+            context = (context == null || context.isBlank()) ? "default" : context.trim().toLowerCase(Locale.ROOT);
+            equippedCosmetics = (equippedCosmetics == null || equippedCosmetics.isEmpty())
+                ? Map.of()
+                : Collections.unmodifiableMap(new EnumMap<>(equippedCosmetics));
+            favoriteEmote = (favoriteEmote == null || favoriteEmote.isBlank()) ? null : favoriteEmote.trim().toLowerCase(Locale.ROOT);
+        }
+    }
+
     public record PlayerProfile(
         Set<String> unlockedEmotes,
         Set<String> unlockedCosmetics,
         Map<CosmeticDefinition.CosmeticSlot, String> equippedCosmetics,
         String favoriteEmote,
         boolean hideOtherEmotes,
-        List<String> auditHistory
+        List<String> auditHistory,
+        Map<String, WardrobeLoadout> loadouts
     ) {
         public static final PlayerProfile EMPTY = new PlayerProfile(
-            Set.of(), Set.of(), Map.of(), null, false, List.of()
+            Set.of(), Set.of(), Map.of(), null, false, List.of(), Map.of()
         );
+
+        public PlayerProfile(
+            Set<String> unlockedEmotes,
+            Set<String> unlockedCosmetics,
+            Map<CosmeticDefinition.CosmeticSlot, String> equippedCosmetics,
+            String favoriteEmote,
+            boolean hideOtherEmotes,
+            List<String> auditHistory
+        ) {
+            this(unlockedEmotes, unlockedCosmetics, equippedCosmetics, favoriteEmote, hideOtherEmotes, auditHistory, Map.of());
+        }
 
         public PlayerProfile {
             unlockedEmotes = unlockedEmotes == null ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(unlockedEmotes));
@@ -55,6 +83,9 @@ public final class PlayerWardrobeStore {
                 : Collections.unmodifiableMap(new EnumMap<>(equippedCosmetics));
             favoriteEmote = (favoriteEmote == null || favoriteEmote.isBlank()) ? null : favoriteEmote;
             auditHistory = auditHistory == null ? List.of() : List.copyOf(auditHistory);
+            loadouts = (loadouts == null || loadouts.isEmpty())
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(loadouts));
         }
     }
 
@@ -68,6 +99,13 @@ public final class PlayerWardrobeStore {
         }
     }
 
+    private static final class StoredLoadout {
+        String name;
+        String context = "default";
+        Map<String, String> equippedCosmetics = new LinkedHashMap<>();
+        String favoriteEmote;
+    }
+
     private static final class StoredProfile {
         Set<String> unlockedEmotes = new LinkedHashSet<>();
         Set<String> unlockedCosmetics = new LinkedHashSet<>();
@@ -75,6 +113,7 @@ public final class PlayerWardrobeStore {
         String favoriteEmote;
         boolean hideOtherEmotes;
         List<String> auditHistory = new ArrayList<>();
+        Map<String, StoredLoadout> loadouts = new LinkedHashMap<>();
     }
 
     private final Path file;
@@ -102,6 +141,12 @@ public final class PlayerWardrobeStore {
                     if (p.unlockedCosmetics == null) p.unlockedCosmetics = new LinkedHashSet<>();
                     if (p.equippedCosmetics == null) p.equippedCosmetics = new LinkedHashMap<>();
                     if (p.auditHistory == null) p.auditHistory = new ArrayList<>();
+                    if (p.loadouts == null) p.loadouts = new LinkedHashMap<>();
+                    for (StoredLoadout lo : p.loadouts.values()) {
+                        if (lo != null && lo.equippedCosmetics == null) {
+                            lo.equippedCosmetics = new LinkedHashMap<>();
+                        }
+                    }
                     profiles.put(e.getKey(), p);
                 }
             }
@@ -129,11 +174,14 @@ public final class PlayerWardrobeStore {
         if (p == null) {
             return PlayerProfile.EMPTY;
         }
-        Map<CosmeticDefinition.CosmeticSlot, String> equipped = new EnumMap<>(CosmeticDefinition.CosmeticSlot.class);
-        for (Map.Entry<String, String> e : p.equippedCosmetics.entrySet()) {
-            try {
-                equipped.put(CosmeticDefinition.CosmeticSlot.valueOf(e.getKey().toUpperCase(Locale.ROOT)), e.getValue());
-            } catch (IllegalArgumentException ignored) {
+        Map<CosmeticDefinition.CosmeticSlot, String> equipped = parseSlotMap(p.equippedCosmetics);
+        Map<String, WardrobeLoadout> loadoutMap = new LinkedHashMap<>();
+        if (p.loadouts != null) {
+            for (Map.Entry<String, StoredLoadout> le : p.loadouts.entrySet()) {
+                StoredLoadout sl = le.getValue();
+                if (sl != null) {
+                    loadoutMap.put(le.getKey(), toLoadout(le.getKey(), sl));
+                }
             }
         }
         return new PlayerProfile(
@@ -142,7 +190,8 @@ public final class PlayerWardrobeStore {
             equipped,
             p.favoriteEmote,
             p.hideOtherEmotes,
-            p.auditHistory
+            p.auditHistory,
+            loadoutMap
         );
     }
 
@@ -227,6 +276,142 @@ public final class PlayerWardrobeStore {
         getOrCreate(playerId).hideOtherEmotes = hide;
     }
 
+    public synchronized WardrobeLoadout saveLoadout(UUID playerId, String name, String context) {
+        Objects.requireNonNull(playerId, "playerId");
+        String normName = normalizeId(name);
+        StoredProfile p = getOrCreate(playerId);
+        StoredLoadout sl = new StoredLoadout();
+        sl.name = normName;
+        sl.context = (context == null || context.isBlank()) ? "default" : context.trim().toLowerCase(Locale.ROOT);
+        sl.equippedCosmetics = new LinkedHashMap<>(p.equippedCosmetics);
+        sl.favoriteEmote = p.favoriteEmote;
+        p.loadouts.put(normName, sl);
+        appendAudit(p, "SAVE_LOADOUT " + normName + " (" + sl.context + ")");
+        return toLoadout(normName, sl);
+    }
+
+    public synchronized boolean deleteLoadout(UUID playerId, String name) {
+        if (playerId == null || name == null || name.isBlank()) {
+            return false;
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null) {
+            return false;
+        }
+        String normName = normalizeId(name);
+        boolean removed = p.loadouts.remove(normName) != null;
+        if (removed) {
+            appendAudit(p, "DELETE_LOADOUT " + normName);
+        }
+        return removed;
+    }
+
+    public synchronized Optional<WardrobeLoadout> getLoadout(UUID playerId, String name) {
+        if (playerId == null || name == null || name.isBlank()) {
+            return Optional.empty();
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null) {
+            return Optional.empty();
+        }
+        String normName = normalizeId(name);
+        StoredLoadout sl = p.loadouts.get(normName);
+        return sl == null ? Optional.empty() : Optional.of(toLoadout(normName, sl));
+    }
+
+    public synchronized Optional<WardrobeLoadout> applyLoadout(UUID playerId, String name) {
+        if (playerId == null || name == null || name.isBlank()) {
+            return Optional.empty();
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null) {
+            return Optional.empty();
+        }
+        String normName = normalizeId(name);
+        StoredLoadout sl = p.loadouts.get(normName);
+        if (sl == null) {
+            return Optional.empty();
+        }
+        p.equippedCosmetics.clear();
+        for (Map.Entry<String, String> e : sl.equippedCosmetics.entrySet()) {
+            if (p.unlockedCosmetics.contains(e.getValue())) {
+                p.equippedCosmetics.put(e.getKey(), e.getValue());
+            }
+        }
+        if (sl.favoriteEmote != null && p.unlockedEmotes.contains(sl.favoriteEmote)) {
+            p.favoriteEmote = sl.favoriteEmote;
+        }
+        appendAudit(p, "APPLY_LOADOUT " + normName);
+        return Optional.of(toLoadout(normName, sl));
+    }
+
+    public synchronized int remapCosmeticId(String oldId, String newId) {
+        String oldNorm = normalizeId(oldId);
+        String newNorm = normalizeId(newId);
+        if (oldNorm.equals(newNorm)) {
+            return 0;
+        }
+        int affected = 0;
+        for (StoredProfile p : profiles.values()) {
+            boolean changed = false;
+            if (p.unlockedCosmetics.remove(oldNorm)) {
+                p.unlockedCosmetics.add(newNorm);
+                changed = true;
+            }
+            for (Map.Entry<String, String> e : p.equippedCosmetics.entrySet()) {
+                if (oldNorm.equals(e.getValue())) {
+                    e.setValue(newNorm);
+                    changed = true;
+                }
+            }
+            for (StoredLoadout sl : p.loadouts.values()) {
+                if (sl == null || sl.equippedCosmetics == null) continue;
+                for (Map.Entry<String, String> e : sl.equippedCosmetics.entrySet()) {
+                    if (oldNorm.equals(e.getValue())) {
+                        e.setValue(newNorm);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                appendAudit(p, "REMAP_COSMETIC " + oldNorm + " -> " + newNorm);
+                affected++;
+            }
+        }
+        return affected;
+    }
+
+    public synchronized int remapEmoteId(String oldId, String newId) {
+        String oldNorm = normalizeId(oldId);
+        String newNorm = normalizeId(newId);
+        if (oldNorm.equals(newNorm)) {
+            return 0;
+        }
+        int affected = 0;
+        for (StoredProfile p : profiles.values()) {
+            boolean changed = false;
+            if (p.unlockedEmotes.remove(oldNorm)) {
+                p.unlockedEmotes.add(newNorm);
+                changed = true;
+            }
+            if (oldNorm.equals(p.favoriteEmote)) {
+                p.favoriteEmote = newNorm;
+                changed = true;
+            }
+            for (StoredLoadout sl : p.loadouts.values()) {
+                if (sl != null && oldNorm.equals(sl.favoriteEmote)) {
+                    sl.favoriteEmote = newNorm;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                appendAudit(p, "REMAP_EMOTE " + oldNorm + " -> " + newNorm);
+                affected++;
+            }
+        }
+        return affected;
+    }
+
     /**
      * Reports any unlocked or equipped emote/cosmetic IDs missing from the active registry
      * after a pack upgrade without deleting player unlocks.
@@ -271,6 +456,29 @@ public final class PlayerWardrobeStore {
 
     private StoredProfile getOrCreate(UUID playerId) {
         return profiles.computeIfAbsent(playerId.toString(), k -> new StoredProfile());
+    }
+
+    private static Map<CosmeticDefinition.CosmeticSlot, String> parseSlotMap(Map<String, String> raw) {
+        Map<CosmeticDefinition.CosmeticSlot, String> equipped = new EnumMap<>(CosmeticDefinition.CosmeticSlot.class);
+        if (raw == null) {
+            return equipped;
+        }
+        for (Map.Entry<String, String> e : raw.entrySet()) {
+            try {
+                equipped.put(CosmeticDefinition.CosmeticSlot.valueOf(e.getKey().toUpperCase(Locale.ROOT)), e.getValue());
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return equipped;
+    }
+
+    private static WardrobeLoadout toLoadout(String fallbackName, StoredLoadout sl) {
+        return new WardrobeLoadout(
+            sl.name == null || sl.name.isBlank() ? fallbackName : sl.name,
+            sl.context,
+            parseSlotMap(sl.equippedCosmetics),
+            sl.favoriteEmote
+        );
     }
 
     private static String normalizeId(String id) {

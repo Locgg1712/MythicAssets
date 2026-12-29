@@ -24,8 +24,10 @@ import dev.mythicassets.core.model.ItemComponentsSpec;
 import dev.mythicassets.core.model.ItemDefinition;
 import dev.mythicassets.core.model.ItemGraphicsSpec;
 import dev.mythicassets.core.model.LootTableDefinition;
+import dev.mythicassets.core.model.MountDefinition;
 import dev.mythicassets.core.model.PackDefinition;
 import dev.mythicassets.core.model.PackOverlaySpec;
+import dev.mythicassets.core.model.PetDefinition;
 import dev.mythicassets.core.model.PotionSpec;
 import dev.mythicassets.core.model.RecipeDefinition;
 import dev.mythicassets.core.model.SoundDefinition;
@@ -58,7 +60,19 @@ public final class PackLoader {
     private static final Set<String> TOP_LEVEL_KEYS = Set.of(
         "schema", "namespace", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
-        "loots", "overlays", "effects", "bosses", "emotes", "cosmetics"
+        "loots", "overlays", "effects", "bosses", "emotes", "cosmetics",
+        "pets", "mounts"
+    );
+    private static final Set<String> PET_KEYS = Set.of(
+        "display_name", "name", "better_model", "fallback_entity_type", "variants",
+        "shoulder_perch", "follow_distance", "teleport_distance", "summon_effect",
+        "sound", "unlock_hint", "disabled_worlds", "hide_in_arena"
+    );
+    private static final Set<String> MOUNT_KEYS = Set.of(
+        "display_name", "name", "better_model", "fallback_entity_type", "speed",
+        "jump_strength", "clearance_width", "clearance_height", "max_height_y",
+        "summon_effect", "sound", "unlock_hint", "enabled_worlds", "disabled_worlds",
+        "allow_in_arena"
     );
     private static final Set<String> EFFECT_KEYS = Set.of(
         "type", "particle", "color", "radius", "length", "thickness", "speed",
@@ -177,6 +191,8 @@ public final class PackLoader {
         Map<String, String> seenBossIds = new LinkedHashMap<>();
         Map<String, String> seenEmoteIds = new LinkedHashMap<>();
         Map<String, String> seenCosmeticIds = new LinkedHashMap<>();
+        Map<String, String> seenPetIds = new LinkedHashMap<>();
+        Map<String, String> seenMountIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -188,7 +204,7 @@ public final class PackLoader {
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
                 seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds,
-                seenBossIds, seenEmoteIds, seenCosmeticIds
+                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds
             );
             if (def != null) {
                 packs.add(def);
@@ -214,7 +230,9 @@ public final class PackLoader {
         Map<String, String> seenEffectIds,
         Map<String, String> seenBossIds,
         Map<String, String> seenEmoteIds,
-        Map<String, String> seenCosmeticIds
+        Map<String, String> seenCosmeticIds,
+        Map<String, String> seenPetIds,
+        Map<String, String> seenMountIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -277,10 +295,12 @@ public final class PackLoader {
         Map<AssetId, BossDefinition> bosses = parseBosses(namespace, source, root.get("bosses"), issues, seenBossIds);
         Map<AssetId, EmoteDefinition> emotes = parseEmotes(namespace, source, root.get("emotes"), issues, seenEmoteIds);
         Map<AssetId, CosmeticDefinition> cosmetics = parseCosmetics(namespace, source, root.get("cosmetics"), issues, seenCosmeticIds);
+        Map<AssetId, PetDefinition> pets = parsePets(namespace, source, root.get("pets"), issues, seenPetIds);
+        Map<AssetId, MountDefinition> mounts = parseMounts(namespace, source, root.get("mounts"), issues, seenMountIds);
 
         return new PackDefinition(
             schema, namespace, packDir, items, fonts, huds, sounds, equipment,
-            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics
+            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts
         );
     }
 
@@ -1580,6 +1600,104 @@ public final class PackLoader {
                 asBoolean(entry.get("hide_in_arena"), true),
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("transferable"), false),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, PetDefinition> parsePets(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, PetDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_PET_INVALID, source, "pets", "Mục pets phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "pets." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_PET_INVALID, source, field, "Pet phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, PET_KEYS, source, field, issues);
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            out.put(id, new PetDefinition(
+                id, displayName,
+                asString(entry.get("better_model")),
+                asString(entry.get("fallback_entity_type")),
+                asStringList(entry.get("variants")),
+                asBoolean(entry.get("shoulder_perch"), false),
+                asDouble(entry.get("follow_distance"), 3.0),
+                asDouble(entry.get("teleport_distance"), 16.0),
+                asString(entry.get("summon_effect")),
+                asString(entry.get("sound")),
+                asString(entry.get("unlock_hint")),
+                asStringList(entry.get("disabled_worlds")),
+                asBoolean(entry.get("hide_in_arena"), true),
+                source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, MountDefinition> parseMounts(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, MountDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_MOUNT_INVALID, source, "mounts", "Mục mounts phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "mounts." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_MOUNT_INVALID, source, field, "Mount phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, MOUNT_KEYS, source, field, issues);
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            out.put(id, new MountDefinition(
+                id, displayName,
+                asString(entry.get("better_model")),
+                asString(entry.get("fallback_entity_type")),
+                asDouble(entry.get("speed"), 0.30),
+                asDouble(entry.get("jump_strength"), 0.60),
+                asDouble(entry.get("clearance_width"), 1.0),
+                asDouble(entry.get("clearance_height"), 2.0),
+                asInt(entry.get("max_height_y"), 0),
+                asString(entry.get("summon_effect")),
+                asString(entry.get("sound")),
+                asString(entry.get("unlock_hint")),
+                asStringList(entry.get("enabled_worlds")),
+                asStringList(entry.get("disabled_worlds")),
+                asBoolean(entry.get("allow_in_arena"), false),
                 source
             ));
         }

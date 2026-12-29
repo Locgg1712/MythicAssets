@@ -256,3 +256,38 @@ cosmetics:
     hide_in_arena: true
     disabled_worlds: []
     transferable: false
+
+pets:
+  void_raven:
+    display_name: "<dark_purple>Quạ Bóng Tối"
+    better_model: void_raven
+    fallback_entity_type: PARROT
+    variants:
+      - obsidian
+      - amethyst
+    shoulder_perch: true
+    follow_distance: 3.0
+    teleport_distance: 16.0
+    summon_effect: shadowmancer_full:shadow_ring
+    sound: shadowmancer_full:shadow_burst_cast
+    unlock_hint: "Đồng hành từ trận Shadow Knight"
+    disabled_worlds: []
+    hide_in_arena: true
+
+mounts:
+  duskfang:
+    display_name: "<dark_purple>Sói Duskfang"
+    better_model: duskfang
+    fallback_entity_type: WOLF
+    speed: 0.34
+    jump_strength: 0.65
+    clearance_width: 1.0
+    clearance_height: 2.0
+    max_height_y: 200
+    summon_effect: shadowmancer_full:shadow_trail
+    sound: shadowmancer_full:shadow_burst_cast
+    unlock_hint: "Phần thưởng tuyến đường hoàng hôn"
+    enabled_worlds: []
+    disabled_worlds: []
+    allow_in_arena: false
+

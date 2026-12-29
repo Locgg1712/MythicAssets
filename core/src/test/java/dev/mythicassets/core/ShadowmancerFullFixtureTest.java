@@ -104,6 +104,10 @@ class ShadowmancerFullFixtureTest {
             assertTrue(res.snapshot().emotes().containsKey("shadowmancer_full:shadow_bow"));
             assertEquals(1, res.snapshot().cosmetics().size());
             assertTrue(res.snapshot().cosmetics().containsKey("shadowmancer_full:shadow_crown"));
+            assertEquals(1, res.snapshot().pets().size());
+            assertTrue(res.snapshot().pets().containsKey("shadowmancer_full:void_raven"));
+            assertEquals(1, res.snapshot().mounts().size());
+            assertTrue(res.snapshot().mounts().containsKey("shadowmancer_full:duskfang"));
         }
     }
 }

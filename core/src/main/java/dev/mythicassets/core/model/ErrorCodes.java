@@ -28,6 +28,8 @@ public final class ErrorCodes {
     public static final String E_BOSS_INVALID = "E_BOSS_INVALID";
     public static final String E_EMOTE_INVALID = "E_EMOTE_INVALID";
     public static final String E_COSMETIC_INVALID = "E_COSMETIC_INVALID";
+    public static final String E_PET_INVALID = "E_PET_INVALID";
+    public static final String E_MOUNT_INVALID = "E_MOUNT_INVALID";
     public static final String E_SCHEMA_INVALID = "E_SCHEMA_INVALID";
     public static final String E_SOURCE_CHANGED = "E_SOURCE_CHANGED";
     public static final String E_IO_ERROR = "E_IO_ERROR";
