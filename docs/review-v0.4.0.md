@@ -81,3 +81,13 @@ Các kiểm tra bổ sung dưới đây dùng thư mục tạm. Chưa chạy Pap
 **Cách thử.** So sánh máy chủ HTTP phản hồi ngay với máy chủ phản hồi chậm. Apply nhiều build khác ID, theo dõi thời gian tick, số ZIP đang giữ và tổng dung lượng. Thử rollback trong lúc kiểm tra URL của build mới.
 
 **Nghiệm thu.** Đọc ZIP và kiểm tra URL ngoài luồng chính. Gọi Bukkit trên luồng chính, bỏ qua kết quả trả về muộn nếu build đã đổi. Giới hạn cache theo dung lượng và xác nhận người chơi vẫn tải được build đang hoạt động.
+
+## Kết quả khắc phục tại v0.4.1
+
+| Mục | Mức độ | Trạng thái | Khắc phục & Kiểm thử tự động |
+| --- | --- | --- | --- |
+| Import ItemsAdder | P0 | ✅ Đã sửa | Pre-flight báo thiếu file ngay ở `preview`, staging + validate trước khi ghi, phát hiện trùng namespace, hỗ trợ `--overwrite` kèm sao lưu vào `backups/` (`ItemsAdderImporterTest.missingTextureAbortsWithoutOverwritingAndValidImportBacksUpOnOverwrite`). |
+| BuildStore | P0 | ✅ Đã sửa | Từ chối `registry.json` rỗng/sai cấu trúc/lệch `buildId`/`zipSha256`/`entryCount`, ghi `lastLoadDiagnostics()` và fallback về bản hợp lệ gần nhất, vẫn chấp nhận pack 0 item (`ItemsAdderParityAndStoreTest.rejectsEmptyMalformedAndMismatchedRegistryAndAllowsZeroItemPack`). |
+| Furniture storage | P0 | ✅ Đã sửa mã nguồn (cần test 2 client thật) | Dùng chung inventory sống theo UUID tủ, chỉ xóa cache khi viewer cuối cùng đóng, khi phá clear + đóng viewer + drop đúng 1 lần + flush khi `onDisable()` (`Sprint5To7PaperFeaturesTest.furnitureStorageIsSharedAcrossPlayersAndDropsOnceWhenBroken`). |
+| Shadow Staff | P1 | ✅ Đã sửa đường dẫn (cần test client vanilla) | Tách `itemModelKey()` (`shadowmancer_full:shadow_staff` → `items/shadow_staff.json`) và `modelAssetKey()` (`shadowmancer_full:item/shadow_staff` → `models/item/shadow_staff.json`) (`ShadowmancerFullFixtureTest.buildsFullShowcasePackWithAllFeatureTypes`). |
+| Pack delivery | P1 | ✅ Đã sửa (cần đo tick trên server thật) | `publishAndBroadcastAsync` chạy đọc ZIP và HEAD ngoài luồng chính kèm generation guard bỏ kết quả trễ; `HttpPackServer` dùng LRU cache giới hạn bởi `delivery.max-cache-mb` (mặc định `128 MB`) và luôn giữ build active (`HttpPackServerTest.evictsOldestNonActivePacksWhenCacheLimitExceeded`, `DeliveryHardeningTest.asyncPublishRunsOffMainThreadAndDiscardsStaleBuild`). |

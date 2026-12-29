@@ -5,14 +5,19 @@ MythicAssets cung cấp bộ chuyển đổi clean-room (`ItemsAdderImporter`) v
 ## Lệnh sử dụng
 
 ```text
-/ma import itemsadder                # Dry-run preview từ plugins/ItemsAdder/
-/ma import itemsadder --apply        # Áp dụng import từ plugins/ItemsAdder/ -> plugins/MythicAssets/packs/
-/ma import itemsadder <path>         # Dry-run preview từ đường dẫn tùy chọn
-/ma import itemsadder <path> --apply # Áp dụng import từ đường dẫn tùy chọn
+/ma import itemsadder                           # Dry-run preview từ plugins/ItemsAdder/ (kèm kiểm tra trùng namespace)
+/ma import itemsadder --apply                   # Áp dụng import an toàn (hủy nếu thiếu file hoặc trùng namespace)
+/ma import itemsadder --apply --overwrite       # Sao lưu pack cũ vào backups/ rồi thay thế
+/ma import itemsadder <path>                    # Dry-run preview từ đường dẫn tùy chọn
+/ma import itemsadder <path> --apply [--overwrite]
 ```
 
 - Quyền yêu cầu: `mythicassets.admin` (mặc định `op`).
-- Java API: `ItemsAdderImporter.importAll(Path iaDir, Path maDir)` (alias của `apply`), `ItemsAdderImporter.preview(Path iaRoot)`.
+- Java API: `ItemsAdderImporter.importAll(Path iaDir, Path maDir[, boolean overwriteExisting])`, `ItemsAdderImporter.apply(Path iaRoot, Path outputPacksDir[, boolean overwriteExisting])`, `ItemsAdderImporter.preview(Path iaRoot[, Path outputPacksDir])`.
+- An toàn dữ liệu (`v0.4.1+`):
+  - **Pre-flight**: kiểm tra tồn tại của mọi file PNG/JSON/OGG ngay cả ở chế độ `preview` (`report.missingAssets()`).
+  - **Atomic staging**: ghi và xác thực `PackLoader` trong `.import-staging-*` trước khi chạm vào `packs/`.
+  - **Chống ghi đè ngầm**: báo `report.conflictingNamespaces()` và hủy nếu namespace đã tồn tại mà không truyền `--overwrite`; khi có `--overwrite`, tự động sao lưu pack cũ vào `plugins/MythicAssets/backups/import-<ns>-<timestamp>/`.
 - Summary log chuẩn:
   ```text
   Imported X items, Y blocks, Z furniture, W fonts

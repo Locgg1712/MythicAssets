@@ -27,6 +27,9 @@ delivery:
     enabled: false
     timeout-seconds: 30
     hide-hud: true
+  proxy-mode: false
+  proxy-dedup-seconds: 0
+  max-cache-mb: 128
 ```
 
 ## External Host Modes
@@ -40,9 +43,9 @@ When `delivery.external-host.enabled: true` and `url` is non-empty, `ExternalHos
 3. **Base URL** (appends `/packs/<buildId>/<sha1>.zip`):
    `https://cdn.example.com/assets/`
 
-Before broadcasting to online players, MythicAssets runs an HTTP `HEAD` reachability self-check against the resolved URL (or local loopback URL when using the embedded server).
+Before broadcasting to online players, MythicAssets reads the ZIP and runs an HTTP `HEAD` reachability self-check **off the main thread** via `PackDeliveryManager#publishAndBroadcastAsync(...)`. If a newer build or rollback activates while the check is in flight, the stale result is discarded and never overwrites the active pack.
 
-## Embedded HTTP Rate Limiting
+## Embedded HTTP Rate Limiting & Bounded Cache
 
 `HttpPackServer` enforces a per-IP token-bucket `RateLimiter` (`delivery.rate-limit.requests-per-second`, default `10`). Requests exceeding the limit receive:
 
@@ -51,7 +54,7 @@ HTTP/1.1 429 Too Many Requests
 Retry-After: 1
 ```
 
-Blocked request totals are reported in `/ma status`.
+Cached ZIPs in RAM are bounded by `delivery.max-cache-mb` (default `128`). Oldest non-active packs are evicted in LRU order while the currently active build is always kept pinned and downloadable. Cache usage and blocked request totals are reported in `/ma status`.
 
 ## Pack Lock & Kick Policies
 
@@ -65,8 +68,8 @@ Blocked request totals are reported in `/ma status`.
 
 Run `/ma status` to inspect:
 
-- `Delivery Mode` (`external-host`, `embedded-http:<port>`, or `off`)
-- `HTTP Server` state & `RateLimit Blocked` count
+- `Delivery Mode` (`external-host`, `embedded-http:<port>`, or `off`) and `Proxy Managed`
+- `HTTP Server` state, `RateLimit Blocked` count, and RAM `Cache` usage (`packs`, `MB/maxMB`)
 - `Pack URL`
 - `Pack-Locked Players` count
 - Per-status `Client Statuses` map

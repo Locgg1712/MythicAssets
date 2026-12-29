@@ -7,6 +7,15 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 - [docs] (roadmap) Bổ sung [đánh giá v0.4.0](review-v0.4.0.md), các ca kiểm thử cần thêm và [lộ trình đề xuất đến v1.0](ROADMAP.md).
 
+## 2026-12-29 — v0.4.1 (Sprint 8 + Pack Delivery Hardening)
+
+- [fix] (importer): pre-flight kiểm tra mọi file tài nguyên gốc ngay cả khi `preview` (không phụ thuộc thư mục `resourcepack/` tồn tại), staging + xác thực bằng `PackLoader` trước khi commit, bảo toàn pack cũ byte-for-byte khi thiếu asset hoặc trùng namespace, hỗ trợ `--overwrite` kèm sao lưu vào `backups/import-<ns>-<timestamp>` (`ItemsAdderImporter`, `MaCommand`, `PackLoader` bỏ qua thư mục `.staging*`)
+- [fix] (store): kiểm tra chặt chẽ `AssetRegistrySnapshot.fromJson` (từ chối rỗng/sai cấu trúc/field lạ) và đối chiếu chéo `buildId`, `zipSha256`, `entryCount` giữa `manifest.json` và `registry.json` trong `BuildStore` kèm `lastLoadDiagnostics()` và fallback về build hợp lệ gần nhất (vẫn chấp nhận pack 0 item hợp lệ)
+- [fix] (furniture): dùng chung `Inventory` sống theo UUID hitbox (`openStorages`), chặn ghi đè khi 2 người mở cùng lúc, khi phá tủ chỉ drop đúng 1 lần + `clear()` + đóng mọi viewer và bỏ qua `InventoryCloseEvent` trễ; thêm `flushAndCloseAllStorages()` khi `onDisable()`
+- [fix] (items): tách `ItemDefinition.itemModelKey()` (`<ns>:<path>` → `items/*.json`) và `modelAssetKey()` (`models/*.json`) để sửa đường dẫn lệch của Shadow Staff trong `DeterministicPackBuilder` và `ItemModelJsonGenerator`
+- [fix] (delivery): đọc ZIP & chạy HTTP HEAD ngoài luồng chính qua `PackDeliveryManager#publishAndBroadcastAsync` kèm generation guard bỏ kết quả trễ; thêm cache RAM LRU có giới hạn (`delivery.max-cache-mb`, mặc định `128 MB`) luôn giữ build đang hoạt động trong `HttpPackServer` và hiển thị trên `/ma status`
+- [test] (core,paper): thêm test hồi quy trong `ItemsAdderImporterTest`, `ItemsAdderParityAndStoreTest`, `ShadowmancerFullFixtureTest`, `Sprint5To7PaperFeaturesTest`, `HttpPackServerTest`, `DeliveryHardeningTest`
+
 ## 2026-12-29 — v0.4.0 (Sprints 5–7)
 
 ### Sprint 5 — Modern 1.21.4+/26.x Items & Auto-Updater

@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:0.4.0")
+    compileOnly("dev.mythicassets:mythicassets-api:0.4.1")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:0.4.0")
+    implementation("dev.mythicassets:mythicassets-core:0.4.1")
 }
 ```
 
-Or drop `mythicassets-api-0.4.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.4.0.jar"))`.
+Or drop `mythicassets-api-0.4.1.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.4.1.jar"))`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 
@@ -93,7 +93,7 @@ Or drop `mythicassets-api-0.4.0.jar` directly into your project's `libs/` folder
 | `/ma playsound <id> [player] [vol] [pitch]` | `mythicassets.playsound` (`op`) | Play custom sound event |
 | `/ma repair [player]` | `mythicassets.admin` (`op`) | Repair held MythicAssets item |
 | `/ma status` | `mythicassets.admin` (`op`) | Show MC version/tier, pack format range, `RecipeChoice` mode, counts (incl. loots), auto-updater, proxy mode, HTTP health, hooks (`MythicMobs`), bridge status |
-| `/ma import itemsadder [path] [--apply]` | `mythicassets.admin` (`op`) | Dry-run preview (default) or migrate ItemsAdder configs (defaults to `plugins/ItemsAdder`) |
+| `/ma import itemsadder [path] [--apply] [--overwrite]` | `mythicassets.admin` (`op`) | Dry-run preview (checks missing assets & collisions), safe staged apply, or backup+overwrite |
 
 ## Architecture
 

@@ -1,20 +1,20 @@
 # Roadmap
 
-> **v0.4.0** đã hoàn thành Sprint 1–7. Đề xuất cho Sprint 8 là bảo toàn dữ liệu khi import, khôi phục build và dùng kho đồ chung.
-> Xem [đánh giá v0.4.0 và cách tái hiện từng lỗi](review-v0.4.0.md).
+> **v0.4.1** đã hoàn thành toàn bộ Sprint 8 (bảo toàn dữ liệu import, khôi phục build, kho đồ nội thất dùng chung, sửa `itemModelKey` Shadow Staff) và mục phân phối pack async/cache có giới hạn của Sprint 9.
+> Xem [đánh giá v0.4.0 và kết quả sửa lỗi](review-v0.4.0.md).
 
-## Sprint 8 — Bảo toàn dữ liệu và hiển thị đúng model (đề xuất v0.4.1)
+## Sprint 8 — Bảo toàn dữ liệu và hiển thị đúng model (v0.4.1)
 
 Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. Mỗi mục bên dưới có cách kiểm tra và tiêu chí nghiệm thu riêng.
 
-- [ ] **P0** [Import ItemsAdder](review-v0.4.0.md#import-itemsadder) — báo file thiếu ngay khi xem trước và giữ nguyên pack cũ nếu import thất bại.
-- [ ] **P0** [Khôi phục build](review-v0.4.0.md#buildstore) — bỏ qua build có registry hỏng và nạp bản hợp lệ gần nhất.
-- [ ] **P0** [Kho đồ nội thất](review-v0.4.0.md#furniture-storage) — kiểm tra hai người cùng mở tủ, đóng theo thứ tự khác nhau và phá tủ khi đang dùng.
-- [ ] **P1** [Model 3D](review-v0.4.0.md#shadow-staff) — đối chiếu `item_model` với ZIP và kiểm tra Shadow Staff trên client vanilla.
+- [x] **P0** [Import ItemsAdder](review-v0.4.0.md#import-itemsadder) — báo file thiếu ngay khi xem trước và giữ nguyên pack cũ nếu import thất bại (`--overwrite` sao lưu trước khi thay thế).
+- [x] **P0** [Khôi phục build](review-v0.4.0.md#buildstore) — bỏ qua build có registry hỏng/rỗng/lệch `buildId` và nạp bản hợp lệ gần nhất (vẫn cho phép pack 0 item hợp lệ).
+- [x] **P0** [Kho đồ nội thất](review-v0.4.0.md#furniture-storage) — dùng chung inventory sống theo UUID tủ, chỉ xóa cache khi người cuối cùng đóng, khi phá chỉ drop đúng 1 lần và đóng viewer an toàn (đã có test headless; vẫn khuyến nghị kiểm tra thêm với 2 client thật trên server).
+- [x] **P1** [Model 3D](review-v0.4.0.md#shadow-staff) — đối chiếu `item_model` (`itemModelKey` → `items/*.json` → `modelAssetKey` → `models/*.json`) với ZIP (đã có test `ShadowmancerFullFixtureTest`; vẫn cần nghiệm thu thị giác trên client vanilla).
 
 ## Sprint 9 — Kiểm thử trên server và client thật (đề xuất v0.5.0)
 
-- [ ] **P1** [Phân phối pack](review-v0.4.0.md#pack-delivery) — chuyển I/O nặng khỏi luồng chính và giới hạn dung lượng ZIP lưu trong RAM.
+- [x] **P1** [Phân phối pack](review-v0.4.0.md#pack-delivery) — đọc ZIP và HTTP HEAD ngoài luồng chính, bỏ qua kết quả cũ khi đổi build/rollback, giới hạn RAM cache (`delivery.max-cache-mb`, mặc định `128 MB`) và giữ build đang hoạt động.
 - [ ] Chạy [P01–P05 và G01–G03](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên môi trường thử nghiệm. Ghi phiên bản Paper, client, plugin, mã commit và kết quả từng ca.
 - [ ] Đo thời gian build, mức sử dụng RAM và thời gian chiếm luồng chính với pack có nhiều model và texture riêng. So sánh với mẫu dùng chung texture.
 
