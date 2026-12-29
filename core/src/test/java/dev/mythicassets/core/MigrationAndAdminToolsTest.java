@@ -98,6 +98,27 @@ class MigrationAndAdminToolsTest {
         mismatch.recordUnits(10, 9);
         assertFalse(mismatch.build().isItemCountConserved());
         assertTrue(mismatch.build().formatSummary().contains("MISMATCH!"));
+
+        MigrationReport.Builder scoped = MigrationReport.builder(false)
+            .scope("all (online players + loaded chunks)")
+            .blockScanEnabled(false);
+        scoped.recordPlayerScanned();
+        scoped.recordChunkScanned();
+        scoped.recordChunkSkipped("unreadable");
+        scoped.recordBlockFailed("ia:ore", "world@1,64,2", "pre-validation failed");
+        scoped.recordFurnitureFailed("ia:chair", "world@3,64,4", "placement failed (restored=true)");
+        MigrationReport scopedReport = scoped.build();
+        assertTrue(scopedReport.hasFailures());
+        assertEquals(1, scopedReport.playersScanned());
+        assertEquals(1, scopedReport.chunksScanned());
+        assertEquals(1, scopedReport.chunksSkipped());
+        assertEquals(1, scopedReport.blocksFailed());
+        assertEquals(1, scopedReport.furnitureFailed());
+        String scopedSummary = scopedReport.formatSummary();
+        assertTrue(scopedSummary.contains("blockScan=disabled"));
+        assertTrue(scopedSummary.contains("/ma rollback"));
+        assertTrue(scopedSummary.contains("world@1,64,2"));
+        assertTrue(scopedSummary.contains("restored=true"));
     }
 
     @Test

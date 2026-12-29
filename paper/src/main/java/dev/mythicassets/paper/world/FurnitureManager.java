@@ -248,6 +248,21 @@ public final class FurnitureManager implements Listener {
         }
     }
 
+    public boolean canPlaceFurniture(Location baseLoc, AssetId furnitureId) {
+        if (baseLoc == null || baseLoc.getWorld() == null || furnitureId == null) {
+            return false;
+        }
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null) {
+            return false;
+        }
+        FurnitureDefinition def = snapshot.furniture().get(furnitureId.asString());
+        if (def == null) {
+            return false;
+        }
+        return itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1).isPresent();
+    }
+
     /**
      * Programmatically spawns a configured custom furniture piece at {@code baseLoc}.
      * Used by {@code ItemsAdderRuntimeMigrator} and API callers.
@@ -279,6 +294,9 @@ public final class FurnitureManager implements Listener {
             applyDisplayDefinition(entity, displayItem, def);
             entity.setPersistent(true);
         });
+        if (display == null) {
+            return false;
+        }
 
         StringBuilder barrierCoords = new StringBuilder();
         if (def.solid()) {
@@ -298,7 +316,7 @@ public final class FurnitureManager implements Listener {
         }
 
         String barrierStr = barrierCoords.toString();
-        world.spawn(spawnBase, Interaction.class, hitbox -> {
+        Interaction spawnedHitbox = world.spawn(spawnBase, Interaction.class, hitbox -> {
             hitbox.setInteractionWidth((float) def.hitboxWidth());
             hitbox.setInteractionHeight((float) def.hitboxHeight());
             hitbox.setResponsive(true);
@@ -310,6 +328,10 @@ public final class FurnitureManager implements Listener {
                 pdc.set(barriersKey, PersistentDataType.STRING, barrierStr);
             }
         });
+        if (spawnedHitbox == null) {
+            display.remove();
+            return false;
+        }
         return true;
     }
 

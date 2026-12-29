@@ -193,6 +193,42 @@ public final class ItemsAdderBridge implements ExternalItemBridge {
         }
     }
 
+    public boolean placeBlock(String namespacedId, org.bukkit.Location location) {
+        if (!isAvailable() || namespacedId == null || namespacedId.isBlank() || location == null) {
+            return false;
+        }
+        try {
+            Class<?> cls = Class.forName(CUSTOM_BLOCK_CLASS);
+            Method place = cls.getMethod("place", String.class, org.bukkit.Location.class);
+            Object res = place.invoke(null, namespacedId, location);
+            return res != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public boolean spawnFurniture(String namespacedId, org.bukkit.Location location) {
+        if (!isAvailable() || namespacedId == null || namespacedId.isBlank() || location == null) {
+            return false;
+        }
+        try {
+            Class<?> cls = Class.forName(CUSTOM_FURNITURE_CLASS);
+            Method spawnPrecise = cls.getMethod("spawnPreciseNonSolid", String.class, org.bukkit.Location.class);
+            Object res = spawnPrecise.invoke(null, namespacedId, location);
+            if (res != null) {
+                return true;
+            }
+            if (location.getBlock() != null) {
+                Method spawnBlock = cls.getMethod("spawn", String.class, org.bukkit.block.Block.class);
+                Object blockRes = spawnBlock.invoke(null, namespacedId, location.getBlock());
+                return blockRes != null;
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static Optional<String> readNamespacedId(Object iaObject) {
         if (iaObject == null) {
             return Optional.empty();

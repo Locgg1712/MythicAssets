@@ -31,6 +31,8 @@ class LocalClasspathTest {
         assertFalse(bridge.removePlacedBlock(null));
         assertEquals(Optional.empty(), bridge.identifySpawnedFurniture(null));
         assertFalse(bridge.removeSpawnedFurniture(null));
+        assertFalse(bridge.placeBlock("demo:block", null));
+        assertFalse(bridge.spawnFurniture("demo:chair", null));
     }
 
     @Test
@@ -57,11 +59,14 @@ class LocalClasspathTest {
         assertNotNull(customBlock.getMethod("isInRegistry", String.class));
         assertNotNull(customBlock.getMethod("byAlreadyPlaced", org.bukkit.block.Block.class));
         assertNotNull(customBlock.getMethod("remove", org.bukkit.Location.class));
+        assertNotNull(customBlock.getMethod("place", String.class, org.bukkit.Location.class));
 
         Class<?> customFurniture = Class.forName("dev.lone.itemsadder.api.CustomFurniture", false, cl);
         assertNotNull(customFurniture.getMethod("getNamespacedIdsInRegistry"));
         assertNotNull(customFurniture.getMethod("byAlreadySpawned", org.bukkit.entity.Entity.class));
         assertNotNull(customFurniture.getMethod("remove", org.bukkit.entity.Entity.class, boolean.class));
+        assertNotNull(customFurniture.getMethod("spawnPreciseNonSolid", String.class, org.bukkit.Location.class));
+        assertNotNull(customFurniture.getMethod("spawn", String.class, org.bukkit.block.Block.class));
 
         Class<?> fontWrapper = Class.forName("dev.lone.itemsadder.api.FontImages.FontImageWrapper", false, cl);
         assertNotNull(fontWrapper.getMethod("instance", String.class));

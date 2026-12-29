@@ -80,6 +80,7 @@ public final class CustomBlockManager implements Listener {
     private volatile boolean cancelBreakWrongToolDefault = true;
     private volatile String wrongToolMessage = DEFAULT_WRONG_TOOL_MESSAGE;
     private volatile double fortuneBonusPerLevel = BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL;
+    private volatile int maxDisplaysPerChunk = 0;
     private volatile ToIntBiFunction<ItemStack, String> enchantLevelReader = CustomBlockManager::readEnchantLevel;
 
     public CustomBlockManager(
@@ -113,6 +114,14 @@ public final class CustomBlockManager implements Listener {
         this.fortuneBonusPerLevel = Math.max(0.0, fortuneBonusPerLevel);
     }
 
+    public void setMaxDisplaysPerChunk(int maxDisplaysPerChunk) {
+        this.maxDisplaysPerChunk = Math.max(0, maxDisplaysPerChunk);
+    }
+
+    public int getMaxDisplaysPerChunk() {
+        return maxDisplaysPerChunk;
+    }
+
     public void setEnchantLevelReader(ToIntBiFunction<ItemStack, String> enchantLevelReader) {
         this.enchantLevelReader = enchantLevelReader == null ? CustomBlockManager::readEnchantLevel : enchantLevelReader;
     }
@@ -135,6 +144,10 @@ public final class CustomBlockManager implements Listener {
             return;
         }
         Block block = event.getBlockPlaced();
+        if (isChunkDisplayCapReached(block)) {
+            event.setCancelled(true);
+            return;
+        }
         String worldName = block.getWorld() != null ? block.getWorld().getName()
             : (block.getLocation() != null && block.getLocation().getWorld() != null ? block.getLocation().getWorld().getName() : "");
         if (!WorldRuleMatcher.isAllowed(worldName, def.enabledWorlds(), def.disabledWorlds())) {
@@ -191,6 +204,9 @@ public final class CustomBlockManager implements Listener {
         event.setCancelled(true);
 
         Player player = event.getPlayer();
+        if (isChunkDisplayCapReached(targetBlock)) {
+            return;
+        }
         if (!WorldRuleMatcher.isAllowed(targetBlock.getWorld().getName(), def.enabledWorlds(), def.disabledWorlds())) {
             return;
         }
@@ -411,6 +427,47 @@ public final class CustomBlockManager implements Listener {
         return Optional.ofNullable(parseBlockIdFromRecord(getRecord(block)));
     }
 
+    public int countCustomBlocksInChunk(Chunk chunk) {
+        if (chunk == null || chunk.getPersistentDataContainer() == null) {
+            return 0;
+        }
+        int count = 0;
+        for (NamespacedKey key : chunk.getPersistentDataContainer().getKeys()) {
+            if (key != null && key.getKey() != null && key.getKey().startsWith("blk_")) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean isChunkDisplayCapReached(Block block) {
+        if (maxDisplaysPerChunk <= 0 || block == null) {
+            return false;
+        }
+        if (getRecord(block) != null) {
+            return false;
+        }
+        return countCustomBlocksInChunk(block.getChunk()) >= maxDisplaysPerChunk;
+    }
+
+    public boolean canPlaceCustomBlock(Location loc, AssetId blockId) {
+        if (loc == null || loc.getWorld() == null || blockId == null) {
+            return false;
+        }
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null) {
+            return false;
+        }
+        CustomBlockDefinition def = snapshot.blocks().get(blockId.asString());
+        if (def == null) {
+            return false;
+        }
+        if (isChunkDisplayCapReached(loc.getBlock())) {
+            return false;
+        }
+        return itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1).isPresent();
+    }
+
     public boolean placeCustomBlock(Location loc, AssetId blockId) {
         if (loc == null || loc.getWorld() == null || blockId == null) {
             return false;
@@ -421,6 +478,9 @@ public final class CustomBlockManager implements Listener {
         }
         CustomBlockDefinition def = snapshot.blocks().get(blockId.asString());
         if (def == null) {
+            return false;
+        }
+        if (isChunkDisplayCapReached(loc.getBlock())) {
             return false;
         }
         return placeDefinition(loc.getBlock(), def, snapshot);

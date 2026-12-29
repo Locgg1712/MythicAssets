@@ -87,3 +87,11 @@ blocks:
   cancel-break-wrong-tool: true
   wrong-tool-message: "&cBạn cần dùng đúng công cụ để phá khối này."
   fortune-bonus-per-level: 0.5
+  # Maximum MythicAssets display-backed custom blocks allowed per chunk (0 = unlimited).
+  max-displays-per-chunk: 0
+
+migration:
+  # Per-tick time budget (ms) for batched /ma migrate itemsadder world|all scans.
+  chunk-budget-ms: 15
+  # Optional explicit ItemsAdder ID -> MythicAssets ID aliases used during /ma migrate itemsadder.
+  aliases: {}
