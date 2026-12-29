@@ -105,3 +105,9 @@
 | Custom Pets (`Void Raven`) | `docs/KE-HOACH-CAI-TIEN.md` §11 | `PetCollectionStore` + `PetManager` (`/ma pet`) | ✅ v0.10.0 (headless-verified) |
 | Custom Mounts (`Duskfang`, safe dismount) | `docs/KE-HOACH-CAI-TIEN.md` §12 | `MountOwnershipStore` + `SafeDismountPlanner` + `MountManager` (`/ma mount`) | ✅ v0.10.0 (headless-verified) |
 | Author Tools & Upgrade Review | `docs/KE-HOACH-CAI-TIEN.md` §14 | `PackScaffolder` + `UpgradeReadinessAnalyzer` (`/ma author`) | ✅ v0.10.0 |
+| Effects v2 (`BEAM`/`AURA`/`FOOTPRINT`/`PORTAL`) | `docs/KE-HOACH-CAI-TIEN.md` §7 | `EffectDefinition` + `EffectSamplePlanner` | ✅ v0.11.0 |
+| Partner / Duo Emotes | `docs/KE-HOACH-CAI-TIEN.md` §9 | `WardrobeManager` (`/ma emote invite\|accept\|decline`) | ✅ v0.11.0 |
+| Theme / Palette Swapper | `docs/KE-HOACH-CAI-TIEN.md` §14 | `ThemePaletteSwapper` (`/ma author recolor`) | ✅ v0.11.0 |
+| Chest Loot Tables (`CHEST`) | `LootGenerateEvent` | `LootTableDefinition` + `ExtendedLootListener` | ✅ v0.11.0 |
+| Tick Telemetry & Adaptive LOD | `docs/KE-HOACH-CAI-TIEN.md` §15 | `TickMetricsTracker` + `EffectManager` (`/ma perf`) | ✅ v0.11.0 |
+| Showcase Packs (`lantern_festival`, `sunset_raceway`) | `docs/KE-HOACH-CAI-TIEN.md` §14 | `fixtures/showcase_packs/*` | ✅ v0.11.0 |

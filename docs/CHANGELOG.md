@@ -5,6 +5,17 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-29 — v0.11.0 (Effects v2, Partner Emotes, Theme Swapper, Chest Loot, Adaptive LOD Telemetry & Showcase Packs)
+
+- [feat] (effects): mở rộng `EffectDefinition.EffectType` & `EffectSamplePlanner` thêm 4 mẫu mới `BEAM`, `AURA`, `FOOTPRINT`, `PORTAL` (giữ sàn `>= 6` điểm cho `RING`/`PORTAL`, tia lõi thẳng cho `BEAM` ở chế độ `REDUCED`)
+- [feat] (emotes): thêm emote đôi (`partner_required`, `max_partner_distance` + constructor 12 tham số tương thích ngược) trong `EmoteDefinition`/`PackLoader`; thêm `invitePartnerEmote`, `acceptPartnerEmote`, `declinePartnerEmote`, hủy đồng bộ hai phía khi di chuyển/nhận sát thương/thoát và tôn trọng cờ `hideOtherEmotes` trong `WardrobeManager`, lệnh `/ma emote <invite|accept|decline>`
+- [feat] (loots): thêm `LootTableDefinition.TargetType.CHEST` và handler `ExtendedLootListener#onLootGenerate` chèn loot tùy chỉnh vào rương vanilla khớp key (có/không tiền tố `minecraft:`)
+- [feat] (author): thêm `ThemePaletteSwapper` (`ICE`/`SOLAR`/`EMERALD` hoặc `#FROM=#TO` tùy chỉnh) nhân bản pack đổi bảng màu nhưng giữ nguyên `namespace` & mọi ID (0 breaking warning), lệnh `/ma author recolor <src> <dst> <preset|#from=#to> [--overwrite]`
+- [feat] (perf): thêm `TickMetricsTracker` (`FULL`/`REDUCED_FAR`/`COMBAT_ONLY`, bách phân vị `p50`/`p95`/`p99`/`max`), tích hợp adaptive LOD vào `EffectManager` (cắt frame trang trí ở xa khi tải cao nhưng **luôn giữ chỉ báo `RING`**), thêm lệnh `/ma perf [reset]` và quyền `mythicassets.perf`
+- [feat] (api,examples): mở rộng `MythicAssetsApi` bằng `default` method `isHidingOtherEmotes` và `getTickP95Ms`; cập nhật `SampleAddonPlugin` log `tickP95Ms`
+- [feat] (fixtures): thêm 2 bộ pack mẫu độc lập tại `fixtures/showcase_packs/lantern_festival` (`AURA`, `FOOTPRINT`, partner emote, `CHEST` loot) và `fixtures/showcase_packs/sunset_raceway` (`PORTAL`, `BEAM`, `FOOTPRINT`, pet, mount) mà vẫn giữ nguyên bất biến 7 item của `fixtures/packs/`
+- [test] (core,paper): thêm `EffectsV2ThemeAndTelemetryCoreTest` và `EffectsV2PartnerEmoteAndChestLootPaperTest` (`@Tag("contract")`)
+
 ## 2026-12-29 — v0.10.0 (Wardrobe Loadouts/Remap, Pets, Mounts, Author Tools & Runbook)
 
 - [feat] (wardrobe): thêm `WardrobeLoadout` (`saveLoadout`, `applyLoadout`, `deleteLoadout`, `getLoadout`) và `remapCosmeticId`/`remapEmoteId` trong `PlayerWardrobeStore` & `WardrobeManager`, lệnh `/ma wardrobe loadout <save|apply|delete>` và `/ma wardrobe remap <emote|cosmetic> <oldId> <newId>`
