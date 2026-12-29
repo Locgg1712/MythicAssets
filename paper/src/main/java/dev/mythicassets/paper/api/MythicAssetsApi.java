@@ -109,6 +109,22 @@ public interface MythicAssetsApi {
         return false;
     }
 
+    default Collection<AssetId> listPetIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listMountIds() {
+        return java.util.List.of();
+    }
+
+    default boolean hasUnlockedPet(java.util.UUID playerId, AssetId petId) {
+        return false;
+    }
+
+    default boolean hasUnlockedMount(java.util.UUID playerId, AssetId mountId) {
+        return false;
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

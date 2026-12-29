@@ -5,6 +5,8 @@ import dev.mythicassets.core.MythicAssetsCore;
 import dev.mythicassets.core.PackFormatConfig;
 import dev.mythicassets.core.block.BlockLootCalculator;
 import dev.mythicassets.core.boss.RewardLedger;
+import dev.mythicassets.core.companion.MountOwnershipStore;
+import dev.mythicassets.core.companion.PetCollectionStore;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.loader.MaterialCatalog;
 import dev.mythicassets.core.model.AssetId;
@@ -20,6 +22,8 @@ import dev.mythicassets.paper.behavior.ItemBehaviorListener;
 import dev.mythicassets.paper.boss.BossEncounterManager;
 import dev.mythicassets.paper.bridge.ItemsAdderBridge;
 import dev.mythicassets.paper.command.MaCommand;
+import dev.mythicassets.paper.companion.MountManager;
+import dev.mythicassets.paper.companion.PetManager;
 import dev.mythicassets.paper.compat.PaperRuntimeCompat;
 import dev.mythicassets.paper.delivery.ExternalHostResolver;
 import dev.mythicassets.paper.delivery.HttpPackServer;
@@ -89,6 +93,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private RewardLedger rewardLedger;
     private PlayerWardrobeStore wardrobeStore;
     private WardrobeManager wardrobeManager;
+    private PetCollectionStore petStore;
+    private MountOwnershipStore mountStore;
+    private PetManager petManager;
+    private MountManager mountManager;
     private BossEncounterManager bossEncounterManager;
     private CustomBlockManager customBlockManager;
     private ExtendedLootListener extendedLootListener;
@@ -127,6 +135,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         this.rewardLedger = new RewardLedger(root.resolve("data").resolve("boss-rewards.json"));
         this.wardrobeStore = new PlayerWardrobeStore(root.resolve("data").resolve("wardrobe.json"));
+        this.petStore = new PetCollectionStore(root.resolve("data").resolve("pets.json"));
+        this.mountStore = new MountOwnershipStore(root.resolve("data").resolve("mounts.json"));
         try {
             rewardLedger.load();
         } catch (IOException ex) {
@@ -137,6 +147,16 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         } catch (IOException ex) {
             getLogger().warning("[WardrobeStore] Không thể nạp wardrobe.json: " + ex.getMessage());
         }
+        try {
+            petStore.load();
+        } catch (IOException ex) {
+            getLogger().warning("[PetStore] Không thể nạp pets.json: " + ex.getMessage());
+        }
+        try {
+            mountStore.load();
+        } catch (IOException ex) {
+            getLogger().warning("[MountStore] Không thể nạp mounts.json: " + ex.getMessage());
+        }
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
@@ -146,6 +166,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             this, itemFactory, effectManager, betterModelHook, wardrobeStore,
             this::getActiveSnapshot, this::getEmojiReplacer
         );
+        this.petManager = new PetManager(this, effectManager, betterModelHook, petStore, this::getActiveSnapshot);
+        this.mountManager = new MountManager(this, effectManager, betterModelHook, mountStore, this::getActiveSnapshot);
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
@@ -202,6 +224,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(itemAutoUpdater, this);
         pm.registerEvents(effectManager, this);
         pm.registerEvents(wardrobeManager, this);
+        pm.registerEvents(petManager, this);
+        pm.registerEvents(mountManager, this);
         pm.registerEvents(bossEncounterManager, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, effectManager), this);
         pm.registerEvents(customBlockManager, this);
@@ -259,6 +283,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         lifecycleEpoch.incrementAndGet();
         if (bossEncounterManager != null) {
             bossEncounterManager.cancelAll();
+        }
+        if (mountManager != null) {
+            mountManager.shutdown();
+        }
+        if (petManager != null) {
+            petManager.shutdown();
         }
         if (wardrobeManager != null) {
             wardrobeManager.shutdown();
@@ -463,8 +493,15 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         if (bossEncounterManager != null) {
             bossEncounterManager.setDefaultCooldownSeconds(getConfig().getLong("bosses.default-ritual-cooldown-seconds", 10L));
         }
+        java.util.List<String> arenaWorlds = getConfig().getStringList("wardrobe.arena-worlds");
         if (wardrobeManager != null) {
-            wardrobeManager.setArenaWorlds(getConfig().getStringList("wardrobe.arena-worlds"));
+            wardrobeManager.setArenaWorlds(arenaWorlds);
+        }
+        if (petManager != null) {
+            petManager.setArenaWorlds(arenaWorlds);
+        }
+        if (mountManager != null) {
+            mountManager.setArenaWorlds(arenaWorlds);
         }
     }
 
@@ -680,6 +717,26 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return mythicMobsHook != null && mythicMobsHook.isAvailable();
     }
 
+    @Override
+    public Collection<AssetId> listPetIds() {
+        return activeSnapshot.pets().values().stream().map(dev.mythicassets.core.model.PetDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listMountIds() {
+        return activeSnapshot.mounts().values().stream().map(dev.mythicassets.core.model.MountDefinition::id).toList();
+    }
+
+    @Override
+    public boolean hasUnlockedPet(java.util.UUID playerId, AssetId petId) {
+        return petStore != null && petId != null && petStore.hasPet(playerId, petId.asString());
+    }
+
+    @Override
+    public boolean hasUnlockedMount(java.util.UUID playerId, AssetId mountId) {
+        return mountStore != null && mountId != null && mountStore.hasMount(playerId, mountId.asString());
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -724,6 +781,22 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public WardrobeManager getWardrobeManager() {
         return wardrobeManager;
+    }
+
+    public PlayerWardrobeStore getWardrobeStore() {
+        return wardrobeStore;
+    }
+
+    public PetCollectionStore getPetStore() {
+        return petStore;
+    }
+
+    public PetManager getPetManager() {
+        return petManager;
+    }
+
+    public MountManager getMountManager() {
+        return mountManager;
     }
 
     public CustomBlockManager getCustomBlockManager() {

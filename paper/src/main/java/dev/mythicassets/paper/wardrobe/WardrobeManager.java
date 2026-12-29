@@ -271,6 +271,50 @@ public final class WardrobeManager implements Listener {
         persistQuietly();
     }
 
+    public ActionResult saveLoadout(Player player, String name, String context) {
+        if (player == null || name == null || name.isBlank()) {
+            return new ActionResult(false, "Cú pháp: /ma wardrobe loadout save <name> [context]");
+        }
+        var saved = store.saveLoadout(player.getUniqueId(), name, context);
+        persistQuietly();
+        return new ActionResult(true, "Đã lưu bộ đồ '" + saved.name() + "' (context=" + saved.context()
+            + ", slots=" + saved.equippedCosmetics().keySet() + ").");
+    }
+
+    public ActionResult applyLoadout(Player player, String name) {
+        if (player == null || name == null || name.isBlank()) {
+            return new ActionResult(false, "Cú pháp: /ma wardrobe loadout apply <name>");
+        }
+        var applied = store.applyLoadout(player.getUniqueId(), name);
+        if (applied.isEmpty()) {
+            return new ActionResult(false, "Không tìm thấy bộ đồ '" + name + "'.");
+        }
+        restoreAllOverlays(player);
+        applyWorldCosmeticVisibility(player);
+        persistQuietly();
+        return new ActionResult(true, "Đã áp dụng bộ đồ '" + applied.get().name() + "'.");
+    }
+
+    public ActionResult deleteLoadout(Player player, String name) {
+        if (player == null || name == null || name.isBlank()) {
+            return new ActionResult(false, "Cú pháp: /ma wardrobe loadout delete <name>");
+        }
+        boolean deleted = store.deleteLoadout(player.getUniqueId(), name);
+        if (deleted) {
+            persistQuietly();
+        }
+        return new ActionResult(deleted, deleted ? "Đã xóa bộ đồ '" + name + "'." : "Không tìm thấy bộ đồ '" + name + "'.");
+    }
+
+    public String remapWardrobeId(boolean isEmote, String oldId, String newId) {
+        int affected = isEmote ? store.remapEmoteId(oldId, newId) : store.remapCosmeticId(oldId, newId);
+        if (affected > 0) {
+            persistQuietly();
+        }
+        return "[MythicAssets] Đã ánh xạ " + (isEmote ? "emote " : "cosmetic ")
+            + oldId + " -> " + newId + " (" + affected + " hồ sơ bị ảnh hưởng).";
+    }
+
     public String formatWardrobeSummary(Player player) {
         if (player == null) {
             return "[MythicAssets] Wardrobe yêu cầu người chơi.";
