@@ -1,11 +1,13 @@
 package dev.mythicassets.paper.delivery;
 
+import dev.mythicassets.paper.item.TextFormatter;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 
@@ -19,17 +21,27 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Tracks per-player client resource pack status separately (accepted, declined, failed download,
- * loaded, etc.) and dispatches versioned pack URLs after HEAD self-check.
+ * loaded, etc.), enforces optional kick-on-decline/fail and pack-lock policies, and dispatches
+ * versioned pack URLs from either the embedded HTTP server or an external host.
  */
 public final class PackDeliveryManager implements Listener {
 
     public static final UUID PACK_UUID = UUID.nameUUIDFromBytes("mythicassets:pack".getBytes(StandardCharsets.UTF_8));
+    public static final String DEFAULT_KICK_DECLINE_MSG = "&cBạn cần chấp nhận resource pack để tham gia server.";
+    public static final String DEFAULT_KICK_FAIL_MSG = "&cKhông thể tải resource pack. Vui lòng thử kết nối lại.";
 
     private final HttpPackServer httpServer;
     private volatile String publicBaseUrl;
     private volatile boolean sendOnJoin;
     private volatile boolean required;
     private volatile String prompt;
+
+    private volatile ExternalHostResolver externalHostResolver = new ExternalHostResolver(false, "");
+    private volatile boolean kickOnDecline = false;
+    private volatile String kickDeclineMessage = DEFAULT_KICK_DECLINE_MSG;
+    private volatile boolean kickOnFail = false;
+    private volatile String kickFailMessage = DEFAULT_KICK_FAIL_MSG;
+    private volatile PackLockService packLockService = new PackLockService(false, 30L, true);
 
     private final Map<UUID, PlayerResourcePackStatusEvent.Status> statuses = new ConcurrentHashMap<>();
     private volatile String activeUrl;
@@ -48,20 +60,61 @@ public final class PackDeliveryManager implements Listener {
     }
 
     public void updateConfig(String publicBaseUrl, boolean sendOnJoin, boolean required, String prompt) {
-        this.publicBaseUrl = stripTrailingSlash(publicBaseUrl);
+        this.publicBaseUrl = ExternalHostResolver.stripTrailingSlash(publicBaseUrl);
         this.sendOnJoin = sendOnJoin;
         this.required = required;
         this.prompt = prompt == null ? "MythicAssets resource pack" : prompt;
     }
 
+    public void updateHardeningConfig(
+        ExternalHostResolver externalHostResolver,
+        boolean kickOnDecline,
+        String kickDeclineMessage,
+        boolean kickOnFail,
+        String kickFailMessage,
+        PackLockService packLockService
+    ) {
+        this.externalHostResolver = externalHostResolver == null
+            ? new ExternalHostResolver(false, "") : externalHostResolver;
+        this.kickOnDecline = kickOnDecline;
+        this.kickDeclineMessage = (kickDeclineMessage == null || kickDeclineMessage.isBlank())
+            ? DEFAULT_KICK_DECLINE_MSG : kickDeclineMessage;
+        this.kickOnFail = kickOnFail;
+        this.kickFailMessage = (kickFailMessage == null || kickFailMessage.isBlank())
+            ? DEFAULT_KICK_FAIL_MSG : kickFailMessage;
+        this.packLockService = packLockService == null
+            ? new PackLockService(false, 30L, true) : packLockService;
+    }
+
+    public boolean isExternalHostActive() {
+        return externalHostResolver.isActive();
+    }
+
+    public PackLockService getPackLockService() {
+        return packLockService;
+    }
+
+    public String getDeliveryModeLabel() {
+        if (externalHostResolver.isActive()) {
+            return "external-host";
+        }
+        if (httpServer != null && httpServer.isRunning()) {
+            return "embedded-http:" + httpServer.getPort();
+        }
+        return "off";
+    }
+
     public String publishAndGetUrl(String buildId, String sha1Hex, byte[] zipBytes) {
-        String path = httpServer.registerPack(buildId, sha1Hex, zipBytes);
-        String base = publicBaseUrl != null && !publicBaseUrl.isBlank()
+        String path = "/packs/" + buildId + "/" + sha1Hex + ".zip";
+        if (httpServer != null && zipBytes != null) {
+            path = httpServer.registerPack(buildId, sha1Hex, zipBytes);
+        }
+        String embeddedBase = (publicBaseUrl != null && !publicBaseUrl.isBlank())
             ? publicBaseUrl
-            : "http://127.0.0.1:" + httpServer.getPort();
-        String url = base + path;
+            : (httpServer != null ? "http://127.0.0.1:" + httpServer.getPort() : "");
+        String url = externalHostResolver.resolveUrl(buildId, sha1Hex, embeddedBase, path);
         this.activeUrl = url;
-        this.activeSha1Bytes = HexFormat.of().parseHex(sha1Hex);
+        this.activeSha1Bytes = sha1Hex == null ? null : HexFormat.of().parseHex(sha1Hex);
         this.activeBuildId = buildId;
         return url;
     }
@@ -69,14 +122,21 @@ public final class PackDeliveryManager implements Listener {
     public boolean broadcastIfReachable() {
         String url = this.activeUrl;
         byte[] hash = this.activeSha1Bytes;
-        if (url == null || hash == null || !httpServer.isRunning()) {
+        boolean external = externalHostResolver.isActive();
+        if (url == null || hash == null || (!external && (httpServer == null || !httpServer.isRunning()))) {
             return false;
         }
-        String localCheckUrl = url;
-        if (publicBaseUrl != null && !publicBaseUrl.isBlank() && url.startsWith(publicBaseUrl)) {
-            localCheckUrl = "http://127.0.0.1:" + httpServer.getPort() + url.substring(publicBaseUrl.length());
+        boolean reachable;
+        if (external) {
+            reachable = HttpPackServer.checkUrlReachable(url, Duration.ofSeconds(3));
+        } else {
+            String localCheckUrl = url;
+            if (publicBaseUrl != null && !publicBaseUrl.isBlank() && url.startsWith(publicBaseUrl)) {
+                localCheckUrl = "http://127.0.0.1:" + httpServer.getPort() + url.substring(publicBaseUrl.length());
+            }
+            reachable = httpServer.selfCheckReachable(localCheckUrl, Duration.ofSeconds(3));
         }
-        if (!httpServer.selfCheckReachable(localCheckUrl, Duration.ofSeconds(3))) {
+        if (!reachable) {
             return false;
         }
         statuses.clear();
@@ -98,6 +158,30 @@ public final class PackDeliveryManager implements Listener {
         player.setResourcePack(PACK_UUID, url, hash, Component.text(prompt), required);
     }
 
+    public void handlePackStatus(Player player, PlayerResourcePackStatusEvent.Status status) {
+        if (player == null || status == null) {
+            return;
+        }
+        UUID playerId = player.getUniqueId();
+        recordStatus(playerId, status);
+        switch (status) {
+            case ACCEPTED, DOWNLOADED -> packLockService.lock(playerId);
+            case SUCCESSFULLY_LOADED -> packLockService.unlock(playerId);
+            case DECLINED -> {
+                packLockService.unlock(playerId);
+                if (kickOnDecline) {
+                    player.kick(TextFormatter.format(kickDeclineMessage, null));
+                }
+            }
+            case FAILED_DOWNLOAD, INVALID_URL, FAILED_RELOAD, DISCARDED -> {
+                packLockService.unlock(playerId);
+                if (kickOnFail) {
+                    player.kick(TextFormatter.format(kickFailMessage, null));
+                }
+            }
+        }
+    }
+
     public void recordStatus(UUID playerId, PlayerResourcePackStatusEvent.Status status) {
         if (playerId != null && status != null) {
             statuses.put(playerId, status);
@@ -116,6 +200,11 @@ public final class PackDeliveryManager implements Listener {
         statuses.clear();
     }
 
+    public void shutdown() {
+        packLockService.clearAll();
+        statuses.clear();
+    }
+
     public String getActiveUrl() {
         return activeUrl;
     }
@@ -131,26 +220,24 @@ public final class PackDeliveryManager implements Listener {
         }
     }
 
+    @EventHandler(ignoreCancelled = true)
+    public void onMove(PlayerMoveEvent event) {
+        if (packLockService.shouldCancelMove(event.getPlayer().getUniqueId(), event.getFrom(), event.getTo())) {
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        statuses.remove(event.getPlayer().getUniqueId());
+        UUID playerId = event.getPlayer().getUniqueId();
+        statuses.remove(playerId);
+        packLockService.unlock(playerId);
     }
 
     @EventHandler
     public void onPackStatus(PlayerResourcePackStatusEvent event) {
         if (PACK_UUID.equals(event.getID())) {
-            recordStatus(event.getPlayer().getUniqueId(), event.getStatus());
+            handlePackStatus(event.getPlayer(), event.getStatus());
         }
-    }
-
-    private static String stripTrailingSlash(String s) {
-        if (s == null) {
-            return null;
-        }
-        String r = s.trim();
-        while (r.endsWith("/")) {
-            r = r.substring(0, r.length() - 1);
-        }
-        return r;
     }
 }

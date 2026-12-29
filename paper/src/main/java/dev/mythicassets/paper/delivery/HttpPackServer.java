@@ -24,12 +24,26 @@ public final class HttpPackServer {
     private final Map<String, byte[]> servedPacks = new ConcurrentHashMap<>();
     private final String bindHost;
     private final int configuredPort;
+    private volatile RateLimiter rateLimiter;
     private HttpServer server;
     private int actualPort = -1;
 
     public HttpPackServer(String bindHost, int configuredPort) {
+        this(bindHost, configuredPort, new RateLimiter(true, 10));
+    }
+
+    public HttpPackServer(String bindHost, int configuredPort, RateLimiter rateLimiter) {
         this.bindHost = (bindHost == null || bindHost.isBlank()) ? "0.0.0.0" : bindHost;
         this.configuredPort = configuredPort;
+        this.rateLimiter = rateLimiter == null ? new RateLimiter(false, 0) : rateLimiter;
+    }
+
+    public RateLimiter getRateLimiter() {
+        return rateLimiter;
+    }
+
+    public void setRateLimiter(RateLimiter rateLimiter) {
+        this.rateLimiter = rateLimiter == null ? new RateLimiter(false, 0) : rateLimiter;
     }
 
     public synchronized void start() throws IOException {
@@ -70,6 +84,13 @@ public final class HttpPackServer {
     }
 
     public boolean selfCheckReachable(String url, Duration timeout) {
+        return checkUrlReachable(url, timeout);
+    }
+
+    public static boolean checkUrlReachable(String url, Duration timeout) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
         try {
             HttpClient client = HttpClient.newBuilder().connectTimeout(timeout).build();
             HttpRequest req = HttpRequest.newBuilder()
@@ -85,6 +106,16 @@ public final class HttpPackServer {
     }
 
     private void handlePackRequest(HttpExchange exchange) throws IOException {
+        RateLimiter rl = this.rateLimiter;
+        if (rl != null) {
+            String clientIp = extractClientIp(exchange);
+            if (!rl.tryAcquire(clientIp)) {
+                exchange.getResponseHeaders().set("Retry-After", "1");
+                exchange.sendResponseHeaders(429, -1);
+                exchange.close();
+                return;
+            }
+        }
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
         byte[] data = servedPacks.get(path);
@@ -106,5 +137,16 @@ public final class HttpPackServer {
             }
         }
         exchange.close();
+    }
+
+    private static String extractClientIp(HttpExchange exchange) {
+        InetSocketAddress remote = exchange.getRemoteAddress();
+        if (remote == null) {
+            return "unknown";
+        }
+        if (remote.getAddress() != null) {
+            return remote.getAddress().getHostAddress();
+        }
+        return remote.getHostString();
     }
 }

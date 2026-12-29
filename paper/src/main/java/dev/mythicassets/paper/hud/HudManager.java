@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -43,6 +44,7 @@ public final class HudManager implements Listener {
     private final Map<UUID, Set<String>> shownHuds = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, BossBar>> bossBars = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSentTick = new ConcurrentHashMap<>();
+    private volatile Predicate<UUID> hudSuppressedCheck = id -> false;
     private BukkitTask task;
     private long tickCounter = 0L;
 
@@ -57,6 +59,22 @@ public final class HudManager implements Listener {
         this.plugin = plugin;
         this.snapshotSupplier = snapshotSupplier;
         this.emojiSupplier = emojiSupplier;
+    }
+
+    public void setHudSuppressedCheck(Predicate<UUID> check) {
+        this.hudSuppressedCheck = check == null ? id -> false : check;
+    }
+
+    public void hideAllBossBars(Player player) {
+        if (player == null) {
+            return;
+        }
+        Map<String, BossBar> playerBars = bossBars.remove(player.getUniqueId());
+        if (playerBars != null) {
+            for (BossBar bar : playerBars.values()) {
+                player.hideBossBar(bar);
+            }
+        }
     }
 
     public void start() {
@@ -123,12 +141,7 @@ public final class HudManager implements Listener {
         UUID playerId = event.getPlayer().getUniqueId();
         hiddenHuds.remove(playerId);
         shownHuds.remove(playerId);
-        Map<String, BossBar> bars = bossBars.remove(playerId);
-        if (bars != null) {
-            for (BossBar bar : bars.values()) {
-                event.getPlayer().hideBossBar(bar);
-            }
-        }
+        hideAllBossBars(event.getPlayer());
         String prefix = playerId + "|";
         lastSentTick.keySet().removeIf(k -> k.startsWith(prefix));
     }
@@ -148,6 +161,10 @@ public final class HudManager implements Listener {
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID playerId = player.getUniqueId();
+            if (hudSuppressedCheck.test(playerId)) {
+                hideAllBossBars(player);
+                continue;
+            }
             for (HudDefinition hud : snapshot.huds().values()) {
                 String id = hud.id().asString();
                 if (!isEnabledFor(playerId, hud)) {
