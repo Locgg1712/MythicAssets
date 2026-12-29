@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:0.7.0")
+    compileOnly("dev.mythicassets:mythicassets-api:0.9.0")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:0.7.0")
+    implementation("dev.mythicassets:mythicassets-core:0.9.0")
 }
 ```
 
-Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.7.0.jar"))`.
+Or drop `mythicassets-api-0.9.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.9.0.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager` and `MythicAssetsRegistryReloadEvent`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 
@@ -55,6 +55,8 @@ Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder
 | Custom durability, glow, dye, enchantments, attributes, food | Yes |
 | Declarative item behaviors (`RIGHT_CLICK`, `LEFT_CLICK`, `EAT`, `HIT`) with quiet-sound cooldown ActionBar & deduplicated ready timers | Yes |
 | Reusable Custom Effects (`RING`, `TRAIL`, `IMPACT`, audience filtering, `#RRGGBB` dust, per-player `NORMAL`/`REDUCED` particle mode) | Yes (`EffectDefinition`, `EffectSamplePlanner`, `EffectManager`, `/ma effect`) |
+| Ritual & Boss Encounters (`Shadow Altar` + `Shadow Knight`, `ARC`/`CIRCLE`/`LINE` telegraph hitbox parity, phases, `RewardLedger`, fallback mob) | Yes (`BossEncounterManager`, `/ma boss`, headless-verified) |
+| Victory Emotes & Cosmetics Wardrobe (`HEAD`/`BACK`/`WEAPON_SKIN`/`AURA`, preview while locked, auto-interrupt, preserves real items, arena hiding) | Yes (`PlayerWardrobeStore`, `WardrobeManager`, `/ma emote`, `/ma wardrobe`, headless-verified) |
 | Custom Armor (vanilla `equipment` JSON + `EquippableComponent`) | Yes (no core shaders required) |
 | Font images / Emojis (deterministic PUA `U+E000..U+F7FF`, `:emoji:` chat/sign/anvil/book/inventory/scoreboard) | Yes (shared `FontReplacer` + `ExtendedEmojiListener`) |
 | Negative/positive pixel shift font (`SpaceFont` `U+F801..U+F82D`, `:space_<N>:`) | Yes |
@@ -69,7 +71,7 @@ Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder
 | Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict, format-drift & `W_MULTIPLE_ATLASES` guards) | Yes |
 | Atomic Versioned Build Store + Rollback + Async Build Diff & Conflict Scanner | Yes (`BuildDiffCalculator`, `PackConflictScanner`) |
 | Embedded JDK HTTP Pack Delivery + `HEAD` self-check + external-host + rate-limit + pack-lock + kick + proxy mode/dedup | Yes (see [pack-delivery.md](docs/pack-delivery.md)) |
-| Soft-depend Protection & Mob Hooks (`WorldGuard`, `GriefPrevention`, `Towny`, `MythicMobs`, fake-event fallback) | Yes (reflection-only, zero hard deps) |
+| Soft-depend Protection, Model & Mob Hooks (`WorldGuard`, `GriefPrevention`, `Towny`, `BetterModel`, `MythicMobs`, fake-event fallback) | Yes (reflection-only, zero hard deps) |
 | ItemsAdder 4.x Static + Data-Safe Runtime Migrator (`/ma import itemsadder` & `/ma migrate itemsadder`) | Yes (5 asset layouts, dual block syntax, `enabled: false`, `recipes.cooking`, `--strict`, pre-validation + IA rollback, batched chunk scan — see [importer.md](docs/importer.md)) |
 | Optional Reflection-Only ItemsAdder Soft-Bridge | Yes (`CustomStack`, `CustomBlock`, `CustomFurniture`, `FontImageWrapper`; never shades JARs) |
 
@@ -80,11 +82,11 @@ Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder
 | `/ma validate` | `mythicassets.validate` (`op`) | Validate all packs & imports without writing files |
 | `/ma conflicts` | `mythicassets.validate` (`op`) | Categorize ID, path/case, sound, font & atlas conflicts without writing files |
 | `/ma build` | `mythicassets.build` (`op`) | Async single-flight deterministic build |
-| `/ma diff [buildA] <buildB>` | `mythicassets.admin` (`op`) | Async diff comparing active build (or `buildA`) vs `buildB` across registries (incl. effects), auto-updates, breaking warnings & ZIP SHA-256 entries |
+| `/ma diff [buildA] <buildB>` | `mythicassets.admin` (`op`) | Async diff comparing active build (or `buildA`) vs `buildB` across registries (incl. effects/bosses/emotes/cosmetics), auto-updates, breaking warnings & ZIP SHA-256 entries |
 | `/ma apply <build> [--preview]` | `mythicassets.admin` (`op`) | Async diff preview (`--preview`) or verify SHA-256, activate build, reload recipes/HUDs, refresh furniture & broadcast HTTP pack |
 | `/ma rollback` | `mythicassets.admin` (`op`) | Restore previous valid build and re-push pack |
-| `/ma reload` | `mythicassets.admin` (`op`) | Reload `config.yml`, item auto-updater, crafting rules, block display caps, HTTP/proxy delivery, and active build in-place |
-| `/ma list [category]` | `mythicassets.inspect` (`op`) | List `items`, `blocks`, `furniture`, `fonts`, `huds`, `effects`, `sounds`, `recipes`, `loots`, or `builds` |
+| `/ma reload` | `mythicassets.admin` (`op`) | Reload `config.yml`, item auto-updater, crafting rules, block display caps, boss/wardrobe config, HTTP/proxy delivery, and active build in-place |
+| `/ma list [category]` | `mythicassets.inspect` (`op`) | List `items`, `blocks`, `furniture`, `fonts`, `huds`, `effects`, `bosses`, `emotes`, `cosmetics`, `sounds`, `recipes`, `loots`, or `builds` |
 | `/ma give <player> <id> [amount]` | `mythicassets.give` (`op`) | Grant item with full-inventory fit guard (no partial grants) |
 | `/ma inspect` | `mythicassets.inspect` (`op`) | Inspect held item, or ray-trace looked-at custom furniture / block |
 | `/ma rename <name>` | `mythicassets.rename` (`op`) | Rename held item with MiniMessage / `&` / `:emoji:` support |
@@ -94,17 +96,21 @@ Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder
 | `/ma emoji [filter]` | `mythicassets.emoji` (`op`) | List assigned emoji glyphs |
 | `/ma hud <list\|show\|hide> [id]` | `mythicassets.hud` (`op`) | Toggle ActionBar/BossBar HUDs |
 | `/ma effect <list\|preview\|quality\|stop> [args]` | `mythicassets.effect` (`true`) | List/preview custom effects, stop active effects, or toggle `normal`/`reduced` particle mode |
+| `/ma boss <list\|check\|preview\|status\|rewards\|cancel>` | `mythicassets.boss` (`op`) | Check readiness, preview telegraph hitboxes, inspect active fights/rewards, or cancel encounters |
+| `/ma emote <list\|play\|preview\|stop\|hide-others>` | `mythicassets.emote` (`true`) | List, preview (even while locked), play unlocked emotes, stop, or hide other players' emotes |
+| `/ma wardrobe [list\|gui\|equip\|unequip\|unlock\|audit]` | `mythicassets.wardrobe` (`true`; `unlock`/`audit` `op`) | Manage unlocked cosmetics, open wardrobe GUI, or audit missing IDs after pack upgrades |
 | `/ma playsound <id> [player] [vol] [pitch]` | `mythicassets.playsound` (`op`) | Play custom sound event |
 | `/ma repair [player]` | `mythicassets.admin` (`op`) | Repair held MythicAssets item |
-| `/ma status` | `mythicassets.admin` (`op`) | Show MC version/tier, pack format range, `RecipeChoice` mode, counts (incl. effects & loots), auto-updater, proxy mode, HTTP health/cache, hooks (`MythicMobs`), bridge status |
+| `/ma status` | `mythicassets.admin` (`op`) | Show MC version/tier, pack format range, `RecipeChoice` mode, counts (incl. effects/bosses/emotes/cosmetics), auto-updater, proxy mode, HTTP health/cache, hooks (`MythicMobs`, `BetterModel`), bridge status |
 | `/ma import itemsadder [path] [--apply] [--overwrite] [--strict]` | `mythicassets.admin` (`op`) | Dry-run preview (5 layouts, dual blocks, cooking, missing assets & collisions), safe staged apply, backup+overwrite, or strict abort on unsupported fields |
 | `/ma migrate itemsadder <inventory\|world\|all> [target] [--apply]` | `mythicassets.admin` (`op`) | Dry-run or tick-budgeted batched runtime migration of ItemsAdder items, containers, placed blocks & furniture with pre-validation and IA rollback |
 
 ## Architecture
 
-- `core/` — 100% Bukkit/Paper-free (Java 21 bytecode) validation, `PackConflictScanner`, `MinecraftPackFormats` (`1.21.4`–`26.4.1`), YAML loader (templates/variants/graphics/overlays/loots/effects), `EffectSamplePlanner`, `ItemModelJsonGenerator`, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/`FontReplacer`/`SpaceFont`/HUD-bar engine, `BlockLootCalculator`, `ExtendedLootEvaluator`, `WorldRuleMatcher`, sound merger, atomic `BuildStore`, `BuildDiffCalculator`, `ItemsAdderImporter`, `ItemsAdderIdMapper`, and `MigrationReport`.
-- `paper/` — Multi-version Paper runtime (`1.21.4+` / `26.1`–`26.4.1`), `PaperRuntimeCompat`, `RecipeChoiceCompat`, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, `ItemAutoUpdater`, 10-type PDC-native recipes + custom fuel, behaviors + `EffectManager`, custom blocks (with optional per-chunk display cap), advanced furniture, protection & `MythicMobs` hooks, `ExtendedLootListener`, HUDs, extended emoji listeners, 10-type GUI browser, hardened embedded HTTP/proxy delivery, reflection-only ItemsAdder bridge (incl. rollback methods), batched `ItemsAdderRuntimeMigrator`, and `/ma` CLI.
-- `fixtures/` — Minimal C01 fixture (`shadowmancer`) and full showcase fixture (`shadowmancer_full` with 3 Shadow Staff effects).
+- `core/` — 100% Bukkit/Paper-free (Java 21 bytecode) validation, `PackConflictScanner`, `MinecraftPackFormats` (`1.21.4`–`26.4.1`), YAML loader (templates/variants/graphics/overlays/loots/effects/bosses/emotes/cosmetics), `EffectSamplePlanner`, `TelegraphGeometry`, `BossEncounterStateMachine`, `RewardLedger`, `PlayerWardrobeStore`, `ItemModelJsonGenerator`, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/`FontReplacer`/`SpaceFont`/HUD-bar engine, `BlockLootCalculator`, `ExtendedLootEvaluator`, `WorldRuleMatcher`, sound merger, atomic `BuildStore`, `BuildDiffCalculator`, `ItemsAdderImporter`, `ItemsAdderIdMapper`, and `MigrationReport`.
+- `paper/` — Multi-version Paper runtime (`1.21.4+` / `26.1`–`26.4.1`), `PaperRuntimeCompat`, `RecipeChoiceCompat`, expanded public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, `ItemAutoUpdater`, 10-type PDC-native recipes + custom fuel, behaviors + `EffectManager`, `BossEncounterManager`, `WardrobeManager`, custom blocks (with optional per-chunk display cap), advanced furniture, protection/`BetterModel`/`MythicMobs` hooks, `ExtendedLootListener`, HUDs, extended emoji listeners, 10-type GUI browser, hardened embedded HTTP/proxy delivery, reflection-only ItemsAdder bridge (incl. rollback methods), batched `ItemsAdderRuntimeMigrator`, and `/ma` CLI.
+- `examples/sample-addon/` — Minimal external Paper plugin demonstrating `MythicAssetsApi` and `MythicAssetsRegistryReloadEvent`.
+- `fixtures/` — Minimal C01 fixture (`shadowmancer`) and full showcase fixture (`shadowmancer_full` with 3 Shadow Staff effects, `shadow_knight` boss, `shadow_bow` emote, and `shadow_crown` cosmetic).
 - `docs/` — [Roadmap](docs/ROADMAP.md), [Product Plan](docs/KE-HOACH-CAI-TIEN.md), [Shift-Left Testing](docs/KIEM_THU_SHIFT_LEFT.md), [Benchmarks](docs/benchmarks.md), [Schema v1](docs/schema.md), [Pack Delivery](docs/pack-delivery.md), [ItemsAdder Importer](docs/importer.md), [Error Codes](docs/errors.md), [v0.5.0 Review](docs/review-v0.5.0.md), [Release Checklist](docs/release.md).
 
 ## Build & Verify
@@ -112,7 +118,7 @@ Or drop `mythicassets-api-0.7.0.jar` directly into your project's `libs/` folder
 Run `./gradlew quickCheck --continuous` while editing Java, pack fixtures or plugin YAML.
 See the [shift-left testing guide](docs/KIEM_THU_SHIFT_LEFT.md) for JaCoCo, PIT,
 and saving a baseline before refactoring. The [product roadmap](docs/KE-HOACH-CAI-TIEN.md)
-describes proposed features beyond v0.7.0.
+tracks the remaining live-server/client checks for v1.0.0 and post-1.0 proposals.
 
 ```bash
 # Default (Paper 26.3.build.278-stable)

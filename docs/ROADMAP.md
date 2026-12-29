@@ -28,17 +28,17 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 
 ## Hướng phát triển tiếp theo
 
-Các mốc dưới đây phản ánh trạng thái hiện tại ở **v0.7.0**. Ưu tiên kiểm thử trên server Paper thật và mở rộng gói RPG mẫu.
+Các mốc dưới đây phản ánh trạng thái hiện tại ở **v0.9.0**. Ưu tiên kiểm thử trên server Paper thật và hoàn thiện mốc phát hành ổn định `1.0.0`.
 
 | Phiên bản | Mục tiêu | Trạng thái / Cách đánh giá |
 | --- | --- | --- |
 | 0.5.0 | Benchmark, migration runtime & công cụ quản trị | **Đã phát hành (headless-verified):** `ItemsAdderIdMapper`, `MigrationReport`, `ItemsAdderRuntimeMigrator`, `BuildDiffCalculator`, `PackConflictScanner`. |
 | 0.5.1 | Bảo toàn dữ liệu migration & admin async | **Đã tích hợp trong v0.7.0 (headless-verified):** quét block trong `migrateChunk`, pre-validate trước khi xóa, kiểm chứng đặt mới + rollback IA khi lỗi, idempotency, báo cáo phạm vi/chunk/thất bại, `BatchWorldMigration` theo budget ms/tick, `blocks.max-displays-per-chunk`, `/ma diff` & `--preview` bất đồng bộ kèm cảnh báo đổi build. |
 | 0.6.0 | Hoàn thiện ItemsAdder importer | **Đã tích hợp trong v0.7.0 (headless-verified):** hỗ trợ cả 5 cấu trúc thư mục asset, cú pháp kép `specific_properties.block` & `behaviours.block` (kèm kiểm tra `placed_model`), bỏ qua `enabled: false` có cảnh báo & `disabledItems`, `recipes.cooking.*` (`FURNACE`/`BLASTING`/`SMOKING`/`CAMPFIRE`), `--strict` và `migration.aliases`. Đạt 12/12 ca `ItemsAdderImportProbe`. |
-| 0.7.0 | Custom Effects Engine & Shadow Staff templates | **Đã tích hợp (headless-verified):** `EffectDefinition` (`RING`/`TRAIL`/`IMPACT`), `EffectSamplePlanner`, `EffectManager` (`NORMAL`/`REDUCED`, lọc audience, hủy task khi ngắt/quit, deduplicate timer hồi chiêu), 3 hiệu ứng mẫu trên `shadowmancer_full`, `/ma effect <list\|preview\|quality\|stop>`, `/ma list effects`, thông báo ActionBar hồi chiêu im âm thanh. *(Cần nghiệm thu hình ảnh & đo p95/p99 tick trên server Paper thật.)* |
-| 0.8.0 | Boss & nghi lễ Shadowmancer | Tích hợp hoàn chỉnh `Shadow Altar` + `Shadow Knight` qua BetterModel và MythicMobs |
-| 0.9.0 | Emote, tủ đồ & ổn định API | Động tác chiến thắng/phụ kiện thử nghiệm, plugin mẫu dùng `MythicAssetsApi` |
-| 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế, kết quả hiệu năng, quy trình nâng cấp và khôi phục đã thử thành công |
+| 0.7.0 | Custom Effects Engine & Shadow Staff templates | **Đã phát hành (headless-verified):** `EffectDefinition` (`RING`/`TRAIL`/`IMPACT`), `EffectSamplePlanner`, `EffectManager` (`NORMAL`/`REDUCED`, lọc audience, hủy task khi ngắt/quit, deduplicate timer hồi chiêu), 3 hiệu ứng mẫu trên `shadowmancer_full`, `/ma effect <list\|preview\|quality\|stop>`, `/ma list effects`, thông báo ActionBar hồi chiêu im âm thanh. *(Cần nghiệm thu hình ảnh & đo p95/p99 tick trên server Paper thật.)* |
+| 0.8.0 | Boss & nghi lễ Shadowmancer | **Đã tích hợp trong v0.9.0 (headless-verified):** `BossDefinition`, `TelegraphGeometry` (`ARC`/`CIRCLE`/`LINE`, khớp vùng hiển thị & hitbox cả chế độ `REDUCED`), `BossEncounterStateMachine` (ngắt telegraph, không kẹt hit-react, chuyển phase, hủy không phát thưởng), `RewardLedger` lưu JSON idempotent, `BetterModelHook` & `MythicMobsHook` mở rộng (reflection-only), `BossEncounterManager` (khóa 1 trận/bàn thờ, không tiêu hao Orb khi thiếu plugin/model, chế độ fallback nếu cấu hình), mẫu `shadow_knight` trên `shadowmancer_full`, `/ma boss`. *(Cần kiểm thử trực tiếp với BetterModel/MythicMobs và 2 client thật.)* |
+| 0.9.0 | Emote, tủ đồ & ổn định API | **Đã tích hợp (headless-verified):** `EmoteDefinition`, `CosmeticDefinition`, `PlayerWardrobeStore` (lưu JSON, audit nâng cấp pack), `WardrobeManager` (xem trước không cần mở khóa, tự ngắt emote khi di chuyển/nhận sát thương/đổi thế giới/tử vong/quit, giữ nguyên trang bị thật & độ bền, tạm ẩn trong đấu trường), mẫu `shadow_bow` & `shadow_crown`, `/ma emote`, `/ma wardrobe`, mở rộng `MythicAssetsApi` (default method tương thích ngược), plugin mẫu `examples/sample-addon/`. *(Cần kiểm thử thực tế trên server Paper + BetterModel.)* |
+| 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế (`P01–P05`, `G01–G03`), kết quả hiệu năng p95/p99, quy trình nâng cấp và khôi phục đã thử thành công |
 
 ## Trạng thái v0.4.0
 

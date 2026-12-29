@@ -91,3 +91,13 @@
 | Kick on decline/fail | `config.yml` | `paper/delivery/PackDeliveryManager` | ✅ Sprint 2 |
 | Pack lock | `config.yml` | `paper/delivery/PackLockService` + `HudManager` | ✅ Sprint 2 |
 | Proxy mode & dedup window | `config.yml` | `paper/delivery/PackDeliveryManager` | ✅ Sprint 7 |
+
+## Effects, Bosses, Emotes & Wardrobe (v0.7.0 – v0.9.0)
+
+| Tính năng | Tham chiếu | MythicAssets | Trạng thái |
+| --- | --- | --- | --- |
+| Custom Effects (`RING`/`TRAIL`/`IMPACT`, `NORMAL`/`REDUCED`) | IA Actions/Effects | `core/effect/EffectSamplePlanner` + `paper/effect/EffectManager` | ✅ v0.7.0 |
+| Ritual & Boss Engine (telegraph hitbox parity, phase, `RewardLedger`) | BetterModel + MythicMobs | `core/boss/*` + `paper/boss/BossEncounterManager` | ✅ v0.8.0 (headless-verified) |
+| BetterModel & MythicMobs soft hooks | BetterModel API, MythicBukkit | `paper/hook/BetterModelHook` + `paper/hook/MythicMobsHook` | ✅ v0.8.0 (reflection-only) |
+| Emote & Cosmetics Wardrobe (giữ trang bị thật, tạm ẩn đấu trường) | IA Emotes/Cosmetics | `core/wardrobe/PlayerWardrobeStore` + `paper/wardrobe/WardrobeManager` | ✅ v0.9.0 (headless-verified) |
+| Public API & Sample Addon | `ServicesManager` | `paper/api/MythicAssetsApi` + `examples/sample-addon/` | ✅ v0.9.0 |

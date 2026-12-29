@@ -5,6 +5,21 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-29 — v0.9.0 (Shadowmancer Boss 0.8.0, Emotes/Wardrobe, Expanded API & Sample Addon 0.9.0)
+
+### 0.8.0 — Boss & nghi lễ Shadowmancer
+- [feat] (boss): thêm `BossDefinition`, `TelegraphGeometry` (`ARC`/`CIRCLE`/`LINE` dùng chung trục tọa độ Minecraft yaw để khớp vùng hiển thị và hitbox sát thương ở cả chế độ `NORMAL`/`REDUCED`), `BossEncounterStateMachine` (ngắt telegraph, không kẹt hit-react, chuyển phase theo ngưỡng HP, hủy trận không phát thưởng) và `RewardLedger` lưu JSON atomic/idempotent
+- [feat] (hooks): thêm `BetterModelHook` (reflection-only, `Backend` có thể inject cho test) và mở rộng `MythicMobsHook` (`Adapter`, `hasMobType`, `spawnMythicMob`, `despawnMob`)
+- [feat] (boss): thêm `BossEncounterManager` (kiểm tra sẵn sàng `READY`/`READY_FALLBACK`/`BLOCKED`, giữ nguyên vật phẩm triệu hồi khi thiếu plugin/model, khóa 1 trận/bàn thờ khi 2 người nhấn cùng lúc, đồng bộ BossBar cho người vào sau, trao thưởng 1 lần/người qua `RewardLedger`) và lệnh `/ma boss <list|check|preview|status|rewards|cancel>`
+- [feat] (fixture): bổ sung `bosses.shadow_knight` trên `fixtures/packs/shadowmancer_full/pack.yml`
+
+### 0.9.0 — Emote, tủ đồ Cosmetics, mở rộng `MythicAssetsApi` & plugin mẫu
+- [feat] (wardrobe): thêm `EmoteDefinition`, `CosmeticDefinition` (`HEAD`/`BACK`/`WEAPON_SKIN`/`AURA`), `PlayerWardrobeStore` (lưu JSON atomic, báo xung đột slot, lịch sử audit, `findMissingAfterUpgrade` giữ nguyên quyền mở khóa khi cập nhật pack) và mã lỗi `E_BOSS_INVALID`, `E_EMOTE_INVALID`, `E_COSMETIC_INVALID`
+- [feat] (wardrobe): thêm `WardrobeManager` (xem trước emote khi đang khóa, fallback an toàn khi thiếu BetterModel, tự ngắt emote khi di chuyển/nhận sát thương/đổi thế giới/tử vong/quit, giữ nguyên trang bị thật khi mặc/tháo/shutdown, tạm ẩn cosmetic trong `wardrobe.arena-worlds` rồi khôi phục khi rời đấu trường), GUI tủ đồ cơ bản và lệnh `/ma emote`, `/ma wardrobe`
+- [feat] (api,examples): mở rộng `MythicAssetsApi` bằng các `default` method tương thích ngược (`listEffectIds`, `listBossIds`, `listEmoteIds`, `listCosmeticIds`, `hasUnlockedEmote`, `hasUnlockedCosmetic`, `isBetterModelAvailable`, `isMythicMobsAvailable`), bổ sung plugin mẫu tại `examples/sample-addon/`
+- [feat] (diff,validation): `PackLoader`, `DeterministicPackBuilder` và `BuildDiffCalculator` hỗ trợ/kiểm tra chéo/diff đầy đủ `bosses`, `emotes`, `cosmetics` và cảnh báo tham chiếu bị xóa
+- [test] (core,paper): thêm `BossAndRitualCoreTest`, `WardrobeAndCosmeticsCoreTest`, `BossEncounterAndHooksTest`, `WardrobeAndApiIntegrationTest` và mở rộng `ShadowmancerFullFixtureTest`
+
 ## 2026-12-29 — v0.7.0 (Data-Safe Migration 0.5.1, Importer 0.6.0 & Custom Effects 0.7.0)
 
 ### 0.5.1 — Bảo toàn dữ liệu migration & admin async

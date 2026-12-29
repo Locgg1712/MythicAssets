@@ -24,6 +24,13 @@ Supported top-level sections:
 - `loots` — Extended loot tables (`type: BLOCK|MOB|FISHING`, `target`, `drop_only_first`, `ignore_spawner`, `worlds`, `biomes`, `drops`). Supports vanilla materials, vanilla mobs, MythicMobs IDs (via soft-depend `MythicMobsHook`), wildcard/negated world rules, and biome filters.
 - `effects` — Reusable visual/audio effect templates (`type: RING|TRAIL|IMPACT`, `particle`, `color` `#RRGGBB`, `radius`, `length`, `thickness`, `speed`, `duration_ticks`, `points`, `sound`, `sound_volume`, `sound_pitch`, `hud_hint`, `audience: ALL|CASTER|ALLIES|ENEMIES|NEARBY`, `view_distance`, `reduced: { particle_multiplier, max_points, particle_override, disable_flash }`).
   - Behaviors under `items.<id>.behaviors[]` may reference `effect`, `impact_effect`, and `miss_effect` (validated against `effects:` with `E_EFFECT_INVALID`), plus `cooldown_message` (`{remaining}` placeholder on ActionBar) and `ready_message` (deduplicated single timer per `(player, itemId)`).
+- `bosses` — Ritual-summoned boss encounters (`display_name`, `better_model`, `mythic_mob`, `fallback_mob_type`, `require_better_model`, `require_mythic_mobs`, `ritual`, `attacks`, `phases`, `rewards`). Cross-validated against `blocks`, `items`, `effects`, `emotes`, and `cosmetics` (`E_BOSS_INVALID`).
+  - `ritual`: `{ altar_block, catalyst_item, consume_catalyst, summon_duration_ticks, cooldown_ms, summon_effect, sound, activation_radius }`.
+  - `attacks[]`: `{ id, shape: ARC|CIRCLE|LINE, radius, angle_degrees, width, telegraph_ticks, damage, telegraph_effect, strike_effect, animation, sound }`.
+  - `phases[]`: `{ id, hp_threshold_ratio, animation, transition_effect, sound, announcement }`.
+  - `rewards`: `{ items: [{ item, amount }], unlock_emotes, unlock_cosmetics, once_per_encounter, once_per_player_forever, participation_radius, min_damage }`.
+- `emotes` — Player emote definitions (`display_name`, `better_model_animation`, `duration_ticks`, `loop`, `cooldown_ms`, `preview_effect`, `sound`, `unlock_hint`, `disabled_worlds`, `allow_in_combat`). Preview effects are validated against `effects:` (`E_EMOTE_INVALID`).
+- `cosmetics` — Wardrobe cosmetic definitions (`display_name`, `slot: HEAD|BACK|WEAPON_SKIN|AURA`, `item`, `unlock_hint`, `hide_in_arena`, `disabled_worlds`, `transferable`). Item references are validated against `items:` (`E_COSMETIC_INVALID`).
 - `overlays` — First-party versioned resource pack overlays (`directory`, `min_format`, `max_format`). Emitted into `pack.mcmeta` `"overlays.entries"` only when declared (external imported ZIP overlays remain rejected by `SafeZipReader`).
 
 ## Plugin Config (`config.yml`)
@@ -43,5 +50,7 @@ Supported top-level sections:
 - `blocks.max-displays-per-chunk: 0` — Optional cap on display-backed custom blocks per chunk (`0` = unlimited).
 - `migration.chunk-budget-ms: 15` — Per-tick time budget (ms) for batched `/ma migrate itemsadder world|all` scans.
 - `migration.aliases: {}` — Explicit ItemsAdder ID → MythicAssets ID mapping used during `/ma import` and `/ma migrate`.
+- `bosses.default-ritual-cooldown-seconds: 10` — Default cooldown between ritual summons at the same altar.
+- `wardrobe.arena-worlds: []` — World names or wildcards where arena-hidden cosmetics and combat-restricted emotes are temporarily suppressed.
 
 See `fixtures/packs/shadowmancer_full/pack.yml`, [docs/pack-delivery.md](pack-delivery.md), and [docs/importer.md](importer.md) for full details.
