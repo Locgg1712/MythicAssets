@@ -99,9 +99,24 @@ MythicAssets cung cấp bộ chuyển đổi clean-room (`ItemsAdderImporter`) v
 `paper/src/main/java/dev/mythicassets/paper/bridge/ItemsAdderBridge.java` đọc dữ liệu ItemsAdder lúc runtime bằng reflection (không import cứng, không shade `dev/lone/` hoặc `itemsadder/`):
 
 - `isAvailable()`
-- `resolveItem(String namespacedId)` / `listKnownIds()` (`CustomStack`)
-- `isCustomBlockId(String namespacedId)` / `listKnownBlockIds()` (`CustomBlock`)
-- `listKnownFurnitureIds()` (`CustomFurniture`)
+- `resolveItem(String namespacedId)` / `listKnownIds()` / `identifyItem(ItemStack)` (`CustomStack`)
+- `isCustomBlockId(String namespacedId)` / `listKnownBlockIds()` / `identifyPlacedBlock(Block)` / `removePlacedBlock(Location)` (`CustomBlock`)
+- `listKnownFurnitureIds()` / `identifySpawnedFurniture(Entity)` / `removeSpawnedFurniture(Entity)` (`CustomFurniture`)
 - `resolveFontImageGlyph(String namespacedId)` / `listKnownFontImageIds()` (`FontImageWrapper`)
 
 Khi server không cài ItemsAdder, mọi method đều trả `false`, `Optional.empty()`, hoặc `Set.of()`.
+
+## Runtime Migration (`v0.5.0+`)
+
+Sau khi import cấu hình tĩnh và kích hoạt build MythicAssets, quản trị viên có thể chuyển đổi dữ liệu ItemsAdder đang tồn tại trong game (túi đồ, rương/container, block, furniture) bằng `ItemsAdderRuntimeMigrator`:
+
+```text
+/ma migrate itemsadder inventory [player] [--apply]   # Quét túi đồ (mặc định tất cả người chơi online)
+/ma migrate itemsadder world [worldName] [--apply]    # Quét container & furniture trong các chunk đã nạp
+/ma migrate itemsadder all [--apply]                  # Quét cả người chơi online lẫn mọi world đã nạp
+```
+
+- **Mặc định dry-run**: không truyền `--apply` sẽ chỉ đếm, báo cáo ánh xạ và ID chưa ánh xạ mà không sửa dữ liệu.
+- **Bảo toàn metadata**: khi áp dụng (`--apply`), giữ nguyên số lượng (`totalItemUnitsBefore == totalItemUnitsAfter`), độ bền (`Damageable`), enchantment và tên hiển thị người chơi đã đổi.
+- **An toàn với ID chưa ánh xạ**: item/block/furniture không khớp được trong `AssetRegistrySnapshot` (qua alias, khớp chính xác lowercase, hoặc chuẩn hóa ký tự) sẽ được giữ nguyên và liệt kê trong `Unmapped IDs (left untouched)`.
+- **Lưu ý chunk**: phạm vi `world` và `all` chỉ quét các chunk **đang được nạp** (loaded chunks) trên luồng chính; nên chạy thử dry-run trên bản sao thế giới trước khi áp dụng `--apply`.

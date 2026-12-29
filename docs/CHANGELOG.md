@@ -5,7 +5,14 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
-- [docs] (roadmap) Bổ sung [đánh giá v0.4.0](review-v0.4.0.md), các ca kiểm thử cần thêm và [lộ trình đề xuất đến v1.0](ROADMAP.md).
+## 2026-12-29 — v0.5.0 (Benchmarks, Runtime Migration & Admin Diff/Conflict Tools)
+
+- [bench] (core): bổ sung benchmark `BuildPerformanceBenchmarkTest#benchmarksUniqueModelsAndTexturesVsSharedTexture` (100/500/1000 item, median 3 lần chạy) và tài liệu [benchmarks.md](benchmarks.md)
+- [feat] (migration): thêm `ItemsAdderIdMapper` (alias, khớp chính xác lowercase, chuẩn hóa đoạn ID), `MigrationReport` (đối chiếu tổng số unit item trước/sau, đếm container/block/furniture, báo ID chưa ánh xạ) và `ItemsAdderRuntimeMigrator` (chuyển túi đồ người chơi, rương/container, block đã đặt, furniture đã spawn; bảo toàn số lượng, độ bền, enchant và display name; mặc định dry-run)
+- [feat] (bridge): mở rộng reflection-only `ItemsAdderBridge` thêm `identifyItem`, `identifyPlacedBlock`, `removePlacedBlock`, `identifySpawnedFurniture`, `removeSpawnedFurniture` (đã xác minh chữ ký với `local-libs/target.jar` qua `LocalClasspathTest`) và thêm `FurnitureManager#placeFurniture`
+- [feat] (admin): thêm `BuildDiffCalculator` (diff item/block/furniture/font/HUD/sound/equipment/recipe/loot, cờ `triggersAutoUpdate`, cảnh báo breaking removal, diff từng entry ZIP theo SHA-256) và `PackConflictScanner` (phân loại xung đột ID, path/case, sound, font, `W_MULTIPLE_ATLASES`)
+- [feat] (command): thêm `/ma diff <buildB>` / `/ma diff <buildA> <buildB>`, `/ma apply <build> --preview`, `/ma conflicts`, `/ma migrate itemsadder <inventory|world|all> [target] [--apply]`, cập nhật `plugin.yml` và tab completion
+- [test] (core,paper): thêm `MigrationAndAdminToolsTest` và `RuntimeMigrationAndBridgeTest`, mở rộng `LocalClasspathTest`
 
 ## 2026-12-29 — v0.4.1 (Sprint 8 + Pack Delivery Hardening)
 

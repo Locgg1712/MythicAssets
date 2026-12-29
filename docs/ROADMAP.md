@@ -1,5 +1,6 @@
 # Roadmap
 
+> **v0.5.0** bổ sung benchmark unique-model/texture vs shared-texture ([benchmarks.md](benchmarks.md)), engine migration runtime từ ItemsAdder (`/ma migrate itemsadder`), và công cụ quản trị diff/conflict/preview (`/ma diff`, `/ma apply <build> --preview`, `/ma conflicts`).
 > **v0.4.1** đã hoàn thành toàn bộ Sprint 8 (bảo toàn dữ liệu import, khôi phục build, kho đồ nội thất dùng chung, sửa `itemModelKey` Shadow Staff) và mục phân phối pack async/cache có giới hạn của Sprint 9.
 > Xem [đánh giá v0.4.0 và kết quả sửa lỗi](review-v0.4.0.md).
 
@@ -12,20 +13,19 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 - [x] **P0** [Kho đồ nội thất](review-v0.4.0.md#furniture-storage) — dùng chung inventory sống theo UUID tủ, chỉ xóa cache khi người cuối cùng đóng, khi phá chỉ drop đúng 1 lần và đóng viewer an toàn (đã có test headless; vẫn khuyến nghị kiểm tra thêm với 2 client thật trên server).
 - [x] **P1** [Model 3D](review-v0.4.0.md#shadow-staff) — đối chiếu `item_model` (`itemModelKey` → `items/*.json` → `modelAssetKey` → `models/*.json`) với ZIP (đã có test `ShadowmancerFullFixtureTest`; vẫn cần nghiệm thu thị giác trên client vanilla).
 
-## Sprint 9 — Kiểm thử trên server và client thật (đề xuất v0.5.0)
+## Sprint 9 — Kiểm thử, benchmark & công cụ vận hành (v0.5.0)
 
 - [x] **P1** [Phân phối pack](review-v0.4.0.md#pack-delivery) — đọc ZIP và HTTP HEAD ngoài luồng chính, bỏ qua kết quả cũ khi đổi build/rollback, giới hạn RAM cache (`delivery.max-cache-mb`, mặc định `128 MB`) và giữ build đang hoạt động.
 - [ ] Chạy [P01–P05 và G01–G03](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên môi trường thử nghiệm. Ghi phiên bản Paper, client, plugin, mã commit và kết quả từng ca.
-- [ ] Đo thời gian build, mức sử dụng RAM và thời gian chiếm luồng chính với pack có nhiều model và texture riêng. So sánh với mẫu dùng chung texture.
+- [x] Đo thời gian build, mức sử dụng RAM (heap delta) với pack có nhiều model/texture riêng so sánh với mẫu dùng chung texture — xem [benchmarks.md](benchmarks.md). *(Thời gian chiếm luồng chính vẫn cần đo trực tiếp trên server Paper sống.)*
 
-## Hướng phát triển sau v0.5.0
+## Hướng phát triển tiếp theo
 
-Các mốc dưới đây là đề xuất. Ưu tiên khả năng vận hành và chuyển đổi dữ liệu cho server RPG dùng Paper 1.21.4+ hoặc 26.x.
+Các mốc dưới đây phản ánh trạng thái sau **v0.5.0**. Ưu tiên khả năng vận hành và chuyển đổi dữ liệu cho server RPG dùng Paper 1.21.4+ hoặc 26.x.
 
-| Phiên bản | Mục tiêu | Cách đánh giá |
+| Phiên bản | Mục tiêu | Trạng thái / Cách đánh giá |
 | --- | --- | --- |
-| 0.6.0 | Hỗ trợ chuyển từ ItemsAdder | Báo ID chưa ánh xạ, thử chuyển vật phẩm trong túi, rương và thế giới trên bản sao, đối chiếu số lượng trước và sau |
-| 0.7.0 | Công cụ quản trị | Xem trước thay đổi giữa hai build, tìm tài nguyên xung đột và liệt kê item chịu ảnh hưởng trước khi apply |
+| 0.5.0 | Hỗ trợ chuyển runtime từ ItemsAdder & công cụ quản trị | **Đã phát hành (headless-verified):** `ItemsAdderIdMapper`, `MigrationReport`, `ItemsAdderRuntimeMigrator` (`/ma migrate itemsadder <inventory\|world\|all> [target] [--apply]`), `BuildDiffCalculator` (`/ma diff`, `/ma apply <build> --preview`), `PackConflictScanner` (`/ma conflicts`). Vẫn khuyến nghị thử trên bản sao world thật trước khi áp dụng production. |
 | 0.8.0 | Mở rộng gameplay | Chọn crops, chest loot hoặc worldgen theo phản hồi từ server thử nghiệm |
 | 0.9.0 | Ổn định API | Có plugin mẫu dùng `MythicAssetsApi` và kiểm thử tích hợp với MythicExpansion, MythicMobs và BetterModel |
 | 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế, kết quả hiệu năng, quy trình nâng cấp và khôi phục đã thử thành công |
