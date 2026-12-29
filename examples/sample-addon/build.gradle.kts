@@ -25,7 +25,9 @@ dependencies {
     compileOnly(files(apiJarPath))
 }
 
+val targetRelease = if (paperApiVersion.startsWith("1.21.")) 21 else 25
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    options.release.set(21)
+    options.release.set(targetRelease)
 }
