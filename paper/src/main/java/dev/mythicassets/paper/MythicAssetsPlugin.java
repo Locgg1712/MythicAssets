@@ -99,6 +99,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private PetManager petManager;
     private MountManager mountManager;
     private dev.mythicassets.paper.model.StandaloneModelEngine standaloneModelEngine;
+    private dev.mythicassets.paper.entity.EntityManager entityManager;
     private dev.mythicassets.core.stats.PlayerStatsStore playerStatsStore;
     private BossEncounterManager bossEncounterManager;
     private CustomBlockManager customBlockManager;
@@ -183,6 +184,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.wardrobeManager.setStatsStore(playerStatsStore);
         this.petManager = new PetManager(this, effectManager, betterModelHook, petStore, this::getActiveSnapshot);
         this.petManager.setStatsStore(playerStatsStore);
+        this.wardrobeManager.setEmotePlayListener(petManager::onOwnerEmote);
+        this.entityManager = new dev.mythicassets.paper.entity.EntityManager(
+            this, itemFactory, betterModelHook, this::getActiveSnapshot
+        );
         this.mountManager = new MountManager(this, effectManager, betterModelHook, mountStore, this::getActiveSnapshot);
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
@@ -249,6 +254,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(wardrobeManager, this);
         pm.registerEvents(petManager, this);
         pm.registerEvents(mountManager, this);
+        pm.registerEvents(entityManager, this);
         pm.registerEvents(bossEncounterManager, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, effectManager), this);
         pm.registerEvents(customBlockManager, this);
@@ -306,6 +312,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         lifecycleEpoch.incrementAndGet();
         if (bossEncounterManager != null) {
             bossEncounterManager.cancelAll();
+        }
+        if (entityManager != null) {
+            entityManager.shutdown();
         }
         if (standaloneModelEngine != null) {
             standaloneModelEngine.shutdown();
@@ -522,9 +531,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         java.util.List<String> arenaWorlds = getConfig().getStringList("wardrobe.arena-worlds");
         if (wardrobeManager != null) {
             wardrobeManager.setArenaWorlds(arenaWorlds);
+            wardrobeManager.setEmoteRateLimitPerMinute(getConfig().getInt("emotes.max-per-minute", 12));
+            wardrobeManager.setLobbyEmoteVolume((float) getConfig().getDouble("emotes.lobby-volume", 0.7));
         }
         if (petManager != null) {
             petManager.setArenaWorlds(arenaWorlds);
+            petManager.setMaxVisiblePetsPerLobby(getConfig().getInt("pets.max-visible-per-lobby", 20));
         }
         if (mountManager != null) {
             mountManager.setArenaWorlds(arenaWorlds);
@@ -817,6 +829,26 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return next;
     }
 
+    @Override
+    public Collection<AssetId> listEntityIds() {
+        return activeSnapshot.entities().values().stream().map(dev.mythicassets.core.model.EntityDefinition::id).toList();
+    }
+
+    @Override
+    public boolean isPlayerDisguised(java.util.UUID playerId) {
+        return entityManager != null && entityManager.isDisguised(playerId);
+    }
+
+    @Override
+    public Optional<String> getRendererOwner(java.util.UUID entityId) {
+        return betterModelHook == null ? Optional.empty() : betterModelHook.getRendererOwner(entityId).map(Enum::name);
+    }
+
+    @Override
+    public int getActiveGroupPoseCount() {
+        return wardrobeManager == null ? 0 : wardrobeManager.activeGroupPoseCount();
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -881,6 +913,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public dev.mythicassets.paper.model.StandaloneModelEngine getStandaloneModelEngine() {
         return standaloneModelEngine;
+    }
+
+    public dev.mythicassets.paper.entity.EntityManager getEntityManager() {
+        return entityManager;
     }
 
     public dev.mythicassets.core.stats.PlayerStatsStore getPlayerStatsStore() {

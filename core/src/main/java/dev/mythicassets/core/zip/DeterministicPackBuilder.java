@@ -146,12 +146,17 @@ public final class DeterministicPackBuilder {
         Map<String, PetDefinition> allPets = new TreeMap<>();
         Map<String, MountDefinition> allMounts = new TreeMap<>();
         Map<String, dev.mythicassets.core.model.BbModelDefinition> allModels = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.EntityDefinition> allEntities = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.PackMeta> allPackMeta = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
 
         for (PackDefinition pack : loadOutcome.packs()) {
             String ns = pack.namespace();
+            if (pack.meta() != null && !pack.meta().isEmpty()) {
+                allPackMeta.put(ns, pack.meta());
+            }
             Path packDir = pack.packDir();
             String packLabel = "packs/" + packDir.getFileName();
 
@@ -334,6 +339,9 @@ public final class DeterministicPackBuilder {
             }
             for (MountDefinition mount : pack.mounts().values()) {
                 allMounts.put(mount.id().asString(), mount);
+            }
+            for (dev.mythicassets.core.model.EntityDefinition entity : pack.entities().values()) {
+                allEntities.put(entity.id().asString(), entity);
             }
             for (dev.mythicassets.core.model.BbModelDefinition model : pack.models().values()) {
                 allModels.put(model.id().asString(), model);
@@ -537,7 +545,9 @@ public final class DeterministicPackBuilder {
             allCosmetics,
             allPets,
             allMounts,
-            allModels
+            allModels,
+            allEntities,
+            allPackMeta
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }

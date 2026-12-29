@@ -18,8 +18,19 @@ public final class BbAnimationEvaluator {
         String boneName,
         double[] translationBlocks,
         double[] rotationDegrees,
-        double[] scale
+        double[] scale,
+        boolean visible,
+        boolean emissive
     ) {
+        public BonePose(
+            String boneName,
+            double[] translationBlocks,
+            double[] rotationDegrees,
+            double[] scale
+        ) {
+            this(boneName, translationBlocks, rotationDegrees, scale, true, false);
+        }
+
         public BonePose {
             translationBlocks = BbModelDocument.vec3(translationBlocks, 0.0);
             rotationDegrees = BbModelDocument.vec3(rotationDegrees, 0.0);
@@ -128,6 +139,8 @@ public final class BbAnimationEvaluator {
         double[] localPosPx = {0.0, 0.0, 0.0};
         double[] localRotDeg = bone.rotation();
         double[] localScale = {1.0, 1.0, 1.0};
+        boolean visible = true;
+        boolean emissive = false;
 
         if (anim != null) {
             List<BbModelDocument.BbKeyframe> kfs = anim.boneKeyframes().get(bone.name());
@@ -135,11 +148,15 @@ public final class BbAnimationEvaluator {
                 double[] animPos = sampleChannel(kfs, "position", evalTime, new double[] {0.0, 0.0, 0.0});
                 double[] animRot = sampleChannel(kfs, "rotation", evalTime, new double[] {0.0, 0.0, 0.0});
                 double[] animScale = sampleChannel(kfs, "scale", evalTime, new double[] {1.0, 1.0, 1.0});
+                double[] animVis = sampleChannel(kfs, "visibility", evalTime, new double[] {1.0, 1.0, 1.0});
+                double[] animEmissive = sampleChannel(kfs, "emissive", evalTime, new double[] {0.0, 0.0, 0.0});
                 for (int i = 0; i < 3; i++) {
                     localPosPx[i] += animPos[i];
                     localRotDeg[i] += animRot[i];
                     localScale[i] *= animScale[i];
                 }
+                visible = animVis[0] > 0.0;
+                emissive = animEmissive[0] > 0.0;
             }
         }
 
@@ -172,7 +189,7 @@ public final class BbAnimationEvaluator {
             parentWorldScale[2] * localScale[2]
         };
 
-        out.put(bone.name(), new BonePose(bone.name(), worldPos, worldRot, worldScale));
+        out.put(bone.name(), new BonePose(bone.name(), worldPos, worldRot, worldScale, visible, emissive));
 
         for (BbModelDocument.BbBone child : bone.children()) {
             double[] childRelOrigin = {

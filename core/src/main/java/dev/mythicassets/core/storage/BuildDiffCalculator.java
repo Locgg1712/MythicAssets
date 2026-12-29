@@ -175,12 +175,14 @@ public final class BuildDiffCalculator {
         SectionDiff petDiff = diffMap(oldSnap.pets(), newSnap.pets());
         SectionDiff mountDiff = diffMap(oldSnap.mounts(), newSnap.mounts());
         SectionDiff modelDiff = diffMap(oldSnap.models(), newSnap.models());
+        SectionDiff entityDiff = diffMap(oldSnap.entities(), newSnap.entities());
         sections.put("bosses", bossDiff);
         sections.put("emotes", emoteDiff);
         sections.put("cosmetics", cosmeticDiff);
         sections.put("pets", petDiff);
         sections.put("mounts", mountDiff);
         sections.put("models", modelDiff);
+        sections.put("entities", entityDiff);
 
         List<String> breaking = new ArrayList<>();
         Set<String> removedSet = new TreeSet<>(removedItems);
@@ -201,6 +203,9 @@ public final class BuildDiffCalculator {
         }
         if (!modelDiff.removed().isEmpty()) {
             breaking.add(modelDiff.removed().size() + " model Blockbench bị xóa: " + modelDiff.removed());
+        }
+        if (!entityDiff.removed().isEmpty()) {
+            breaking.add(entityDiff.removed().size() + " custom entity bị xóa: " + entityDiff.removed());
         }
         for (CustomBlockDefinition blk : newSnap.blocks().values()) {
             if (removedSet.contains(blk.itemId().asString())) {

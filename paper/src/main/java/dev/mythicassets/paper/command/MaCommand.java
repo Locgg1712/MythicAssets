@@ -45,12 +45,12 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
         "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
-        "pet", "mount", "model", "stats", "author", "perf", "playsound", "repair", "status", "import", "migrate"
+        "pet", "mount", "model", "entity", "stats", "author", "perf", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
         "items", "blocks", "furniture", "fonts", "huds", "effects", "bosses", "emotes", "cosmetics",
-        "pets", "mounts", "models", "sounds", "recipes", "loots", "builds"
+        "pets", "mounts", "models", "entities", "sounds", "recipes", "loots", "builds"
     );
 
     private final MythicAssetsPlugin plugin;
@@ -91,6 +91,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "pet" -> handlePet(sender, args);
             case "mount" -> handleMount(sender, args);
             case "model" -> handleModel(sender, args);
+            case "entity" -> handleEntity(sender, args);
             case "stats" -> handleStats(sender, args);
             case "author" -> handleAuthor(sender, args);
             case "perf" -> handlePerf(sender, args);
@@ -390,6 +391,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "pets" -> new ArrayList<>(snap.pets().keySet());
             case "mounts" -> new ArrayList<>(snap.mounts().keySet());
             case "models" -> new ArrayList<>(snap.models().keySet());
+            case "entities" -> new ArrayList<>(snap.entities().keySet());
             case "sounds" -> new ArrayList<>(snap.sounds().keySet());
             case "recipes" -> new ArrayList<>(snap.recipes().keySet());
             case "loots" -> new ArrayList<>(snap.loots().keySet());
@@ -660,7 +662,30 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("[MythicAssets] Đang xem thử effect " + effId
                     + (forceReduced ? " (REDUCED)" : "") + ".");
             }
-            default -> sender.sendMessage("Cú pháp: /ma effect <list|preview|quality|stop>");
+            case "compare" -> {
+                if (args.length < 4) {
+                    sender.sendMessage("Cú pháp: /ma effect compare <idA> <idB>");
+                    return true;
+                }
+                var a = effects.get(args[2].trim().toLowerCase(Locale.ROOT));
+                var b = effects.get(args[3].trim().toLowerCase(Locale.ROOT));
+                if (a == null || b == null) {
+                    sender.sendMessage("[MythicAssets] Không tìm thấy một trong hai effect cần so sánh.");
+                    return true;
+                }
+                int pts = effectManager.compareEffects(player, a, b);
+                sender.sendMessage("[MythicAssets] Đang so sánh " + a.id() + " (trái) vs " + b.id() + " (phải) (" + pts + " hạt).");
+            }
+            case "pause" -> sender.sendMessage("[MythicAssets] "
+                + (effectManager.pausePreview(player.getUniqueId()) ? "Đã tạm dừng preview hiệu ứng." : "Không có preview đang chạy."));
+            case "replay" -> sender.sendMessage("[MythicAssets] "
+                + (effectManager.replayLastPreview(player) ? "Đang phát lại hiệu ứng gần nhất." : "Chưa có hiệu ứng gần nhất để phát lại."));
+            case "noshake" -> {
+                boolean disable = args.length >= 3 && Boolean.parseBoolean(args[2]);
+                effectManager.setShakeDisabled(player.getUniqueId(), disable);
+                sender.sendMessage("[MythicAssets] Tắt rung hình hiệu ứng: " + disable);
+            }
+            default -> sender.sendMessage("Cú pháp: /ma effect <list|preview|compare|pause|replay|quality|noshake|stop>");
         }
         return true;
     }
@@ -756,7 +781,35 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             }
             case "accept" -> sender.sendMessage("[MythicAssets] " + mgr.acceptPartnerEmote(p).message());
             case "decline" -> sender.sendMessage("[MythicAssets] " + mgr.declinePartnerEmote(p).message());
-            default -> sender.sendMessage("Cú pháp: /ma emote <list|play|preview|stop|hide-others|invite|accept|decline>");
+            case "favorite" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("[MythicAssets] Emote yêu thích: " + mgr.getStore().getProfile(p.getUniqueId()).favoriteEmotes());
+                    return true;
+                }
+                String emId = args[2].toLowerCase(Locale.ROOT);
+                boolean added = mgr.getStore().addFavoriteEmote(p.getUniqueId(), emId);
+                if (added) {
+                    try { mgr.getStore().save(); } catch (Exception ignored) {}
+                }
+                sender.sendMessage("[MythicAssets] " + (added ? "Đã thêm vào ô yêu thích: " : "Đã có hoặc đầy ô yêu thích (6): ") + emId);
+            }
+            case "group" -> {
+                String gop = args.length >= 3 ? args[2].toLowerCase(Locale.ROOT) : "";
+                switch (gop) {
+                    case "create" -> sender.sendMessage("[MythicAssets] " + (args.length >= 4
+                        ? mgr.createGroupPose(p, AssetId.parse(args[3].toLowerCase(Locale.ROOT))).message()
+                        : "Cú pháp: /ma emote group create <emoteId>"));
+                    case "join" -> {
+                        Player host = args.length >= 4 ? Bukkit.getPlayerExact(args[3]) : null;
+                        sender.sendMessage("[MythicAssets] " + (host != null
+                            ? mgr.joinGroupPose(p, host).message() : "Cú pháp: /ma emote group join <hostPlayer>"));
+                    }
+                    case "leave" -> sender.sendMessage("[MythicAssets] "
+                        + (mgr.leaveGroupPose(p, "rời nhóm") ? "Đã rời tư thế nhóm." : "Bạn không ở trong tư thế nhóm nào."));
+                    default -> sender.sendMessage("Cú pháp: /ma emote group <create|join|leave>");
+                }
+            }
+            default -> sender.sendMessage("Cú pháp: /ma emote <list|play|preview|stop|hide-others|invite|accept|decline|favorite|group>");
         }
         return true;
     }
@@ -827,14 +880,47 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             }
             case "unequip" -> {
                 if (args.length < 3) {
-                    sender.sendMessage("Cú pháp: /ma wardrobe unequip <HEAD|BACK|WEAPON_SKIN|AURA>");
+                    sender.sendMessage("Cú pháp: /ma wardrobe unequip <slot>");
                     return true;
                 }
                 var slot = dev.mythicassets.core.model.CosmeticDefinition.CosmeticSlot.valueOf(args[2].toUpperCase(Locale.ROOT));
                 var res = mgr.unequipSlot(p, slot);
                 sender.sendMessage("[MythicAssets] " + res.message());
             }
-            default -> sender.sendMessage("Cú pháp: /ma wardrobe <list|gui|equip|unequip|loadout|unlock|audit|remap>");
+            case "filter" -> {
+                String cat = args.length >= 3 ? args[2] : null;
+                dev.mythicassets.core.model.CosmeticDefinition.CosmeticSlot slot = null;
+                if (args.length >= 4) {
+                    try { slot = dev.mythicassets.core.model.CosmeticDefinition.CosmeticSlot.valueOf(args[3].toUpperCase(Locale.ROOT)); }
+                    catch (IllegalArgumentException ignored) {}
+                }
+                var matches = mgr.getStore().filterCosmetics(
+                    plugin.getActiveSnapshot(), p.getUniqueId(), cat, slot, null, System.currentTimeMillis()
+                );
+                sender.sendMessage("[MythicAssets] Lọc cosmetic (" + matches.size() + "): "
+                    + matches.stream().map(c -> c.id().asString()).toList());
+            }
+            case "conflict" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma wardrobe conflict <cosmeticId>");
+                    return true;
+                }
+                var warn = mgr.previewArmorConflict(p, AssetId.parse(args[2].toLowerCase(Locale.ROOT)));
+                sender.sendMessage("[MythicAssets] " + warn.orElse("Không có xung đột với giáp đang mặc."));
+            }
+            case "transfer" -> {
+                if (args.length < 4) {
+                    sender.sendMessage("Cú pháp: /ma wardrobe transfer <player> <cosmeticId>");
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) {
+                    sender.sendMessage("[MythicAssets] Không tìm thấy người chơi: " + args[2]);
+                    return true;
+                }
+                sender.sendMessage("[MythicAssets] " + mgr.transferCosmetic(p, target, AssetId.parse(args[3].toLowerCase(Locale.ROOT))).message());
+            }
+            default -> sender.sendMessage("Cú pháp: /ma wardrobe <list|gui|equip|unequip|loadout|filter|conflict|transfer|unlock|audit|remap>");
         }
         return true;
     }
@@ -869,13 +955,23 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 ? mgr.summon(p, AssetId.parse(args[2].toLowerCase(Locale.ROOT))).message() : "Cú pháp: /ma pet summon <petId>"));
             case "mode" -> sender.sendMessage("[MythicAssets] " + (args.length >= 3
                 ? mgr.setMode(p, dev.mythicassets.core.companion.PetCollectionStore.PetMode.valueOf(args[2].toUpperCase(Locale.ROOT))).message()
-                : "Cú pháp: /ma pet mode <FOLLOW|WAIT|SHOULDER>"));
+                : "Cú pháp: /ma pet mode <FOLLOW|WAIT|SHOULDER|SLEEP>"));
+            case "interact" -> sender.sendMessage("[MythicAssets] " + mgr.interactPet(p).message());
+            case "journal" -> sender.sendMessage(mgr.formatCompanionJournal(p));
+            case "hideothers" -> {
+                boolean hide = args.length >= 3 && Boolean.parseBoolean(args[2]);
+                sender.sendMessage("[MythicAssets] " + mgr.setHideOtherPets(p, hide).message());
+            }
+            case "waypoint" -> {
+                String lbl = args.length >= 3 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Điểm đánh dấu";
+                sender.sendMessage("[MythicAssets] " + mgr.pingWaypoint(p, p.getLocation(), lbl).message());
+            }
             case "rename" -> sender.sendMessage("[MythicAssets] " + (args.length >= 4
                 ? mgr.renamePet(p, args[2], String.join(" ", Arrays.copyOfRange(args, 3, args.length))).message()
                 : "Cú pháp: /ma pet rename <petId> <name>"));
             case "variant" -> sender.sendMessage("[MythicAssets] " + (args.length >= 4
                 ? mgr.changeVariant(p, args[2], args[3]).message() : "Cú pháp: /ma pet variant <petId> <variant>"));
-            default -> sender.sendMessage("Cú pháp: /ma pet <list|summon|recall|mode|rename|variant|unlock>");
+            default -> sender.sendMessage("Cú pháp: /ma pet <list|summon|recall|mode|interact|journal|hideothers|waypoint|rename|variant|unlock>");
         }
         return true;
     }
@@ -909,7 +1005,16 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "summon" -> sender.sendMessage("[MythicAssets] " + (args.length >= 3
                 ? mgr.summon(p, AssetId.parse(args[2].toLowerCase(Locale.ROOT))).message() : "Cú pháp: /ma mount summon <mountId>"));
             case "dismount" -> sender.sendMessage("[MythicAssets] " + (mgr.dismount(p, "lệnh xuống thú") ? "Đã xuống thú." : "Bạn không đang cưỡi thú."));
-            default -> sender.sendMessage("Cú pháp: /ma mount <list|summon|dismount|unlock>");
+            case "invite" -> {
+                Player guest = args.length >= 3 ? Bukkit.getPlayerExact(args[2]) : null;
+                sender.sendMessage("[MythicAssets] " + (guest != null
+                    ? mgr.invitePassenger(p, guest).message() : "Cú pháp: /ma mount invite <player>"));
+            }
+            case "accept" -> sender.sendMessage("[MythicAssets] " + mgr.acceptPassengerInvite(p).message());
+            case "decline" -> sender.sendMessage("[MythicAssets] " + mgr.declinePassengerInvite(p).message());
+            case "leave" -> sender.sendMessage("[MythicAssets] "
+                + (mgr.dismountPassenger(p, "tự rời ghế phụ") ? "Đã rời ghế phụ." : "Bạn không ngồi trên ghế phụ."));
+            default -> sender.sendMessage("Cú pháp: /ma mount <list|summon|dismount|invite|accept|decline|leave|unlock>");
         }
         return true;
     }
@@ -1070,7 +1175,113 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     ? "[MythicAssets] Đã dừng xem thử model."
                     : "[MythicAssets] Bạn không có model xem thử nào đang chạy.");
             }
-            default -> sender.sendMessage("Cú pháp: /ma model <list|inspect|preview|stop>");
+            case "switch" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage("Lệnh switch chỉ dùng trong game.");
+                    return true;
+                }
+                if (args.length < 4) {
+                    sender.sendMessage("Cú pháp: /ma model switch <modelId> <AUTO|BETTERMODEL|STANDALONE>");
+                    return true;
+                }
+                var mode = dev.mythicassets.core.model.BbModelDefinition.RendererMode.parse(args[3]);
+                boolean ok = plugin.getBetterModelHook().switchRenderer(player, args[2], mode);
+                sender.sendMessage(ok
+                    ? "[MythicAssets] Đã chuyển renderer sang " + mode + " cho model " + args[2] + "."
+                    : "[MythicAssets] Không thể chuyển renderer sang " + mode + " cho model " + args[2] + ".");
+            }
+            case "revert" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage("Lệnh revert chỉ dùng trong game.");
+                    return true;
+                }
+                boolean ok = plugin.getBetterModelHook().revertRenderer(player);
+                sender.sendMessage(ok
+                    ? "[MythicAssets] Đã quay lại renderer trước đó."
+                    : "[MythicAssets] Không có renderer trước đó để khôi phục.");
+            }
+            default -> sender.sendMessage("Cú pháp: /ma model <list|inspect|preview|switch|revert|stop>");
+        }
+        return true;
+    }
+
+    private boolean handleEntity(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.entity")) {
+            return true;
+        }
+        var mgr = plugin.getEntityManager();
+        var entities = plugin.getActiveSnapshot().entities();
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "list";
+        switch (action) {
+            case "list" -> sender.sendMessage("[MythicAssets] Entities (" + entities.size() + "): "
+                + (entities.isEmpty() ? "(trống)" : String.join(", ", entities.keySet()))
+                + " | spawned=" + mgr.spawnedCount() + " | disguises=" + mgr.activeDisguiseCount());
+            case "inspect" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma entity inspect <entityId>");
+                    return true;
+                }
+                var def = entities.get(args[2].toLowerCase(Locale.ROOT));
+                sender.sendMessage(mgr.inspectEntity(null, def));
+            }
+            case "hitbox" -> {
+                if (!(sender instanceof Player player) || args.length < 3) {
+                    sender.sendMessage("Cú pháp trong game: /ma entity hitbox <entityId>");
+                    return true;
+                }
+                var def = entities.get(args[2].toLowerCase(Locale.ROOT));
+                var pts = dev.mythicassets.paper.entity.EntityManager.computeHitboxWireframe(def, player.getLocation());
+                sender.sendMessage("[MythicAssets] Wireframe hitbox gồm " + pts.size() + " đỉnh ("
+                    + (def == null ? "không rõ" : def.hitboxWidth() + "x" + def.hitboxHeight()) + ").");
+            }
+            case "lod" -> {
+                if (args.length < 4) {
+                    sender.sendMessage("Cú pháp: /ma entity lod <entityId> <distance>");
+                    return true;
+                }
+                var def = entities.get(args[2].toLowerCase(Locale.ROOT));
+                double dist = parseFloat(args[3], 0.0f);
+                var tier = dev.mythicassets.paper.entity.EntityManager.evaluateLodTier(dist, def == null ? 32.0 : def.lodDistance());
+                sender.sendMessage("[MythicAssets] LOD tier tại khoảng cách " + dist + "m: " + tier);
+            }
+            case "spawn" -> {
+                if (!(sender instanceof Player player) || args.length < 3) {
+                    sender.sendMessage("Cú pháp trong game: /ma entity spawn <entityId>");
+                    return true;
+                }
+                var res = mgr.spawnEntity(player.getLocation(), AssetId.parse(args[2].toLowerCase(Locale.ROOT)));
+                sender.sendMessage("[MythicAssets] " + res.message()
+                    + (res.entity() != null ? " (uuid=" + res.entity().getUniqueId() + ")" : ""));
+            }
+            case "disguise" -> {
+                if (!(sender instanceof Player player) || args.length < 3) {
+                    sender.sendMessage("Cú pháp trong game: /ma entity disguise <entityId>");
+                    return true;
+                }
+                sender.sendMessage("[MythicAssets] " + mgr.applyDisguise(player, AssetId.parse(args[2].toLowerCase(Locale.ROOT))).message());
+            }
+            case "undisguise" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage("Lệnh này chỉ dùng trong game.");
+                    return true;
+                }
+                sender.sendMessage(mgr.removeDisguise(player, "lệnh gỡ hóa thân")
+                    ? "[MythicAssets] Đã gỡ hóa thân."
+                    : "[MythicAssets] Bạn hiện không đang hóa thân.");
+            }
+            case "remove" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma entity remove <uuid>");
+                    return true;
+                }
+                try {
+                    boolean removed = mgr.removeEntity(java.util.UUID.fromString(args[2]));
+                    sender.sendMessage(removed ? "[MythicAssets] Đã xóa entity." : "[MythicAssets] Không tìm thấy entity.");
+                } catch (IllegalArgumentException ex) {
+                    sender.sendMessage("[MythicAssets] UUID không hợp lệ.");
+                }
+            }
+            default -> sender.sendMessage("Cú pháp: /ma entity <list|spawn|inspect|hitbox|lod|disguise|undisguise|remove>");
         }
         return true;
     }
@@ -1498,7 +1709,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "wardrobe".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "gui", "equip", "unequip", "loadout", "unlock", "audit", "remap").stream()
+            return List.of("list", "gui", "equip", "unequip", "loadout", "filter", "conflict", "transfer", "unlock", "audit", "remap").stream()
                 .filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 3 && "wardrobe".equals(sub) && "loadout".equalsIgnoreCase(args[1])) {
@@ -1509,18 +1720,19 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             String prefix = args[2].toLowerCase(Locale.ROOT);
             return List.of("emote", "cosmetic").stream().filter(s -> s.startsWith(prefix)).toList();
         }
-        if (args.length == 3 && "wardrobe".equals(sub) && "equip".equalsIgnoreCase(args[1])) {
+        if (args.length == 3 && "wardrobe".equals(sub) && ("equip".equalsIgnoreCase(args[1]) || "conflict".equalsIgnoreCase(args[1]))) {
             String prefix = args[2].toLowerCase(Locale.ROOT);
             return plugin.getActiveSnapshot().cosmetics().keySet().stream()
                 .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
         }
         if (args.length == 3 && "wardrobe".equals(sub) && "unequip".equalsIgnoreCase(args[1])) {
             String prefix = args[2].toUpperCase(Locale.ROOT);
-            return List.of("HEAD", "BACK", "WEAPON_SKIN", "AURA").stream().filter(s -> s.startsWith(prefix)).toList();
+            return Arrays.stream(dev.mythicassets.core.model.CosmeticDefinition.CosmeticSlot.values())
+                .map(Enum::name).filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 2 && "pet".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "summon", "recall", "mode", "rename", "variant", "unlock").stream()
+            return List.of("list", "summon", "recall", "mode", "interact", "journal", "hideothers", "waypoint", "rename", "variant", "unlock").stream()
                 .filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 3 && "pet".equals(sub) && ("summon".equalsIgnoreCase(args[1]) || "rename".equalsIgnoreCase(args[1]) || "variant".equalsIgnoreCase(args[1]))) {
@@ -1530,11 +1742,12 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 3 && "pet".equals(sub) && "mode".equalsIgnoreCase(args[1])) {
             String prefix = args[2].toUpperCase(Locale.ROOT);
-            return List.of("FOLLOW", "WAIT", "SHOULDER").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("FOLLOW", "WAIT", "SHOULDER", "SLEEP").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 2 && "mount".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "summon", "dismount", "unlock").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("list", "summon", "dismount", "invite", "accept", "decline", "leave", "unlock").stream()
+                .filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 3 && "mount".equals(sub) && "summon".equalsIgnoreCase(args[1])) {
             String prefix = args[2].toLowerCase(Locale.ROOT);
@@ -1543,11 +1756,26 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "model".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "inspect", "preview", "stop").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("list", "inspect", "preview", "switch", "revert", "stop").stream()
+                .filter(s -> s.startsWith(prefix)).toList();
         }
-        if (args.length == 3 && "model".equals(sub) && ("inspect".equalsIgnoreCase(args[1]) || "preview".equalsIgnoreCase(args[1]))) {
+        if (args.length == 3 && "model".equals(sub) && ("inspect".equalsIgnoreCase(args[1]) || "preview".equalsIgnoreCase(args[1]) || "switch".equalsIgnoreCase(args[1]))) {
             String prefix = args[2].toLowerCase(Locale.ROOT);
             return plugin.getActiveSnapshot().models().keySet().stream()
+                .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 4 && "model".equals(sub) && "switch".equalsIgnoreCase(args[1])) {
+            String prefix = args[3].toUpperCase(Locale.ROOT);
+            return List.of("AUTO", "BETTERMODEL", "STANDALONE").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "entity".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("list", "spawn", "inspect", "hitbox", "lod", "disguise", "undisguise", "remove").stream()
+                .filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 3 && "entity".equals(sub) && List.of("spawn", "inspect", "hitbox", "lod", "disguise").contains(args[1].toLowerCase(Locale.ROOT))) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            return plugin.getActiveSnapshot().entities().keySet().stream()
                 .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
         }
         if (args.length == 2 && "stats".equals(sub)) {

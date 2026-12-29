@@ -58,6 +58,7 @@ class PluginMetadataTest {
                 "mythicassets.emoji.book",
                 "mythicassets.hud",
                 "mythicassets.model",
+                "mythicassets.entity",
                 "mythicassets.stats",
                 "mythicassets.perf"
             )) {

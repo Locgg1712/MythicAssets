@@ -1,6 +1,14 @@
 schema: 1
 namespace: sunset_raceway
 
+meta:
+  author: "MythicAssets Contributors"
+  license: "MIT"
+  version: "2.0.0"
+  dependencies: []
+  standalone_ready: true
+  uninstall_notes: "Gỡ pack vẫn giữ nguyên quyền sở hữu pet và thú cưỡi của người chơi."
+
 items:
   race_whistle:
     material: BLAZE_ROD
@@ -62,6 +70,16 @@ effects:
       max_points: 5
       disable_flash: true
 
+  trophy_upgrade:
+    type: UPGRADE
+    particle: END_ROD
+    color: "#FBBF24"
+    radius: 1.4
+    duration_ticks: 20
+    points: 16
+    audience: ALL
+    view_distance: 28.0
+
 pets:
   ember_fox:
     display_name: "<gold>Cáo Lửa Hoàng Hôn"
@@ -78,6 +96,9 @@ pets:
     disabled_worlds:
       - "dungeon_*"
     hide_in_arena: true
+    bond_milestones:
+      3: "solar_glow"
+    utility_waypoint_ping: true
 
 mounts:
   sunstrider:
@@ -94,4 +115,35 @@ mounts:
     enabled_worlds: []
     disabled_worlds:
       - "dungeon_*"
+    allow_in_arena: false
+
+  sunset_carriage:
+    display_name: "<gold>Xe Kéo Hoàng Hôn"
+    mount_type: CARRIAGE
+    max_passengers: 3
+    fallback_entity_type: HORSE
+    speed: 0.32
+    jump_strength: 0.45
+    clearance_width: 1.6
+    clearance_height: 2.4
+    max_height_y: 220
+    summon_effect: sunset_raceway:checkpoint_portal
+    unlock_hint: "Phần thưởng đua nhóm Đường Đua Hoàng Hôn"
+    disabled_worlds:
+      - "dungeon_*"
+    allow_in_arena: false
+
+  sky_griffin:
+    display_name: "<aqua>Điểu Sư Bầu Trời"
+    mount_type: FLY
+    max_height_y: 180
+    fly_allowed_worlds:
+      - "raceway_sky"
+    fallback_entity_type: PARROT
+    speed: 0.42
+    jump_strength: 0.90
+    clearance_width: 1.2
+    clearance_height: 2.2
+    summon_effect: sunset_raceway:finish_beam
+    unlock_hint: "Mở khóa tại đấu trường bay raceway_sky"
     allow_in_arena: false

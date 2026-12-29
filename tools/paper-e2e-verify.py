@@ -206,9 +206,9 @@ def main() -> int:
         p.start()
         boot_log = p.text()
         assert_no_severe_errors(boot_log, "P01-boot")
-        enable_line = next((l for l in p.lines if "MythicAssets 1.0.0 enabled" in l), "")
+        enable_line = next((l for l in p.lines if "MythicAssets 2.0.0 enabled" in l), "")
         if not enable_line:
-            raise AssertionError("Did not see 'MythicAssets 1.0.0 enabled' in console log")
+            raise AssertionError("Did not see 'MythicAssets 2.0.0 enabled' in console log")
 
         m = p.mark()
         p.send("ma status")
@@ -237,10 +237,14 @@ def main() -> int:
         p.send(f"ma apply {b1}")
         p.wait_for(rf"Đã kích hoạt build {re.escape(b1)}", start_idx=m)
 
-        for cat in ("items", "effects", "bosses", "emotes", "cosmetics", "pets", "mounts", "models"):
+        for cat in ("items", "effects", "bosses", "entities", "emotes", "cosmetics", "pets", "mounts", "models"):
             m = p.mark()
             p.send(f"ma list {cat}")
             p.wait_for(rf"\[MythicAssets\] {cat} \(\d+\):", start_idx=m)
+
+        m = p.mark()
+        p.send("ma entity list")
+        el = p.wait_for(r"Entities|entities|DECORATIVE|NPC|MOB|DISGUISE|0 ", start_idx=m)
 
         m = p.mark()
         p.send("ma model list")
@@ -260,7 +264,7 @@ def main() -> int:
 
         results["P01"] = {
             "status": "PASS",
-            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; model={ml.strip()}; boss={boss_line.strip()}",
+            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; entity={el.strip()}; model={ml.strip()}; boss={boss_line.strip()}",
         }
         print("[E2E] P01 PASS:", results["P01"]["detail"])
 
@@ -306,7 +310,7 @@ def main() -> int:
     try:
         p2.start()
         assert_no_severe_errors(p2.text(), "P02-restart")
-        enable2 = next((l for l in p2.lines if "MythicAssets 1.0.0 enabled" in l), "")
+        enable2 = next((l for l in p2.lines if "MythicAssets 2.0.0 enabled" in l), "")
         if f"activeBuild={b2}" not in enable2:
             raise AssertionError(f"P02 restart did not restore {b2}: {enable2}")
         results["P02"] = {
@@ -330,7 +334,7 @@ def main() -> int:
     try:
         p3.start()
         assert_no_severe_errors(p3.text(), "P03-recovery")
-        enable3 = next((l for l in p3.lines if "MythicAssets 1.0.0 enabled" in l), "")
+        enable3 = next((l for l in p3.lines if "MythicAssets 2.0.0 enabled" in l), "")
         if f"activeBuild={b1}" not in enable3:
             raise AssertionError(f"P03 failed to recover {b1}: {enable3}")
         results["P03"] = {
@@ -417,7 +421,7 @@ def main() -> int:
         addon_enable = next((l for l in p4.lines if "[enable]" in l and "SampleAddon" in l), "")
         if not addon_enable:
             addon_enable = next((l for l in p4.lines if "[enable] version=" in l), "")
-        if not addon_enable or "models=1" not in addon_enable or "standaloneEngine=true" not in addon_enable:
+        if not addon_enable or "models=1" not in addon_enable or "entities=" not in addon_enable or "standaloneEngine=true" not in addon_enable:
             raise AssertionError(f"SampleAddon snapshot missing expected fields: {addon_enable}")
         m = p4.mark()
         p4.send("ma reload")
@@ -426,7 +430,7 @@ def main() -> int:
     finally:
         p4.stop()
 
-    # ---- P05c: Direct legacy upgrade (v0.4.1 config + v0.9.0 wardrobe.json) ----
+    # ---- P05c: Direct legacy upgrade (v0.4.1 config + v0.9.0 wardrobe.json + v1.0.0 pets.json/stats.json) ----
     srv_legacy = WORK / "server-legacy"
     if srv_legacy.exists():
         shutil.rmtree(srv_legacy)
@@ -451,11 +455,36 @@ def main() -> int:
         }),
         encoding="utf-8",
     )
+    (leg_data / "pets.json").write_text(
+        json.dumps({
+            "00000000-0000-0000-0000-000000000042": {
+                "ownedPets": {
+                    "shadowmancer_full:void_raven": {
+                        "petId": "shadowmancer_full:void_raven",
+                        "customName": "RavenV1",
+                        "variant": "midnight",
+                    }
+                },
+                "activePetId": "shadowmancer_full:void_raven",
+                "mode": "FOLLOW",
+            }
+        }),
+        encoding="utf-8",
+    )
+    (leg_data / "player-stats.json").write_text(
+        json.dumps({
+            "00000000-0000-0000-0000-000000000042": {
+                "boss_kills": 3,
+                "pet_bond": 15,
+            }
+        }),
+        encoding="utf-8",
+    )
     p5 = PaperProcess(srv_legacy, paper_jar, MC_PORT)
     try:
         p5.start()
         assert_no_severe_errors(p5.text(), "P05c-legacy")
-        p5.wait_for(r"MythicAssets 1.0.0 enabled", timeout=10)
+        p5.wait_for(r"MythicAssets 2.0.0 enabled", timeout=10)
         p5.stop()
     finally:
         p5.stop()
@@ -464,7 +493,7 @@ def main() -> int:
         "status": "PASS",
         "detail": (
             f"HTTP HEAD/GET 200 SHA-256={actual_sha256[:12]}...; burst 429 (Retry-After={retry_after}); "
-            f"SampleAddon bound ({addon_enable.split('] ', 1)[-1]}); legacy v0.4.1/v0.9.0 booted cleanly"
+            f"SampleAddon bound ({addon_enable.split('] ', 1)[-1]}); legacy v0.4.1/v0.9.0/v1.0.0 booted cleanly"
         ),
     }
     print("[E2E] P05 PASS:", results["P05"]["detail"])

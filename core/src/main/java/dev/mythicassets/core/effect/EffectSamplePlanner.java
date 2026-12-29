@@ -46,6 +46,9 @@ public final class EffectSamplePlanner {
             case AURA -> sampleAura(def, p, reduced);
             case FOOTPRINT -> sampleFootprint(def, dirX, dirY, dirZ, p, reduced);
             case PORTAL -> samplePortal(def, dirX, dirY, dirZ, p, reduced);
+            case UPGRADE -> sampleUpgrade(def, p, reduced);
+            case FLOATING_TEXT -> sampleFloatingText(def, p, reduced);
+            case CINEMATIC_CUE -> sampleCinematicCue(def, p, reduced);
         };
     }
 
@@ -204,6 +207,59 @@ public final class EffectSamplePlanner {
             double hx = Math.cos(angle) * r;
             double vy = ry + Math.sin(angle) * ry;
             points.add(new Point3D(rightX * hx, vy, rightZ * hx));
+        }
+        return points;
+    }
+
+    public static List<Point3D> sampleUpgrade(EffectDefinition def, double progress01, boolean reduced) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double r = Math.max(0.3, def.radius() * (1.0 - 0.55 * p));
+        double baseY = 0.2 + p * 1.9;
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double frac = count == 1 ? 0.0 : (double) i / (count - 1);
+            double armOffset = (i % 2 == 0) ? 0.0 : Math.PI;
+            double angle = armOffset + (p * 3.0 * Math.PI) + (frac * 2.0 * Math.PI);
+            double y = baseY + (frac - 0.5) * 0.9;
+            points.add(new Point3D(Math.cos(angle) * r, Math.max(0.1, y), Math.sin(angle) * r));
+        }
+        return points;
+    }
+
+    public static List<Point3D> sampleFloatingText(EffectDefinition def, double progress01, boolean reduced) {
+        double p = clamp01(progress01);
+        int count = reduced ? 4 : Math.max(4, Math.min(12, def.points()));
+        double baseY = 1.6 + p * 0.7;
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double frac = count == 1 ? 0.0 : (double) i / (count - 1);
+            double x = (frac - 0.5) * Math.min(1.6, def.radius());
+            points.add(new Point3D(x, baseY + Math.sin(frac * Math.PI) * 0.12, 0.0));
+        }
+        return points;
+    }
+
+    public static List<Point3D> sampleCinematicCue(EffectDefinition def, double progress01, boolean reduced) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double r = Math.max(0.6, def.radius() * (0.4 + 0.6 * p));
+        int ringCount = Math.max(6, reduced ? count : (int) Math.round(count * 0.65));
+        List<Point3D> points = new ArrayList<>(count + 4);
+        for (int i = 0; i < ringCount; i++) {
+            double angle = (2.0 * Math.PI * i) / ringCount;
+            points.add(new Point3D(Math.cos(angle) * r, 0.12, Math.sin(angle) * r));
+        }
+        if (!reduced) {
+            int pillarLevels = Math.max(1, (count - ringCount) / 4);
+            for (int c = 0; c < 4; c++) {
+                double angle = c * (Math.PI * 0.5);
+                double px = Math.cos(angle) * r;
+                double pz = Math.sin(angle) * r;
+                for (int h = 1; h <= pillarLevels; h++) {
+                    points.add(new Point3D(px, 0.25 + h * 0.55, pz));
+                }
+            }
         }
         return points;
     }

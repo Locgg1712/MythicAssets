@@ -312,7 +312,7 @@ public final class BbModelParser {
                         String channel = getString(kfObj, "channel", "rotation").toLowerCase(Locale.ROOT);
                         double time = readNumber(kfObj.get("time"), 0.0, null, null);
                         String interp = getString(kfObj, "interpolation", "linear").toLowerCase(Locale.ROOT);
-                        double defaultFill = "scale".equals(channel) ? 1.0 : 0.0;
+                        double defaultFill = ("scale".equals(channel) || "visibility".equals(channel)) ? 1.0 : 0.0;
                         double[] val = new double[] {defaultFill, defaultFill, defaultFill};
                         if (kfObj.has("data_points") && kfObj.get("data_points").isJsonArray()) {
                             JsonArray dps = kfObj.getAsJsonArray("data_points");

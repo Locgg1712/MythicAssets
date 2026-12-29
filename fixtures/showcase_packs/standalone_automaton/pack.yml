@@ -1,6 +1,15 @@
 schema: 1
 namespace: standalone_automaton
 
+meta:
+  author: "MythicAssets Contributors"
+  license: "MIT"
+  version: "2.0.0"
+  dependencies: []
+  standalone_ready: true
+  uninstall_notes: "Chạy độc lập hoàn toàn với MythicAssets (không cần BetterModel/MythicMobs)."
+  renderer: STANDALONE
+
 items:
   automaton_core:
     material: NETHER_STAR
@@ -35,6 +44,35 @@ effects:
       particle_multiplier: 0.4
       max_points: 8
       disable_flash: true
+
+  phase_cinematic:
+    type: CINEMATIC_CUE
+    particle: DUST
+    color: "#38BDF8"
+    radius: 3.0
+    duration_ticks: 24
+    points: 20
+    audience: ALL
+    view_distance: 40.0
+    allow_screen_shake: true
+
+entities:
+  automaton_gate:
+    role: DECORATIVE
+    display_name: "<aqua>Cổng Người Máy"
+    model: standalone_automaton:guardian_golem
+    fallback_entity_type: ARMOR_STAND
+    hitbox_width: 1.4
+    hitbox_height: 2.2
+    default_animation: idle
+    interact_animation: attack
+
+  automaton_morph:
+    role: DISGUISE
+    display_name: "<aqua>Hóa Thân Người Máy"
+    model: standalone_automaton:guardian_golem
+    disguise_allow_pvp: false
+    disguise_show_teammate_label: true
 
 bosses:
   guardian_golem_boss:

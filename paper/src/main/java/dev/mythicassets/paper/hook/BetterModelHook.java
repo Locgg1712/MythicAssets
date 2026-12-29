@@ -35,8 +35,18 @@ public final class BetterModelHook {
         boolean stopPlayerEmote(Player player);
     }
 
+    public enum RendererOwner {
+        BETTERMODEL,
+        STANDALONE
+    }
+
+    private record OwnedBinding(RendererOwner owner, String modelId) {
+    }
+
     private final Backend backend;
     private volatile Backend fallbackBackend;
+    private final java.util.Map<java.util.UUID, OwnedBinding> activeOwners = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<java.util.UUID, OwnedBinding> previousOwners = new java.util.concurrent.ConcurrentHashMap<>();
 
     public BetterModelHook() {
         this(new ReflectionBackend(() -> {
@@ -68,6 +78,14 @@ public final class BetterModelHook {
         return backend.isAvailable() || (fallbackBackend != null && fallbackBackend.isAvailable());
     }
 
+    public Optional<RendererOwner> getRendererOwner(java.util.UUID entityId) {
+        if (entityId == null) {
+            return Optional.empty();
+        }
+        OwnedBinding b = activeOwners.get(entityId);
+        return b == null ? Optional.empty() : Optional.of(b.owner());
+    }
+
     public boolean hasModel(String modelId) {
         if (modelId == null || modelId.isBlank()) {
             return false;
@@ -80,19 +98,80 @@ public final class BetterModelHook {
     }
 
     public boolean attachModel(Entity entity, String modelId) {
+        return attachModel(entity, modelId, dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO);
+    }
+
+    public boolean attachModel(
+        Entity entity,
+        String modelId,
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode mode
+    ) {
         if (entity == null || modelId == null || modelId.isBlank()) {
             return false;
         }
         String trimmed = modelId.trim();
-        if (backend.isAvailable() && backend.attachModel(entity, trimmed)) {
-            return true;
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode policy =
+            mode == null ? dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO : mode;
+
+        boolean tryBm = policy != dev.mythicassets.core.model.BbModelDefinition.RendererMode.STANDALONE;
+        boolean trySa = policy != dev.mythicassets.core.model.BbModelDefinition.RendererMode.BETTERMODEL;
+
+        java.util.UUID id = entity.getUniqueId();
+        if (tryBm && backend.isAvailable() && backend.hasModel(trimmed)) {
+            detachOtherOwner(entity, RendererOwner.BETTERMODEL);
+            if (backend.attachModel(entity, trimmed)) {
+                if (id != null) recordOwner(id, RendererOwner.BETTERMODEL, trimmed);
+                return true;
+            }
         }
-        return fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.attachModel(entity, trimmed);
+        if (trySa && fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.hasModel(trimmed)) {
+            detachOtherOwner(entity, RendererOwner.STANDALONE);
+            if (fallbackBackend.attachModel(entity, trimmed)) {
+                if (id != null) recordOwner(id, RendererOwner.STANDALONE, trimmed);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean switchRenderer(
+        Entity entity,
+        String modelId,
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode targetMode
+    ) {
+        if (entity == null || modelId == null || modelId.isBlank()) {
+            return false;
+        }
+        java.util.UUID id = entity.getUniqueId();
+        OwnedBinding prev = id == null ? null : activeOwners.get(id);
+        boolean attached = attachModel(entity, modelId, targetMode);
+        if (attached && prev != null && id != null) {
+            previousOwners.put(id, prev);
+        }
+        return attached;
+    }
+
+    public boolean revertRenderer(Entity entity) {
+        if (entity == null || entity.getUniqueId() == null) {
+            return false;
+        }
+        OwnedBinding prev = previousOwners.remove(entity.getUniqueId());
+        if (prev == null) {
+            return false;
+        }
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode mode =
+            prev.owner() == RendererOwner.BETTERMODEL
+                ? dev.mythicassets.core.model.BbModelDefinition.RendererMode.BETTERMODEL
+                : dev.mythicassets.core.model.BbModelDefinition.RendererMode.STANDALONE;
+        return attachModel(entity, prev.modelId(), mode);
     }
 
     public boolean detachModel(Entity entity) {
         if (entity == null) {
             return false;
+        }
+        if (entity.getUniqueId() != null) {
+            activeOwners.remove(entity.getUniqueId());
         }
         boolean detached = backend.isAvailable() && backend.detachModel(entity);
         boolean fbDetached = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.detachModel(entity);
@@ -104,6 +183,15 @@ public final class BetterModelHook {
             return false;
         }
         String trimmed = animation.trim();
+        java.util.UUID id = entity.getUniqueId();
+        OwnedBinding owned = id == null ? null : activeOwners.get(id);
+        if (owned != null) {
+            if (owned.owner() == RendererOwner.STANDALONE) {
+                return fallbackBackend != null && fallbackBackend.isAvailable()
+                    && fallbackBackend.playEntityAnimation(entity, trimmed);
+            }
+            return backend.isAvailable() && backend.playEntityAnimation(entity, trimmed);
+        }
         if (backend.isAvailable() && backend.playEntityAnimation(entity, trimmed)) {
             return true;
         }
@@ -113,6 +201,15 @@ public final class BetterModelHook {
     public boolean stopEntityAnimation(Entity entity) {
         if (entity == null) {
             return false;
+        }
+        java.util.UUID id = entity.getUniqueId();
+        OwnedBinding owned = id == null ? null : activeOwners.get(id);
+        if (owned != null) {
+            if (owned.owner() == RendererOwner.STANDALONE) {
+                return fallbackBackend != null && fallbackBackend.isAvailable()
+                    && fallbackBackend.stopEntityAnimation(entity);
+            }
+            return backend.isAvailable() && backend.stopEntityAnimation(entity);
         }
         boolean stopped = backend.isAvailable() && backend.stopEntityAnimation(entity);
         boolean fbStopped = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.stopEntityAnimation(entity);
@@ -137,6 +234,30 @@ public final class BetterModelHook {
         boolean stopped = backend.isAvailable() && backend.stopPlayerEmote(player);
         boolean fbStopped = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.stopPlayerEmote(player);
         return stopped || fbStopped;
+    }
+
+    private void detachOtherOwner(Entity entity, RendererOwner nextOwner) {
+        java.util.UUID id = entity.getUniqueId();
+        if (id == null) {
+            return;
+        }
+        OwnedBinding existing = activeOwners.get(id);
+        if (existing == null || existing.owner() == nextOwner) {
+            return;
+        }
+        if (existing.owner() == RendererOwner.BETTERMODEL && backend.isAvailable()) {
+            backend.detachModel(entity);
+        } else if (existing.owner() == RendererOwner.STANDALONE && fallbackBackend != null && fallbackBackend.isAvailable()) {
+            fallbackBackend.detachModel(entity);
+        }
+        activeOwners.remove(id);
+    }
+
+    private void recordOwner(java.util.UUID id, RendererOwner owner, String modelId) {
+        OwnedBinding prev = activeOwners.put(id, new OwnedBinding(owner, modelId));
+        if (prev != null && !prev.owner().equals(owner)) {
+            previousOwners.put(id, prev);
+        }
     }
 
     private static final class ReflectionBackend implements Backend {

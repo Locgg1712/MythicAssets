@@ -152,6 +152,22 @@ public interface MythicAssetsApi {
         return 0.0;
     }
 
+    default Collection<AssetId> listEntityIds() {
+        return java.util.List.of();
+    }
+
+    default boolean isPlayerDisguised(java.util.UUID playerId) {
+        return false;
+    }
+
+    default Optional<String> getRendererOwner(java.util.UUID entityId) {
+        return Optional.empty();
+    }
+
+    default int getActiveGroupPoseCount() {
+        return 0;
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

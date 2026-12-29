@@ -1,6 +1,15 @@
 schema: 1
 namespace: lantern_festival
 
+meta:
+  author: "MythicAssets Contributors"
+  license: "MIT"
+  version: "2.0.0"
+  dependencies: []
+  standalone_ready: true
+  uninstall_notes: "Gỡ pack vẫn giữ nguyên dữ liệu wardrobe và quyền mở khóa của người chơi."
+  renderer: AUTO
+
 items:
   festival_lantern:
     material: LANTERN
@@ -65,6 +74,15 @@ effects:
       max_points: 5
       disable_flash: true
 
+  festival_banner:
+    type: FLOATING_TEXT
+    particle: END_ROD
+    text: "<gold>Chào mừng Lễ Hội Đèn Lồng!"
+    duration_ticks: 20
+    points: 8
+    audience: ALL
+    view_distance: 24.0
+
 emotes:
   lantern_cheer:
     display_name: "<gold>Chào Đèn Lồng Đôi"
@@ -79,6 +97,18 @@ emotes:
     partner_required: true
     max_partner_distance: 4.0
 
+  guild_photo:
+    display_name: "<yellow>Tư Thế Chụp Ảnh Bang Hội"
+    better_model_animation: guild_photo
+    duration_ticks: 60
+    loop: true
+    cooldown_ms: 3000
+    preview_effect: lantern_festival:lantern_aura
+    unlock_hint: "Sự kiện xã hội Lễ Hội Đèn Lồng"
+    group_pose: true
+    max_participants: 6
+    category: social
+
 cosmetics:
   lantern_hat:
     display_name: "<gold>Mũ Lụa Đèn Lồng"
@@ -88,6 +118,27 @@ cosmetics:
     hide_in_arena: true
     disabled_worlds: []
     transferable: false
+
+  festival_wings:
+    display_name: "<gold>Cánh Đèn Lồng (Trang Trí)"
+    slot: BACK
+    item: lantern_festival:festival_lantern
+    unlock_hint: "Phần thưởng có thời hạn Lễ Hội Đèn Lồng"
+    hide_in_arena: true
+    disabled_worlds: []
+    transferable: false
+    category: festival
+    grant_type: TIMED
+    duration_seconds: 86400
+    animated_wings: true
+
+entities:
+  lantern_greeter:
+    role: NPC
+    display_name: "<gold>Sứ Giả Đèn Lồng"
+    fallback_entity_type: VILLAGER
+    greeting_message: "Chào mừng bạn đến với Lễ Hội Đèn Lồng!"
+    quest_hook_id: "festival_welcome"
 
 loots:
   festival_chest:

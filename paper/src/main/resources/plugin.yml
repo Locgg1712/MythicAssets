@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|boss|emote|wardrobe|pet|mount|model|stats|author|perf|playsound|repair|status|import|migrate>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|boss|emote|wardrobe|pet|mount|model|entity|stats|author|perf|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
@@ -89,6 +89,9 @@ permissions:
     default: true
   mythicassets.model:
     description: Allows inspecting and previewing standalone Blockbench models with /ma model
+    default: op
+  mythicassets.entity:
+    description: Allows spawning, inspecting, disguising, and removing custom entities with /ma entity
     default: op
   mythicassets.stats:
     description: Allows viewing and modifying player stats with /ma stats

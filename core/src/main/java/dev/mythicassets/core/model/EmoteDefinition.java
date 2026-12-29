@@ -21,7 +21,10 @@ public record EmoteDefinition(
     boolean allowInCombat,
     boolean partnerRequired,
     double maxPartnerDistance,
-    String sourceFile
+    String sourceFile,
+    boolean groupPose,
+    int maxParticipants,
+    String category
 ) {
     public EmoteDefinition(
         AssetId id,
@@ -38,7 +41,29 @@ public record EmoteDefinition(
         String sourceFile
     ) {
         this(id, displayName, betterModelAnimation, durationTicks, loop, cooldownMs,
-            previewEffect, sound, unlockHint, disabledWorlds, allowInCombat, false, 3.5, sourceFile);
+            previewEffect, sound, unlockHint, disabledWorlds, allowInCombat, false, 3.5, sourceFile,
+            false, 1, "general");
+    }
+
+    public EmoteDefinition(
+        AssetId id,
+        String displayName,
+        String betterModelAnimation,
+        int durationTicks,
+        boolean loop,
+        long cooldownMs,
+        String previewEffect,
+        String sound,
+        String unlockHint,
+        List<String> disabledWorlds,
+        boolean allowInCombat,
+        boolean partnerRequired,
+        double maxPartnerDistance,
+        String sourceFile
+    ) {
+        this(id, displayName, betterModelAnimation, durationTicks, loop, cooldownMs,
+            previewEffect, sound, unlockHint, disabledWorlds, allowInCombat, partnerRequired, maxPartnerDistance, sourceFile,
+            false, partnerRequired ? 2 : 1, "general");
     }
 
     public EmoteDefinition {
@@ -55,6 +80,10 @@ public record EmoteDefinition(
             ? Math.max(1.0, Math.min(16.0, maxPartnerDistance))
             : 3.5;
         sourceFile = sourceFile == null ? "" : sourceFile;
+        maxParticipants = groupPose
+            ? Math.max(2, Math.min(16, maxParticipants <= 0 ? 6 : maxParticipants))
+            : (partnerRequired ? 2 : 1);
+        category = (category == null || category.isBlank()) ? "general" : category.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String normalizeNullable(String value) {

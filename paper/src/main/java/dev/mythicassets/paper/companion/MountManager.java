@@ -52,10 +52,15 @@ public final class MountManager implements Listener {
         Optional<Entity> spawn(Location location, MountDefinition def);
     }
 
+    private record PendingPassengerInvite(UUID driverId, UUID guestId, long expiresAtMs) {
+    }
+
     private final class ActiveMount {
         final MountDefinition def;
         final Entity entity;
         final boolean usingFallback;
+        final List<UUID> passengers = new ArrayList<>();
+        final Map<UUID, Player> passengerRefs = new ConcurrentHashMap<>();
 
         ActiveMount(MountDefinition def, Entity entity, boolean usingFallback) {
             this.def = def;
@@ -73,6 +78,8 @@ public final class MountManager implements Listener {
     private final Function<World, SafeDismountPlanner.BlockOccupancy> occupancyFactory;
 
     private final Map<UUID, ActiveMount> activeByRider = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> driverByPassenger = new ConcurrentHashMap<>();
+    private final Map<UUID, PendingPassengerInvite> pendingPassengerInvites = new ConcurrentHashMap<>();
     private volatile List<String> arenaWorlds = List.of();
 
     public MountManager(
@@ -114,6 +121,11 @@ public final class MountManager implements Listener {
 
     public int activeMountCount() {
         return activeByRider.size();
+    }
+
+    public int passengerCount(UUID driverId) {
+        ActiveMount am = driverId == null ? null : activeByRider.get(driverId);
+        return am == null ? 0 : am.passengers.size();
     }
 
     public boolean unlockMount(UUID playerId, String mountId) {
@@ -178,18 +190,113 @@ public final class MountManager implements Listener {
 
         playSummonFeedback(rider, loc, def, snap);
         String suffix = bmReady ? "" : " (dùng hình dạng thay thế: " + def.fallbackEntityType() + ")";
-        return new ActionResult(true, "Đã triệu hồi " + def.displayName() + suffix + ".");
+        return new ActionResult(true, "Đã triệu hồi " + def.displayName() + " [" + def.mountType() + "]" + suffix + ".");
+    }
+
+    public ActionResult invitePassenger(Player driver, Player guest) {
+        if (driver == null || guest == null || driver.getUniqueId().equals(guest.getUniqueId())) {
+            return new ActionResult(false, "Thiếu thông tin hành khách hợp lệ.");
+        }
+        ActiveMount am = activeByRider.get(driver.getUniqueId());
+        if (am == null) {
+            return new ActionResult(false, "Bạn chưa cưỡi thú nào.");
+        }
+        if (am.def.maxPassengers() <= 1) {
+            return new ActionResult(false, am.def.displayName() + " chỉ hỗ trợ 1 người lái.");
+        }
+        if (1 + am.passengers.size() >= am.def.maxPassengers()) {
+            return new ActionResult(false, am.def.displayName() + " đã đủ số chỗ ngồi (" + am.def.maxPassengers() + ").");
+        }
+        pendingPassengerInvites.put(guest.getUniqueId(),
+            new PendingPassengerInvite(driver.getUniqueId(), guest.getUniqueId(), System.currentTimeMillis() + 15_000L));
+        guest.sendMessage("[MythicAssets] " + driver.getName() + " mời bạn đi cùng trên " + am.def.displayName()
+            + ". Dùng /ma mount accept hoặc /ma mount decline.");
+        return new ActionResult(true, "Đã mời " + guest.getName() + " lên " + am.def.displayName() + ".");
+    }
+
+    public ActionResult acceptPassengerInvite(Player guest) {
+        if (guest == null) {
+            return new ActionResult(false, "Thiếu hành khách.");
+        }
+        PendingPassengerInvite inv = pendingPassengerInvites.remove(guest.getUniqueId());
+        if (inv == null) {
+            return new ActionResult(false, "Bạn không có lời mời đi cùng nào.");
+        }
+        if (System.currentTimeMillis() > inv.expiresAtMs()) {
+            return new ActionResult(false, "Lời mời đã hết hạn.");
+        }
+        ActiveMount am = activeByRider.get(inv.driverId());
+        if (am == null) {
+            return new ActionResult(false, "Người lái đã xuống thú.");
+        }
+        if (1 + am.passengers.size() >= am.def.maxPassengers()) {
+            return new ActionResult(false, "Thú cưỡi đã đầy chỗ.");
+        }
+        am.entity.addPassenger(guest);
+        am.passengers.add(guest.getUniqueId());
+        am.passengerRefs.put(guest.getUniqueId(), guest);
+        driverByPassenger.put(guest.getUniqueId(), inv.driverId());
+        return new ActionResult(true, "Đã lên ghế phụ của " + am.def.displayName() + ".");
+    }
+
+    public ActionResult declinePassengerInvite(Player guest) {
+        if (guest == null) {
+            return new ActionResult(false, "Thiếu hành khách.");
+        }
+        PendingPassengerInvite inv = pendingPassengerInvites.remove(guest.getUniqueId());
+        return new ActionResult(inv != null, inv != null ? "Đã từ chối lời mời đi cùng." : "Không có lời mời nào.");
+    }
+
+    public boolean dismountPassenger(Player passenger, String reason) {
+        if (passenger == null) {
+            return false;
+        }
+        UUID driverId = driverByPassenger.remove(passenger.getUniqueId());
+        if (driverId == null) {
+            return false;
+        }
+        ActiveMount am = activeByRider.get(driverId);
+        if (am != null) {
+            am.passengers.remove(passenger.getUniqueId());
+            am.passengerRefs.remove(passenger.getUniqueId());
+            try {
+                am.entity.removePassenger(passenger);
+            } catch (Throwable ignored) {
+            }
+        }
+        teleportToSafeGroundIfNeeded(passenger, passenger.getLocation(), driverId);
+        if (reason != null && !reason.isBlank()) {
+            passenger.sendMessage("[MythicAssets] Đã rời ghế phụ (" + reason + ").");
+        }
+        return true;
     }
 
     public boolean dismount(Player rider, String reason) {
         if (rider == null) {
             return false;
         }
+        if (driverByPassenger.containsKey(rider.getUniqueId())) {
+            return dismountPassenger(rider, reason);
+        }
         UUID uid = rider.getUniqueId();
         ActiveMount am = activeByRider.remove(uid);
         if (am == null) {
             return false;
         }
+        for (UUID pId : new ArrayList<>(am.passengers)) {
+            driverByPassenger.remove(pId);
+            Player p = am.passengerRefs.remove(pId);
+            if (p != null) {
+                try {
+                    am.entity.removePassenger(p);
+                } catch (Throwable ignored) {
+                }
+                teleportToSafeGroundIfNeeded(p, p.getLocation(), uid);
+                p.sendMessage("[MythicAssets] Đã xuống ghế phụ vì người lái đã dừng.");
+            }
+        }
+        am.passengers.clear();
+
         Location current = rider.getLocation();
         try {
             am.entity.removePassenger(rider);
@@ -248,12 +355,23 @@ public final class MountManager implements Listener {
 
     public void shutdown() {
         for (ActiveMount am : new ArrayList<>(activeByRider.values())) {
+            for (UUID pId : new ArrayList<>(am.passengers)) {
+                Player p = am.passengerRefs.remove(pId);
+                if (p != null) {
+                    try {
+                        am.entity.removePassenger(p);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
             if (!am.usingFallback && betterModelHook != null) {
                 betterModelHook.detachModel(am.entity);
             }
             am.entity.remove();
         }
         activeByRider.clear();
+        driverByPassenger.clear();
+        pendingPassengerInvites.clear();
         persistQuietly();
     }
 
@@ -279,6 +397,12 @@ public final class MountManager implements Listener {
     }
 
     private boolean isAllowedInWorld(MountDefinition def, String worldName) {
+        if (def.mountType() == MountDefinition.MountType.FLY) {
+            if (def.flyAllowedWorlds().isEmpty()
+                || !WorldRuleMatcher.isAllowed(worldName, def.flyAllowedWorlds(), def.disabledWorlds())) {
+                return false;
+            }
+        }
         if (!WorldRuleMatcher.isAllowed(worldName, def.enabledWorlds(), def.disabledWorlds())) {
             return false;
         }

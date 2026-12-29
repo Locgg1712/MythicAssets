@@ -32,7 +32,8 @@ public final class PetCollectionStore {
     public enum PetMode {
         FOLLOW,
         WAIT,
-        SHOULDER
+        SHOULDER,
+        SLEEP
     }
 
     public record OwnedPet(String petId, String customName, String variant) {
@@ -43,13 +44,26 @@ public final class PetCollectionStore {
         }
     }
 
-    public record PlayerPetState(Map<String, OwnedPet> ownedPets, String activePetId, PetMode mode) {
-        public static final PlayerPetState EMPTY = new PlayerPetState(Map.of(), null, PetMode.FOLLOW);
+    public record PlayerPetState(
+        Map<String, OwnedPet> ownedPets,
+        String activePetId,
+        PetMode mode,
+        boolean hideOtherPets,
+        Set<String> unlockedMilestones
+    ) {
+        public static final PlayerPetState EMPTY = new PlayerPetState(Map.of(), null, PetMode.FOLLOW, false, Set.of());
+
+        public PlayerPetState(Map<String, OwnedPet> ownedPets, String activePetId, PetMode mode) {
+            this(ownedPets, activePetId, mode, false, Set.of());
+        }
 
         public PlayerPetState {
             ownedPets = ownedPets == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(ownedPets));
             activePetId = (activePetId == null || activePetId.isBlank()) ? null : activePetId;
             mode = mode == null ? PetMode.FOLLOW : mode;
+            unlockedMilestones = unlockedMilestones == null
+                ? Set.of()
+                : Collections.unmodifiableSet(new TreeSet<>(unlockedMilestones));
         }
     }
 
@@ -63,6 +77,8 @@ public final class PetCollectionStore {
         Map<String, OwnedPet> ownedPets = new LinkedHashMap<>();
         String activePetId;
         String mode = PetMode.FOLLOW.name();
+        boolean hideOtherPets;
+        Set<String> unlockedMilestones = new TreeSet<>();
     }
 
     private final Path file;
@@ -88,6 +104,7 @@ public final class PetCollectionStore {
                     StoredPetState st = e.getValue();
                     if (st.ownedPets == null) st.ownedPets = new LinkedHashMap<>();
                     if (st.mode == null || st.mode.isBlank()) st.mode = PetMode.FOLLOW.name();
+                    if (st.unlockedMilestones == null) st.unlockedMilestones = new TreeSet<>();
                     states.put(e.getKey(), st);
                 }
             }
@@ -121,7 +138,7 @@ public final class PetCollectionStore {
         } catch (IllegalArgumentException ex) {
             mode = PetMode.FOLLOW;
         }
-        return new PlayerPetState(st.ownedPets, st.activePetId, mode);
+        return new PlayerPetState(st.ownedPets, st.activePetId, mode, st.hideOtherPets, st.unlockedMilestones);
     }
 
     public synchronized boolean unlockPet(UUID playerId, String petId, String defaultVariant) {
@@ -183,6 +200,19 @@ public final class PetCollectionStore {
     public synchronized void setMode(UUID playerId, PetMode mode) {
         Objects.requireNonNull(playerId, "playerId");
         getOrCreate(playerId).mode = (mode == null ? PetMode.FOLLOW : mode).name();
+    }
+
+    public synchronized void setHideOtherPets(UUID playerId, boolean hide) {
+        Objects.requireNonNull(playerId, "playerId");
+        getOrCreate(playerId).hideOtherPets = hide;
+    }
+
+    public synchronized boolean unlockMilestone(UUID playerId, String milestoneKey) {
+        Objects.requireNonNull(playerId, "playerId");
+        if (milestoneKey == null || milestoneKey.isBlank()) {
+            return false;
+        }
+        return getOrCreate(playerId).unlockedMilestones.add(milestoneKey.trim().toLowerCase(Locale.ROOT));
     }
 
     public synchronized PetUpgradeAudit findMissingAfterUpgrade(AssetRegistrySnapshot snapshot) {

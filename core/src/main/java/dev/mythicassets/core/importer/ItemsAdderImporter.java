@@ -51,6 +51,22 @@ public final class ItemsAdderImporter {
         }
     }
 
+    public enum AssetClassification {
+        USABLE,
+        NEEDS_ALIGNMENT,
+        NEEDS_SOURCE,
+        BLOCKED
+    }
+
+    public record ClassifiedAsset(
+        String assetId,
+        String category,
+        AssetClassification status,
+        String detail,
+        String action
+    ) {
+    }
+
     public record ImportReport(
         boolean applied,
         Map<String, Integer> convertedCounts,
@@ -60,7 +76,8 @@ public final class ItemsAdderImporter {
         List<String> missingAssets,
         List<String> conflictingNamespaces,
         Map<String, Path> backupDirs,
-        List<String> disabledItems
+        List<String> disabledItems,
+        List<ClassifiedAsset> classifiedAssets
     ) {
         public ImportReport {
             convertedCounts = convertedCounts == null ? Map.of() : Map.copyOf(convertedCounts);
@@ -71,6 +88,23 @@ public final class ItemsAdderImporter {
             conflictingNamespaces = conflictingNamespaces == null ? List.of() : List.copyOf(conflictingNamespaces);
             backupDirs = backupDirs == null ? Map.of() : Map.copyOf(backupDirs);
             disabledItems = disabledItems == null ? List.of() : List.copyOf(disabledItems);
+            classifiedAssets = classifiedAssets == null ? List.of() : List.copyOf(classifiedAssets);
+        }
+
+        public ImportReport(
+            boolean applied,
+            Map<String, Integer> convertedCounts,
+            List<UnsupportedField> unsupportedFields,
+            List<String> warnings,
+            Map<String, String> generatedPackYmlPreview,
+            List<String> missingAssets,
+            List<String> conflictingNamespaces,
+            Map<String, Path> backupDirs,
+            List<String> disabledItems
+        ) {
+            this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
+                missingAssets, conflictingNamespaces, backupDirs, disabledItems,
+                buildClassifications(convertedCounts, unsupportedFields, missingAssets, conflictingNamespaces));
         }
 
         public ImportReport(
@@ -98,6 +132,17 @@ public final class ItemsAdderImporter {
                 List.of(), List.of(), Map.of(), List.of());
         }
 
+        public Map<AssetClassification, Long> classificationCounts() {
+            Map<AssetClassification, Long> map = new java.util.EnumMap<>(AssetClassification.class);
+            for (AssetClassification c : AssetClassification.values()) {
+                map.put(c, 0L);
+            }
+            for (ClassifiedAsset ca : classifiedAssets) {
+                map.merge(ca.status(), 1L, Long::sum);
+            }
+            return map;
+        }
+
         public String formatSummary() {
             StringBuilder sb = new StringBuilder();
             sb.append(applied ? "=== ItemsAdder Import (APPLIED) ===" : "=== ItemsAdder Import (DRY-RUN PREVIEW) ===").append('\n');
@@ -108,6 +153,11 @@ public final class ItemsAdderImporter {
                 .append(convertedCounts.getOrDefault("font_images", 0)).append(" fonts\n");
             sb.append("Converted: ").append(convertedCounts).append('\n');
             sb.append("Namespaces: ").append(generatedPackYmlPreview.keySet()).append('\n');
+            Map<AssetClassification, Long> classCounts = classificationCounts();
+            sb.append("Classification: USABLE=").append(classCounts.get(AssetClassification.USABLE))
+                .append(", NEEDS_ALIGNMENT=").append(classCounts.get(AssetClassification.NEEDS_ALIGNMENT))
+                .append(", NEEDS_SOURCE=").append(classCounts.get(AssetClassification.NEEDS_SOURCE))
+                .append(", BLOCKED=").append(classCounts.get(AssetClassification.BLOCKED)).append('\n');
             if (!disabledItems.isEmpty()) {
                 sb.append("Disabled items (").append(disabledItems.size()).append("): ")
                     .append(disabledItems).append('\n');
@@ -143,6 +193,58 @@ public final class ItemsAdderImporter {
             }
             return sb.toString().trim();
         }
+    }
+
+    private static List<ClassifiedAsset> buildClassifications(
+        Map<String, Integer> counts,
+        List<UnsupportedField> unsupported,
+        List<String> missingAssets,
+        List<String> conflictingNamespaces
+    ) {
+        List<ClassifiedAsset> out = new ArrayList<>();
+        if (counts != null) {
+            for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0) {
+                    out.add(new ClassifiedAsset(
+                        e.getKey() + "(" + e.getValue() + ")", e.getKey(),
+                        AssetClassification.USABLE,
+                        "Đã chuyển đổi " + e.getValue() + " mục " + e.getKey(),
+                        "Xem thử rồi chấp nhận"
+                    ));
+                }
+            }
+        }
+        if (unsupported != null) {
+            for (UnsupportedField uf : unsupported) {
+                out.add(new ClassifiedAsset(
+                    uf.fieldPath(), uf.sourceFile(),
+                    AssetClassification.NEEDS_ALIGNMENT,
+                    uf.reason(),
+                    "Đối chiếu thủ công và xác nhận lại"
+                ));
+            }
+        }
+        if (missingAssets != null) {
+            for (String m : missingAssets) {
+                out.add(new ClassifiedAsset(
+                    m, "asset",
+                    AssetClassification.NEEDS_SOURCE,
+                    "Thiếu file nguồn gốc",
+                    "Bổ sung file nguồn từ tác giả hoặc chọn tài nguyên thay thế"
+                ));
+            }
+        }
+        if (conflictingNamespaces != null) {
+            for (String ns : conflictingNamespaces) {
+                out.add(new ClassifiedAsset(
+                    ns, "namespace",
+                    AssetClassification.BLOCKED,
+                    "Trùng namespace đã tồn tại",
+                    "Dùng --overwrite để sao lưu và thay thế hoặc đổi namespace"
+                ));
+            }
+        }
+        return out;
     }
 
     private ItemsAdderImporter() {

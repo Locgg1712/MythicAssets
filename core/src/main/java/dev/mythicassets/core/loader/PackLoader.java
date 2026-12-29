@@ -58,10 +58,19 @@ import java.util.stream.Stream;
 public final class PackLoader {
 
     private static final Set<String> TOP_LEVEL_KEYS = Set.of(
-        "schema", "namespace", "items", "font_images", "huds",
+        "schema", "namespace", "meta", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
         "loots", "overlays", "effects", "bosses", "emotes", "cosmetics",
-        "pets", "mounts", "models"
+        "pets", "mounts", "models", "entities"
+    );
+    private static final Set<String> META_KEYS = Set.of(
+        "author", "license", "version", "dependencies", "standalone_ready", "uninstall_notes", "renderer"
+    );
+    private static final Set<String> ENTITY_KEYS = Set.of(
+        "role", "display_name", "name", "model", "better_model", "fallback_entity_type",
+        "hitbox_width", "hitbox_height", "interaction_radius", "default_animation",
+        "interact_animation", "greeting_message", "quest_hook_id", "equipment",
+        "variants", "disguise_allow_pvp", "disguise_show_teammate_label", "lod_distance"
     );
     private static final Set<String> MODEL_KEYS = Set.of(
         "file", "source", "renderer", "scale", "anchors", "default_animation"
@@ -69,18 +78,19 @@ public final class PackLoader {
     private static final Set<String> PET_KEYS = Set.of(
         "display_name", "name", "better_model", "fallback_entity_type", "variants",
         "shoulder_perch", "follow_distance", "teleport_distance", "summon_effect",
-        "sound", "unlock_hint", "disabled_worlds", "hide_in_arena"
+        "sound", "unlock_hint", "disabled_worlds", "hide_in_arena",
+        "bond_milestones", "utility_waypoint_ping"
     );
     private static final Set<String> MOUNT_KEYS = Set.of(
         "display_name", "name", "better_model", "fallback_entity_type", "speed",
         "jump_strength", "clearance_width", "clearance_height", "max_height_y",
         "summon_effect", "sound", "unlock_hint", "enabled_worlds", "disabled_worlds",
-        "allow_in_arena"
+        "allow_in_arena", "mount_type", "type", "max_passengers", "fly_allowed_worlds"
     );
     private static final Set<String> EFFECT_KEYS = Set.of(
         "type", "particle", "color", "radius", "length", "thickness", "speed",
         "duration_ticks", "points", "sound", "sound_volume", "sound_pitch",
-        "hud_hint", "audience", "view_distance", "reduced"
+        "hud_hint", "audience", "view_distance", "reduced", "text", "allow_screen_shake"
     );
     private static final Set<String> EFFECT_REDUCED_KEYS = Set.of(
         "particle_multiplier", "max_points", "particle_override", "disable_flash"
@@ -108,11 +118,12 @@ public final class PackLoader {
     private static final Set<String> EMOTE_KEYS = Set.of(
         "display_name", "name", "better_model_animation", "duration_ticks", "loop",
         "cooldown_ms", "preview_effect", "sound", "unlock_hint", "disabled_worlds", "allow_in_combat",
-        "partner_required", "partner", "max_partner_distance"
+        "partner_required", "partner", "max_partner_distance", "group_pose", "max_participants", "category"
     );
     private static final Set<String> COSMETIC_KEYS = Set.of(
         "display_name", "name", "slot", "item", "unlock_hint",
-        "hide_in_arena", "disabled_worlds", "transferable"
+        "hide_in_arena", "disabled_worlds", "transferable",
+        "category", "grant_type", "duration_seconds", "animated_wings"
     );
     private static final Set<String> ITEM_KEYS = Set.of(
         "material", "name", "display_name", "lore", "texture", "model",
@@ -198,6 +209,7 @@ public final class PackLoader {
         Map<String, String> seenPetIds = new LinkedHashMap<>();
         Map<String, String> seenMountIds = new LinkedHashMap<>();
         Map<String, String> seenModelIds = new LinkedHashMap<>();
+        Map<String, String> seenEntityIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -209,7 +221,7 @@ public final class PackLoader {
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
                 seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds,
-                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds, seenModelIds
+                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds, seenModelIds, seenEntityIds
             );
             if (def != null) {
                 packs.add(def);
@@ -238,7 +250,8 @@ public final class PackLoader {
         Map<String, String> seenCosmeticIds,
         Map<String, String> seenPetIds,
         Map<String, String> seenMountIds,
-        Map<String, String> seenModelIds
+        Map<String, String> seenModelIds,
+        Map<String, String> seenEntityIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -287,6 +300,7 @@ public final class PackLoader {
             return null;
         }
 
+        dev.mythicassets.core.model.PackMeta meta = parseMeta(source, root.get("meta"), issues);
         Map<AssetId, ItemDefinition> items = parseItems(packDir, namespace, source, root.get("items"), issues, seenItemIds);
         Map<AssetId, FontImageDefinition> fonts = parseFonts(packDir, namespace, source, root.get("font_images"), issues, seenFontIds);
         Map<AssetId, HudDefinition> huds = parseHuds(namespace, source, root.get("huds"), issues);
@@ -304,11 +318,14 @@ public final class PackLoader {
         Map<AssetId, PetDefinition> pets = parsePets(namespace, source, root.get("pets"), issues, seenPetIds);
         Map<AssetId, MountDefinition> mounts = parseMounts(namespace, source, root.get("mounts"), issues, seenMountIds);
         Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> models =
-            parseModels(packDir, namespace, source, root.get("models"), issues, seenModelIds);
+            parseModels(packDir, namespace, source, root.get("models"), meta.defaultRenderer(), issues, seenModelIds);
+        Map<AssetId, dev.mythicassets.core.model.EntityDefinition> entities =
+            parseEntities(namespace, source, root.get("entities"), issues, seenEntityIds);
 
         return new PackDefinition(
             schema, namespace, packDir, items, fonts, huds, sounds, equipment,
-            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models
+            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models,
+            meta, entities
         );
     }
 
@@ -1337,7 +1354,9 @@ public final class PackLoader {
                 audience,
                 asDouble(entry.get("view_distance"), 32.0),
                 reduced,
-                source
+                source,
+                asString(entry.get("text")),
+                asBoolean(entry.get("allow_screen_shake"), false)
             ));
         }
         return out;
@@ -1539,6 +1558,8 @@ public final class PackLoader {
             }
             boolean partnerRequired = asBoolean(entry.get("partner_required"), asBoolean(entry.get("partner"), false));
             double maxPartnerDistance = asDouble(entry.get("max_partner_distance"), 3.5);
+            boolean groupPose = asBoolean(entry.get("group_pose"), false);
+            int maxParticipants = asInt(entry.get("max_participants"), groupPose ? 6 : (partnerRequired ? 2 : 1));
             out.put(id, new EmoteDefinition(
                 id, displayName,
                 asString(entry.get("better_model_animation")),
@@ -1552,7 +1573,10 @@ public final class PackLoader {
                 asBoolean(entry.get("allow_in_combat"), false),
                 partnerRequired,
                 maxPartnerDistance,
-                source
+                source,
+                groupPose,
+                maxParticipants,
+                asString(entry.get("category"))
             ));
         }
         return out;
@@ -1590,7 +1614,16 @@ public final class PackLoader {
                 slot = CosmeticDefinition.CosmeticSlot.valueOf((slotRaw == null ? "HEAD" : slotRaw).trim().toUpperCase());
             } catch (IllegalArgumentException ex) {
                 issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, field + ".slot",
-                    "Slot cosmetic không hợp lệ: " + slotRaw + " (HEAD, BACK, WEAPON_SKIN, AURA)."));
+                    "Slot cosmetic không hợp lệ: " + slotRaw));
+                continue;
+            }
+            String grantRaw = asString(entry.get("grant_type"));
+            CosmeticDefinition.GrantType grantType;
+            try {
+                grantType = CosmeticDefinition.GrantType.valueOf((grantRaw == null ? "PERMANENT" : grantRaw).trim().toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_COSMETIC_INVALID, source, field + ".grant_type",
+                    "grant_type không hợp lệ: " + grantRaw + " (PERMANENT, TRIAL, TIMED)."));
                 continue;
             }
             String itemRaw = asString(entry.get("item"));
@@ -1612,7 +1645,11 @@ public final class PackLoader {
                 asBoolean(entry.get("hide_in_arena"), true),
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("transferable"), false),
-                source
+                source,
+                asString(entry.get("category")),
+                grantType,
+                asLong(entry.get("duration_seconds"), 0L),
+                asBoolean(entry.get("animated_wings"), false)
             ));
         }
         return out;
@@ -1647,6 +1684,17 @@ public final class PackLoader {
             if (displayName == null || displayName.isBlank()) {
                 displayName = asString(entry.get("name"));
             }
+            Map<Integer, String> milestones = new LinkedHashMap<>();
+            if (entry.get("bond_milestones") instanceof Map<?, ?> bm) {
+                for (Map.Entry<?, ?> me : bm.entrySet()) {
+                    if (me.getKey() != null && me.getValue() != null) {
+                        int lvl = asInt(me.getKey(), -1);
+                        if (lvl > 0) {
+                            milestones.put(lvl, String.valueOf(me.getValue()).trim());
+                        }
+                    }
+                }
+            }
             out.put(id, new PetDefinition(
                 id, displayName,
                 asString(entry.get("better_model")),
@@ -1660,7 +1708,9 @@ public final class PackLoader {
                 asString(entry.get("unlock_hint")),
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("hide_in_arena"), true),
-                source
+                source,
+                milestones,
+                asBoolean(entry.get("utility_waypoint_ping"), false)
             ));
         }
         return out;
@@ -1695,6 +1745,18 @@ public final class PackLoader {
             if (displayName == null || displayName.isBlank()) {
                 displayName = asString(entry.get("name"));
             }
+            String typeRaw = asString(entry.get("mount_type"));
+            if (typeRaw == null || typeRaw.isBlank()) {
+                typeRaw = asString(entry.get("type"));
+            }
+            MountDefinition.MountType mountType;
+            try {
+                mountType = MountDefinition.MountType.parse(typeRaw);
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_MOUNT_INVALID, source, field + ".mount_type",
+                    "Loại mount không hợp lệ: " + typeRaw + " (LAND, CARRIAGE, SWIM, FLY)."));
+                continue;
+            }
             out.put(id, new MountDefinition(
                 id, displayName,
                 asString(entry.get("better_model")),
@@ -1710,6 +1772,115 @@ public final class PackLoader {
                 asStringList(entry.get("enabled_worlds")),
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("allow_in_arena"), false),
+                source,
+                mountType,
+                asInt(entry.get("max_passengers"), 1),
+                asStringList(entry.get("fly_allowed_worlds"))
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private dev.mythicassets.core.model.PackMeta parseMeta(
+        String source, Object raw, List<ValidationIssue> issues
+    ) {
+        if (raw == null) {
+            return dev.mythicassets.core.model.PackMeta.EMPTY;
+        }
+        if (!(raw instanceof Map<?, ?> entryRaw)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "meta", "Mục meta phải là mapping."));
+            return dev.mythicassets.core.model.PackMeta.EMPTY;
+        }
+        Map<String, Object> entry = (Map<String, Object>) entryRaw;
+        checkUnknownKeys(entry, META_KEYS, source, "meta", issues);
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode defaultRenderer =
+            dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO;
+        String rendererRaw = asString(entry.get("renderer"));
+        if (rendererRaw != null && !rendererRaw.isBlank()) {
+            try {
+                defaultRenderer = dev.mythicassets.core.model.BbModelDefinition.RendererMode.parse(rendererRaw);
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, "meta.renderer",
+                    "Renderer mặc định không hợp lệ (AUTO|BETTERMODEL|STANDALONE): " + rendererRaw));
+            }
+        }
+        return new dev.mythicassets.core.model.PackMeta(
+            asString(entry.get("author")),
+            asString(entry.get("license")),
+            asString(entry.get("version")),
+            asStringList(entry.get("dependencies")),
+            asBoolean(entry.get("standalone_ready"), false),
+            asString(entry.get("uninstall_notes")),
+            defaultRenderer
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, dev.mythicassets.core.model.EntityDefinition> parseEntities(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, dev.mythicassets.core.model.EntityDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_ENTITY_INVALID, source, "entities", "Mục entities phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "entities." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_ENTITY_INVALID, source, field, "Entity phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, ENTITY_KEYS, source, field, issues);
+            dev.mythicassets.core.model.EntityDefinition.EntityRole role;
+            try {
+                role = dev.mythicassets.core.model.EntityDefinition.EntityRole.parse(asString(entry.get("role")));
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_ENTITY_INVALID, source, field + ".role",
+                    "role không hợp lệ (DECORATIVE, NPC, MOB, DISGUISE): " + entry.get("role")));
+                continue;
+            }
+            String displayName = asString(entry.get("display_name"));
+            if (displayName == null || displayName.isBlank()) {
+                displayName = asString(entry.get("name"));
+            }
+            String modelId = asString(entry.get("model"));
+            if (modelId == null || modelId.isBlank()) {
+                modelId = asString(entry.get("better_model"));
+            }
+            Map<String, String> equip = new LinkedHashMap<>();
+            if (entry.get("equipment") instanceof Map<?, ?> eqMap) {
+                for (Map.Entry<?, ?> e : eqMap.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) {
+                        equip.put(String.valueOf(e.getKey()).trim().toLowerCase(java.util.Locale.ROOT),
+                            String.valueOf(e.getValue()).trim());
+                    }
+                }
+            }
+            out.put(id, new dev.mythicassets.core.model.EntityDefinition(
+                id, role, displayName, modelId,
+                asString(entry.get("fallback_entity_type")),
+                asDouble(entry.get("hitbox_width"), 0.8),
+                asDouble(entry.get("hitbox_height"), 1.8),
+                asDouble(entry.get("interaction_radius"), 4.0),
+                asString(entry.get("default_animation")),
+                asString(entry.get("interact_animation")),
+                asString(entry.get("greeting_message")),
+                asString(entry.get("quest_hook_id")),
+                equip,
+                asStringList(entry.get("variants")),
+                asBoolean(entry.get("disguise_allow_pvp"), false),
+                asBoolean(entry.get("disguise_show_teammate_label"), true),
+                asDouble(entry.get("lod_distance"), 32.0),
                 source
             ));
         }
@@ -1719,6 +1890,7 @@ public final class PackLoader {
     @SuppressWarnings("unchecked")
     private Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> parseModels(
         Path packDir, String namespace, String source, Object raw,
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode defaultRenderer,
         List<ValidationIssue> issues, Map<String, String> seenIds
     ) {
         Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> out = new LinkedHashMap<>();
@@ -1755,12 +1927,19 @@ public final class PackLoader {
                 continue;
             }
             dev.mythicassets.core.model.BbModelDefinition.RendererMode renderer;
-            try {
-                renderer = dev.mythicassets.core.model.BbModelDefinition.RendererMode.parse(asString(entry.get("renderer")));
-            } catch (IllegalArgumentException ex) {
-                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".renderer",
-                    "Renderer không hợp lệ (hỗ trợ AUTO|BETTERMODEL|STANDALONE): " + entry.get("renderer")));
-                continue;
+            String rawRenderer = asString(entry.get("renderer"));
+            if (rawRenderer == null || rawRenderer.isBlank()) {
+                renderer = defaultRenderer == null
+                    ? dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO
+                    : defaultRenderer;
+            } else {
+                try {
+                    renderer = dev.mythicassets.core.model.BbModelDefinition.RendererMode.parse(rawRenderer);
+                } catch (IllegalArgumentException ex) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".renderer",
+                        "Renderer không hợp lệ (hỗ trợ AUTO|BETTERMODEL|STANDALONE): " + rawRenderer));
+                    continue;
+                }
             }
             double scale = asDouble(entry.get("scale"), 1.0);
             if (!Double.isFinite(scale) || scale <= 0.0) {

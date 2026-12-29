@@ -45,6 +45,8 @@ public final class EffectManager implements Listener {
     private final Plugin plugin;
     private final Supplier<EmojiReplacer> emojiSupplier;
     private final Map<UUID, QualityMode> playerQuality = new ConcurrentHashMap<>();
+    private final Map<UUID, Boolean> disableShake = new ConcurrentHashMap<>();
+    private final Map<UUID, EffectDefinition> lastPreviewed = new ConcurrentHashMap<>();
     private final Map<UUID, List<BukkitTask>> activeTasks = new ConcurrentHashMap<>();
     private final Map<String, BukkitTask> readyTimers = new ConcurrentHashMap<>();
     private volatile TickMetricsTracker metricsTracker;
@@ -60,6 +62,62 @@ public final class EffectManager implements Listener {
 
     public TickMetricsTracker getMetricsTracker() {
         return metricsTracker;
+    }
+
+    public boolean isShakeDisabled(UUID playerId) {
+        return playerId != null && Boolean.TRUE.equals(disableShake.get(playerId));
+    }
+
+    public void setShakeDisabled(UUID playerId, boolean disabled) {
+        if (playerId == null) {
+            return;
+        }
+        if (disabled) {
+            disableShake.put(playerId, Boolean.TRUE);
+        } else {
+            disableShake.remove(playerId);
+        }
+    }
+
+    public boolean pausePreview(UUID playerId) {
+        if (playerId == null) {
+            return false;
+        }
+        int before = activeTaskCount(playerId);
+        cancelEffects(playerId);
+        return before > 0;
+    }
+
+    public boolean replayLastPreview(Player player) {
+        if (player == null) {
+            return false;
+        }
+        EffectDefinition last = lastPreviewed.get(player.getUniqueId());
+        if (last == null || player.getLocation() == null) {
+            return false;
+        }
+        return playEffect(player, player.getLocation(), player.getLocation().getDirection(), last, false);
+    }
+
+    public int compareEffects(Player viewer, EffectDefinition a, EffectDefinition b) {
+        if (viewer == null || a == null || b == null || viewer.getLocation() == null) {
+            return 0;
+        }
+        Location base = viewer.getLocation();
+        Vector dir = base.getDirection() != null ? base.getDirection() : new Vector(0, 0, 1);
+        Vector right = new Vector(-dir.getZ(), 0, dir.getX());
+        if (right.lengthSquared() < 1e-6) {
+            right = new Vector(1, 0, 0);
+        } else {
+            right.normalize();
+        }
+        Location leftLoc = base.clone().add(right.clone().multiply(-2.5));
+        Location rightLoc = base.clone().add(right.clone().multiply(2.5));
+        List<Player> onlyViewer = List.of(viewer);
+        lastPreviewed.put(viewer.getUniqueId(), a);
+        int countA = renderFrame(viewer, leftLoc, dir, a, 0.5, false, onlyViewer);
+        int countB = renderFrame(viewer, rightLoc, dir, b, 0.5, false, onlyViewer);
+        return countA + countB;
     }
 
     public QualityMode getQuality(UUID playerId) {
@@ -247,10 +305,15 @@ public final class EffectManager implements Listener {
         if (origin == null || origin.getWorld() == null || def == null) {
             return false;
         }
+        if (caster != null) {
+            lastPreviewed.put(caster.getUniqueId(), def);
+        }
         if (def.sound() != null && !def.sound().isBlank()) {
             origin.getWorld().playSound(origin, def.sound(), SoundCategory.PLAYERS, def.soundVolume(), def.soundPitch());
         }
-        if (def.hudHint() != null && !def.hudHint().isBlank() && caster != null) {
+        if (def.type() == EffectDefinition.EffectType.FLOATING_TEXT && def.text() != null && caster != null) {
+            caster.sendActionBar(TextFormatter.format(def.text(), emojiSupplier.get()));
+        } else if (def.hudHint() != null && !def.hudHint().isBlank() && caster != null) {
             caster.sendActionBar(TextFormatter.format(def.hudHint(), emojiSupplier.get()));
         }
 

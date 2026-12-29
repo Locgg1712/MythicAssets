@@ -59,6 +59,7 @@ public final class SampleAddonPlugin extends JavaPlugin implements Listener {
             + ", items=" + api.listItemIds().size()
             + ", effects=" + api.listEffectIds().size()
             + ", bosses=" + api.listBossIds().size()
+            + ", entities=" + api.listEntityIds().size()
             + ", emotes=" + api.listEmoteIds().size()
             + ", cosmetics=" + api.listCosmeticIds().size()
             + ", pets=" + api.listPetIds().size()

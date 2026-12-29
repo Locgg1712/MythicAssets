@@ -70,6 +70,7 @@ public final class PetManager implements Listener {
     private final Map<UUID, String> recalledByWorldRule = new ConcurrentHashMap<>();
     private volatile List<String> arenaWorlds = List.of();
     private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
+    private volatile int maxVisiblePetsPerLobby = 20;
 
     public PetManager(
         Plugin plugin,
@@ -103,6 +104,104 @@ public final class PetManager implements Listener {
 
     public void setStatsStore(dev.mythicassets.core.stats.PlayerStatsStore statsStore) {
         this.statsStore = statsStore;
+    }
+
+    public void setMaxVisiblePetsPerLobby(int cap) {
+        this.maxVisiblePetsPerLobby = Math.max(0, cap);
+    }
+
+    public int getMaxVisiblePetsPerLobby() {
+        return maxVisiblePetsPerLobby;
+    }
+
+    public ActionResult setHideOtherPets(Player owner, boolean hide) {
+        if (owner == null) {
+            return new ActionResult(false, "Lệnh yêu cầu người chơi.");
+        }
+        store.setHideOtherPets(owner.getUniqueId(), hide);
+        persistQuietly();
+        return new ActionResult(true, hide ? "Đã ẩn pet của người chơi khác." : "Đã hiện lại pet của người chơi khác.");
+    }
+
+    public ActionResult interactPet(Player owner) {
+        if (owner == null) {
+            return new ActionResult(false, "Lệnh yêu cầu người chơi.");
+        }
+        ActivePet ap = activeByOwner.get(owner.getUniqueId());
+        if (ap == null) {
+            return new ActionResult(false, "Bạn chưa gọi pet nào.");
+        }
+        if (!ap.usingFallback && betterModelHook != null) {
+            betterModelHook.playEntityAnimation(ap.entity, "happy");
+        }
+        awardPetBond(owner, 2.0);
+        checkBondMilestones(owner, ap.def);
+        return new ActionResult(true, "Bạn đã vuốt ve " + ap.def.displayName() + " (+2 thân thiết).");
+    }
+
+    public void onOwnerEmote(Player owner, AssetId emoteId) {
+        if (owner == null || emoteId == null) {
+            return;
+        }
+        ActivePet ap = activeByOwner.get(owner.getUniqueId());
+        if (ap == null) {
+            return;
+        }
+        if (!ap.usingFallback && betterModelHook != null) {
+            betterModelHook.playEntityAnimation(ap.entity, "happy");
+        }
+        if (ap.def.sound() != null && owner.getLocation() != null && owner.getLocation().getWorld() != null) {
+            owner.getLocation().getWorld().playSound(owner.getLocation(), ap.def.sound(), SoundCategory.PLAYERS, 0.35f, 1.15f);
+        }
+    }
+
+    public ActionResult pingWaypoint(Player owner, Location target, String label) {
+        if (owner == null || target == null) {
+            return new ActionResult(false, "Thiếu thông tin điểm đánh dấu.");
+        }
+        ActivePet ap = activeByOwner.get(owner.getUniqueId());
+        if (ap == null) {
+            return new ActionResult(false, "Bạn cần gọi pet hỗ trợ trước khi đánh dấu.");
+        }
+        if (!ap.def.utilityWaypointPing()) {
+            return new ActionResult(false, ap.def.displayName() + " không hỗ trợ đánh dấu điểm khám phá.");
+        }
+        String text = (label == null || label.isBlank()) ? "Điểm khám phá" : label.trim();
+        owner.sendMessage("[MythicAssets] " + ap.def.displayName() + " đánh dấu '" + text + "' tại "
+            + target.getBlockX() + ", " + target.getBlockY() + ", " + target.getBlockZ() + ".");
+        return new ActionResult(true, "Đã đánh dấu điểm '" + text + "'.");
+    }
+
+    public String formatCompanionJournal(Player owner) {
+        if (owner == null) {
+            return "[MythicAssets] Lệnh yêu cầu người chơi.";
+        }
+        var st = store.getState(owner.getUniqueId());
+        double bond = statsStore == null ? 0.0 : statsStore.getStat(owner.getUniqueId(), "pet_bond");
+        int level = dev.mythicassets.core.stats.PlayerStatsStore.petBondLevel(bond);
+        return "[MythicAssets] Nhật ký đồng hành | Pet=" + st.ownedPets().size()
+            + " | Thân thiết=" + dev.mythicassets.core.stats.PlayerStatsStore.formatStatValue(bond) + " (Lv." + level + ")"
+            + " | Mốc đã mở=" + st.unlockedMilestones()
+            + " | Ẩn pet khác=" + st.hideOtherPets();
+    }
+
+    private void checkBondMilestones(Player owner, PetDefinition def) {
+        if (statsStore == null || def.bondMilestones().isEmpty()) {
+            return;
+        }
+        int level = dev.mythicassets.core.stats.PlayerStatsStore.petBondLevel(
+            statsStore.getStat(owner.getUniqueId(), "pet_bond")
+        );
+        for (Map.Entry<Integer, String> me : def.bondMilestones().entrySet()) {
+            if (level >= me.getKey()) {
+                String key = def.id().asString() + ":lv" + me.getKey() + ":" + me.getValue();
+                if (store.unlockMilestone(owner.getUniqueId(), key)) {
+                    persistQuietly();
+                    owner.sendMessage("[MythicAssets] Mở khóa mốc thân thiết Lv." + me.getKey()
+                        + " của " + def.displayName() + ": " + me.getValue() + "!");
+                }
+            }
+        }
     }
 
     private void awardPetBond(Player owner, double delta) {
@@ -175,6 +274,10 @@ public final class PetManager implements Listener {
             return new ActionResult(false, "Thiếu model '" + def.betterModelId() + "' trong BetterModel (chưa có entity thay thế).");
         }
 
+        if (!activeByOwner.containsKey(uid) && maxVisiblePetsPerLobby > 0 && activeByOwner.size() >= maxVisiblePetsPerLobby) {
+            return new ActionResult(false, "Sảnh đã đạt giới hạn pet hiển thị (" + maxVisiblePetsPerLobby + ").");
+        }
+
         // Guarantee single active pet per owner
         recall(owner, false);
 
@@ -236,6 +339,10 @@ public final class PetManager implements Listener {
             }
         }
         store.setMode(uid, mode);
+        ActivePet ap = activeByOwner.get(uid);
+        if (ap != null && !ap.usingFallback && betterModelHook != null && mode == PetCollectionStore.PetMode.SLEEP) {
+            betterModelHook.playEntityAnimation(ap.entity, "sleep");
+        }
         persistQuietly();
         return new ActionResult(true, "Đã chuyển chế độ pet sang " + mode + ".");
     }

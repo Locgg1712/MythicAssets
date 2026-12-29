@@ -51,6 +51,8 @@ public final class PlayerWardrobeStore {
         }
     }
 
+    public static final int MAX_FAVORITE_EMOTES = 6;
+
     public record PlayerProfile(
         Set<String> unlockedEmotes,
         Set<String> unlockedCosmetics,
@@ -58,10 +60,12 @@ public final class PlayerWardrobeStore {
         String favoriteEmote,
         boolean hideOtherEmotes,
         List<String> auditHistory,
-        Map<String, WardrobeLoadout> loadouts
+        Map<String, WardrobeLoadout> loadouts,
+        List<String> favoriteEmotes,
+        Map<String, Long> cosmeticExpiryEpochMs
     ) {
         public static final PlayerProfile EMPTY = new PlayerProfile(
-            Set.of(), Set.of(), Map.of(), null, false, List.of(), Map.of()
+            Set.of(), Set.of(), Map.of(), null, false, List.of(), Map.of(), List.of(), Map.of()
         );
 
         public PlayerProfile(
@@ -72,7 +76,21 @@ public final class PlayerWardrobeStore {
             boolean hideOtherEmotes,
             List<String> auditHistory
         ) {
-            this(unlockedEmotes, unlockedCosmetics, equippedCosmetics, favoriteEmote, hideOtherEmotes, auditHistory, Map.of());
+            this(unlockedEmotes, unlockedCosmetics, equippedCosmetics, favoriteEmote, hideOtherEmotes,
+                auditHistory, Map.of(), favoriteEmote == null ? List.of() : List.of(favoriteEmote), Map.of());
+        }
+
+        public PlayerProfile(
+            Set<String> unlockedEmotes,
+            Set<String> unlockedCosmetics,
+            Map<CosmeticDefinition.CosmeticSlot, String> equippedCosmetics,
+            String favoriteEmote,
+            boolean hideOtherEmotes,
+            List<String> auditHistory,
+            Map<String, WardrobeLoadout> loadouts
+        ) {
+            this(unlockedEmotes, unlockedCosmetics, equippedCosmetics, favoriteEmote, hideOtherEmotes,
+                auditHistory, loadouts, favoriteEmote == null ? List.of() : List.of(favoriteEmote), Map.of());
         }
 
         public PlayerProfile {
@@ -86,6 +104,12 @@ public final class PlayerWardrobeStore {
             loadouts = (loadouts == null || loadouts.isEmpty())
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(loadouts));
+            favoriteEmotes = (favoriteEmotes == null || favoriteEmotes.isEmpty())
+                ? List.of()
+                : List.copyOf(favoriteEmotes);
+            cosmeticExpiryEpochMs = (cosmeticExpiryEpochMs == null || cosmeticExpiryEpochMs.isEmpty())
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(cosmeticExpiryEpochMs));
         }
     }
 
@@ -111,6 +135,8 @@ public final class PlayerWardrobeStore {
         Set<String> unlockedCosmetics = new LinkedHashSet<>();
         Map<String, String> equippedCosmetics = new LinkedHashMap<>();
         String favoriteEmote;
+        List<String> favoriteEmotes = new ArrayList<>();
+        Map<String, Long> cosmeticExpiryEpochMs = new LinkedHashMap<>();
         boolean hideOtherEmotes;
         List<String> auditHistory = new ArrayList<>();
         Map<String, StoredLoadout> loadouts = new LinkedHashMap<>();
@@ -142,10 +168,15 @@ public final class PlayerWardrobeStore {
                     if (p.equippedCosmetics == null) p.equippedCosmetics = new LinkedHashMap<>();
                     if (p.auditHistory == null) p.auditHistory = new ArrayList<>();
                     if (p.loadouts == null) p.loadouts = new LinkedHashMap<>();
+                    if (p.favoriteEmotes == null) p.favoriteEmotes = new ArrayList<>();
+                    if (p.cosmeticExpiryEpochMs == null) p.cosmeticExpiryEpochMs = new LinkedHashMap<>();
                     for (StoredLoadout lo : p.loadouts.values()) {
                         if (lo != null && lo.equippedCosmetics == null) {
                             lo.equippedCosmetics = new LinkedHashMap<>();
                         }
+                    }
+                    if (p.favoriteEmote != null && !p.favoriteEmote.isBlank() && p.favoriteEmotes.isEmpty()) {
+                        p.favoriteEmotes.add(normalizeId(p.favoriteEmote));
                     }
                     profiles.put(e.getKey(), p);
                 }
@@ -191,7 +222,9 @@ public final class PlayerWardrobeStore {
             p.favoriteEmote,
             p.hideOtherEmotes,
             p.auditHistory,
-            loadoutMap
+            loadoutMap,
+            p.favoriteEmotes,
+            p.cosmeticExpiryEpochMs
         );
     }
 
@@ -268,7 +301,150 @@ public final class PlayerWardrobeStore {
     public synchronized void setFavoriteEmote(UUID playerId, String emoteId) {
         Objects.requireNonNull(playerId, "playerId");
         StoredProfile p = getOrCreate(playerId);
-        p.favoriteEmote = (emoteId == null || emoteId.isBlank()) ? null : normalizeId(emoteId);
+        if (emoteId == null || emoteId.isBlank()) {
+            p.favoriteEmote = null;
+            return;
+        }
+        String norm = normalizeId(emoteId);
+        p.favoriteEmote = norm;
+        p.favoriteEmotes.remove(norm);
+        p.favoriteEmotes.add(0, norm);
+        while (p.favoriteEmotes.size() > MAX_FAVORITE_EMOTES) {
+            p.favoriteEmotes.remove(p.favoriteEmotes.size() - 1);
+        }
+    }
+
+    public synchronized boolean addFavoriteEmote(UUID playerId, String emoteId) {
+        Objects.requireNonNull(playerId, "playerId");
+        String norm = normalizeId(emoteId);
+        StoredProfile p = getOrCreate(playerId);
+        if (p.favoriteEmotes.contains(norm)) {
+            return false;
+        }
+        if (p.favoriteEmotes.size() >= MAX_FAVORITE_EMOTES) {
+            return false;
+        }
+        p.favoriteEmotes.add(norm);
+        if (p.favoriteEmote == null) {
+            p.favoriteEmote = norm;
+        }
+        return true;
+    }
+
+    public synchronized boolean removeFavoriteEmote(UUID playerId, String emoteId) {
+        if (playerId == null || emoteId == null || emoteId.isBlank()) {
+            return false;
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null) {
+            return false;
+        }
+        String norm = normalizeId(emoteId);
+        boolean removed = p.favoriteEmotes.remove(norm);
+        if (norm.equals(p.favoriteEmote)) {
+            p.favoriteEmote = p.favoriteEmotes.isEmpty() ? null : p.favoriteEmotes.get(0);
+        }
+        return removed;
+    }
+
+    public synchronized boolean unlockCosmeticTimed(UUID playerId, String cosmeticId, long expiresAtEpochMs, String reason) {
+        Objects.requireNonNull(playerId, "playerId");
+        String id = normalizeId(cosmeticId);
+        StoredProfile p = getOrCreate(playerId);
+        boolean added = p.unlockedCosmetics.add(id);
+        p.cosmeticExpiryEpochMs.put(id, expiresAtEpochMs);
+        appendAudit(p, "UNLOCK_COSMETIC_TIMED " + id + " exp=" + expiresAtEpochMs + " (" + safeReason(reason) + ")");
+        return added;
+    }
+
+    public synchronized boolean isCosmeticActive(UUID playerId, String cosmeticId, long nowMs) {
+        if (playerId == null || cosmeticId == null) {
+            return false;
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null) {
+            return false;
+        }
+        String id = normalizeId(cosmeticId);
+        if (!p.unlockedCosmetics.contains(id)) {
+            return false;
+        }
+        Long exp = p.cosmeticExpiryEpochMs.get(id);
+        return exp == null || exp > nowMs;
+    }
+
+    public synchronized List<String> pruneExpiredCosmetics(UUID playerId, long nowMs) {
+        if (playerId == null) {
+            return List.of();
+        }
+        StoredProfile p = profiles.get(playerId.toString());
+        if (p == null || p.cosmeticExpiryEpochMs.isEmpty()) {
+            return List.of();
+        }
+        List<String> expired = new ArrayList<>();
+        p.cosmeticExpiryEpochMs.entrySet().removeIf(e -> {
+            if (e.getValue() != null && e.getValue() <= nowMs) {
+                expired.add(e.getKey());
+                return true;
+            }
+            return false;
+        });
+        for (String id : expired) {
+            p.unlockedCosmetics.remove(id);
+            p.equippedCosmetics.entrySet().removeIf(e -> id.equals(e.getValue()));
+            appendAudit(p, "EXPIRE_COSMETIC " + id);
+        }
+        return expired;
+    }
+
+    public synchronized boolean transferCosmetic(UUID fromId, UUID toId, String cosmeticId, boolean transferable) {
+        if (!transferable || fromId == null || toId == null || fromId.equals(toId) || cosmeticId == null) {
+            return false;
+        }
+        String id = normalizeId(cosmeticId);
+        StoredProfile from = profiles.get(fromId.toString());
+        if (from == null || !from.unlockedCosmetics.remove(id)) {
+            return false;
+        }
+        from.equippedCosmetics.entrySet().removeIf(e -> id.equals(e.getValue()));
+        Long exp = from.cosmeticExpiryEpochMs.remove(id);
+        StoredProfile to = getOrCreate(toId);
+        to.unlockedCosmetics.add(id);
+        if (exp != null) {
+            to.cosmeticExpiryEpochMs.put(id, exp);
+        }
+        appendAudit(from, "TRANSFER_OUT " + id + " -> " + toId);
+        appendAudit(to, "TRANSFER_IN " + id + " <- " + fromId);
+        return true;
+    }
+
+    public synchronized List<CosmeticDefinition> filterCosmetics(
+        AssetRegistrySnapshot snapshot,
+        UUID playerId,
+        String category,
+        CosmeticDefinition.CosmeticSlot slot,
+        Boolean ownedOnly,
+        long nowMs
+    ) {
+        if (snapshot == null || snapshot.cosmetics().isEmpty()) {
+            return List.of();
+        }
+        String catNorm = (category == null || category.isBlank()) ? null : category.trim().toLowerCase(Locale.ROOT);
+        List<CosmeticDefinition> out = new ArrayList<>();
+        for (CosmeticDefinition def : snapshot.cosmetics().values()) {
+            if (catNorm != null && !def.category().equalsIgnoreCase(catNorm)) {
+                continue;
+            }
+            if (slot != null && def.slot() != slot) {
+                continue;
+            }
+            boolean owned = isCosmeticActive(playerId, def.id().asString(), nowMs);
+            if (ownedOnly != null && ownedOnly != owned) {
+                continue;
+            }
+            out.add(def);
+        }
+        return out;
     }
 
     public synchronized void setHideOtherEmotes(UUID playerId, boolean hide) {

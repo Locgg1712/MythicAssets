@@ -1,6 +1,7 @@
 package dev.mythicassets.core.model;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -21,8 +22,31 @@ public record PetDefinition(
     String unlockHint,
     List<String> disabledWorlds,
     boolean hideInArena,
-    String sourceFile
+    String sourceFile,
+    Map<Integer, String> bondMilestones,
+    boolean utilityWaypointPing
 ) {
+    public PetDefinition(
+        AssetId id,
+        String displayName,
+        String betterModelId,
+        String fallbackEntityType,
+        List<String> variants,
+        boolean shoulderPerch,
+        double followDistance,
+        double teleportDistance,
+        String summonEffect,
+        String sound,
+        String unlockHint,
+        List<String> disabledWorlds,
+        boolean hideInArena,
+        String sourceFile
+    ) {
+        this(id, displayName, betterModelId, fallbackEntityType, variants, shoulderPerch,
+            followDistance, teleportDistance, summonEffect, sound, unlockHint, disabledWorlds,
+            hideInArena, sourceFile, Map.of(), false);
+    }
+
     public PetDefinition {
         Objects.requireNonNull(id, "id");
         displayName = (displayName == null || displayName.isBlank()) ? id.path() : displayName.trim();
@@ -37,6 +61,9 @@ public record PetDefinition(
         unlockHint = (unlockHint == null || unlockHint.isBlank()) ? "Chưa có hướng dẫn mở khóa." : unlockHint.trim();
         disabledWorlds = disabledWorlds == null ? List.of() : List.copyOf(disabledWorlds);
         sourceFile = sourceFile == null ? "" : sourceFile;
+        bondMilestones = (bondMilestones == null || bondMilestones.isEmpty())
+            ? Map.of()
+            : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(bondMilestones));
     }
 
     public String defaultVariant() {

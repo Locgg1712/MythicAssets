@@ -410,6 +410,50 @@ public final class BossEncounterManager implements Listener {
     }
 
     /**
+     * Drives basic vanilla-mob AI + scripted telegraph attacks for encounters running without
+     * MythicMobs (§13 "Giới hạn cam kết"). Returns {@code true} if a telegraph attack was triggered.
+     */
+    public boolean tickStandaloneBossAi(String altarKey, Collection<? extends Player> players) {
+        ActiveEncounter ae = activeByAltar.get(altarKey);
+        if (ae == null || !ae.usingFallback || ae.bossEntity == null || ae.sm.boss().attacks().isEmpty()) {
+            return false;
+        }
+        if (ae.sm.activeTelegraph().isPresent() || players == null || players.isEmpty()) {
+            return false;
+        }
+        Location bossLoc = ae.bossEntity.getLocation();
+        if (bossLoc == null) {
+            return false;
+        }
+        double radius = ae.sm.boss().ritual() != null ? ae.sm.boss().ritual().activationRadius() : 16.0;
+        double bestDistSq = radius * radius;
+        Player nearest = null;
+        for (Player p : players) {
+            if (p == null || !p.isOnline() || p.getLocation() == null) {
+                continue;
+            }
+            if (bossLoc.getWorld() != null && p.getLocation().getWorld() != null
+                && !bossLoc.getWorld().equals(p.getLocation().getWorld())) {
+                continue;
+            }
+            double dSq = p.getLocation().distanceSquared(bossLoc);
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                nearest = p;
+            }
+        }
+        if (nearest == null) {
+            return false;
+        }
+        Location tLoc = nearest.getLocation();
+        double dx = tLoc.getX() - bossLoc.getX();
+        double dz = tLoc.getZ() - bossLoc.getZ();
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        BossDefinition.TelegraphAttackSpec attack = ae.sm.boss().attacks().get(0);
+        return triggerTelegraph(altarKey, attack.id(), bossLoc, yaw, players, false);
+    }
+
+    /**
      * Executes the active telegraph strike if it was not interrupted. Returns the number of
      * players damaged inside the exact {@link TelegraphGeometry} hitbox.
      */

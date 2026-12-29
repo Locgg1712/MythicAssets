@@ -114,3 +114,13 @@
 | Standalone Blockbench `.bbmodel` Engine | `docs/KE-HOACH-CAI-TIEN.md` §13 | `core/bbmodel/*` + `paper/model/StandaloneModelEngine` (`/ma model`) | ✅ v1.0.0 |
 | Player Stats & Pet Bond Progression | `docs/ROADMAP.md` Backlog / §11 | `core/stats/PlayerStatsStore` + `HudManager` (`{stat:<key>}`) + `PetManager` (`/ma stats`) | ✅ v1.0.0 |
 | Direct-Upgrade Compatibility (`v0.4.1`/`v0.9.0` → `v1.0.0`) | `docs/runbook-upgrade-recovery.md` | `AssetRegistrySnapshot` + `PlayerWardrobeStore` + `tools/paper-e2e-verify.py` | ✅ v1.0.0 |
+| Pack Metadata & Renderer Inheritance (`meta:`) | `docs/KE-HOACH-CAI-TIEN.md` §13–14 | `core/model/PackMeta` + `PackLoader` + `UpgradeReadinessAnalyzer` | ✅ v2.0.0 |
+| Custom Entities (`DECORATIVE`/`NPC`/`MOB`/`DISGUISE`) & Props | `docs/KE-HOACH-CAI-TIEN.md` §8 | `EntityDefinition` + `PropStateMachine` + `MythicNpcInteractEvent` + `EntityManager` (`/ma entity`) | ✅ v2.0.0 |
+| Standalone Engine v2 (visibility, emissive, cube rotation, anchors, emote rig, switch/revert) | `docs/KE-HOACH-CAI-TIEN.md` §13 | `BbModelCompiler` + `BbModelParser` + `BbAnimationEvaluator` + `BetterModelHook` + `StandaloneModelEngine` | ✅ v2.0.0 |
+| Standalone Boss AI Fallback (no MythicMobs) | `docs/KE-HOACH-CAI-TIEN.md` §8 / §13 | `BossEncounterManager#tickStandaloneBossAi` | ✅ v2.0.0 |
+| Effects v2 Complete (`UPGRADE`, `FLOATING_TEXT`, `CINEMATIC_CUE`, `compare`, `pause`, `replay`, `noshake`) | `docs/KE-HOACH-CAI-TIEN.md` §7 | `EffectDefinition` + `EffectSamplePlanner` + `EffectManager` | ✅ v2.0.0 |
+| Wardrobe v2 (group pose, 6 favorites, timed grants, transfer, armor conflict, context loadout, rate/volume limits) | `docs/KE-HOACH-CAI-TIEN.md` §9–10 | `EmoteDefinition` + `CosmeticDefinition` + `PlayerWardrobeStore` + `WardrobeManager` | ✅ v2.0.0 |
+| Pets v2 (`SLEEP`, bond milestones, lobby cap, emote reaction, waypoint ping, journal, hide others) | `docs/KE-HOACH-CAI-TIEN.md` §11 | `PetDefinition` + `PetCollectionStore` + `PetManager` | ✅ v2.0.0 |
+| Mounts v2 (`LAND`/`CARRIAGE`/`SWIM`/`FLY`, multi-passenger 1..4, strict fly allowlist) | `docs/KE-HOACH-CAI-TIEN.md` §12 | `MountDefinition` + `MountManager` | ✅ v2.0.0 |
+| Importer 4-Tier Classification & Partial-Release Coupling | `docs/KE-HOACH-CAI-TIEN.md` §14 | `ItemsAdderImporter` + `UpgradeReadinessAnalyzer#checkPartialReleaseCoupling` | ✅ v2.0.0 |
+| Direct-Upgrade Compatibility (`v0.4.1`/`v0.9.0`/`v0.11.0`/`v1.0.0` → `v2.0.0`) | `docs/runbook-upgrade-recovery.md` | `V2FeaturesAndDirectUpgradeCoreTest` + `tools/paper-e2e-verify.py` | ✅ v2.0.0 |

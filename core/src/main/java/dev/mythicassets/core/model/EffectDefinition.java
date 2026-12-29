@@ -24,7 +24,9 @@ public record EffectDefinition(
     EffectAudience audience,
     double viewDistance,
     ReducedEffectSpec reduced,
-    String sourceFile
+    String sourceFile,
+    String text,
+    boolean allowScreenShake
 ) {
     public enum EffectType {
         RING,
@@ -33,7 +35,10 @@ public record EffectDefinition(
         BEAM,
         AURA,
         FOOTPRINT,
-        PORTAL
+        PORTAL,
+        UPGRADE,
+        FLOATING_TEXT,
+        CINEMATIC_CUE
     }
 
     public enum EffectAudience {
@@ -63,6 +68,30 @@ public record EffectDefinition(
         }
     }
 
+    public EffectDefinition(
+        AssetId id,
+        EffectType type,
+        String particle,
+        String colorHex,
+        double radius,
+        double length,
+        double thickness,
+        double speed,
+        int durationTicks,
+        int points,
+        String sound,
+        float soundVolume,
+        float soundPitch,
+        String hudHint,
+        EffectAudience audience,
+        double viewDistance,
+        ReducedEffectSpec reduced,
+        String sourceFile
+    ) {
+        this(id, type, particle, colorHex, radius, length, thickness, speed, durationTicks, points,
+            sound, soundVolume, soundPitch, hudHint, audience, viewDistance, reduced, sourceFile, null, false);
+    }
+
     public EffectDefinition {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(type, "type");
@@ -88,6 +117,9 @@ public record EffectDefinition(
         viewDistance = (Double.isFinite(viewDistance) && viewDistance > 0.0) ? viewDistance : 32.0;
         reduced = reduced == null ? ReducedEffectSpec.DEFAULT : reduced;
         sourceFile = sourceFile == null ? "" : sourceFile;
+        if (text != null && text.isBlank()) {
+            text = null;
+        }
     }
 
     public String effectiveParticle(boolean reducedMode) {

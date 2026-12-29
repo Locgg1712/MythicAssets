@@ -103,3 +103,13 @@ bosses:
 wardrobe:
   # World names or wildcards where arena-hidden cosmetics and combat-restricted emotes are temporarily suppressed.
   arena-worlds: []
+
+emotes:
+  # Maximum emotes per player per minute in lobby (0 = unlimited).
+  max-per-minute: 12
+  # Lobby emote sound volume multiplier [0.0..1.0].
+  lobby-volume: 0.7
+
+pets:
+  # Maximum active companion pets visible simultaneously in lobby (0 = unlimited).
+  max-visible-per-lobby: 20

@@ -94,6 +94,7 @@ public final class UpgradeReadinessAnalyzer {
             summarizeSection(diff, "pets", "pet", ready, needsPreview, true);
             summarizeSection(diff, "mounts", "mount", ready, needsPreview, true);
             summarizeSection(diff, "models", "model", ready, needsPreview, true);
+            summarizeSection(diff, "entities", "entity", ready, needsPreview, true);
 
             blocking.addAll(diff.breakingWarnings());
         }
@@ -111,6 +112,13 @@ public final class UpgradeReadinessAnalyzer {
                 }
                 if (!model.animationNames().isEmpty() && !model.hasAnimation(model.defaultAnimation())) {
                     blocking.add("Model '" + model.id() + "' thiếu hoạt ảnh mặc định '" + model.defaultAnimation() + "'.");
+                }
+            }
+            for (var metaEntry : newSnap.packMeta().entrySet()) {
+                var meta = metaEntry.getValue();
+                if (meta != null && meta.standaloneReady()) {
+                    ready.add("Pack '" + metaEntry.getKey() + "' sẵn sàng chạy độc lập ("
+                        + meta.formatDependencySummary() + ").");
                 }
             }
         }
@@ -141,6 +149,52 @@ public final class UpgradeReadinessAnalyzer {
             blocking,
             unverified
         );
+    }
+
+    /**
+     * Checks whether a partial release selecting only {@code selectedSections} references
+     * modified, added, or removed assets in unselected shared sections (§14).
+     */
+    public static List<String> checkPartialReleaseCoupling(
+        AssetRegistrySnapshot oldSnap,
+        AssetRegistrySnapshot newSnap,
+        java.util.Set<String> selectedSections
+    ) {
+        if (newSnap == null || selectedSections == null || selectedSections.isEmpty()) {
+            return List.of();
+        }
+        AssetRegistrySnapshot base = oldSnap == null ? AssetRegistrySnapshot.empty() : oldSnap;
+        List<String> warnings = new ArrayList<>();
+        if (selectedSections.contains("cosmetics") && !selectedSections.contains("items")) {
+            for (var cos : newSnap.cosmetics().values()) {
+                String itemId = cos.itemId().asString();
+                if (!java.util.Objects.equals(base.items().get(itemId), newSnap.items().get(itemId))) {
+                    warnings.add("Cosmetic '" + cos.id() + "' dùng chung item '" + itemId
+                        + "' đã thay đổi nhưng mục 'items' chưa được chọn phát hành cùng.");
+                }
+            }
+        }
+        if (selectedSections.contains("entities") && !selectedSections.contains("models")) {
+            for (var ent : newSnap.entities().values()) {
+                if (ent.modelId() != null
+                    && !java.util.Objects.equals(base.models().get(ent.modelId()), newSnap.models().get(ent.modelId()))) {
+                    warnings.add("Entity '" + ent.id() + "' dùng chung model '" + ent.modelId()
+                        + "' đã thay đổi nhưng mục 'models' chưa được chọn phát hành cùng.");
+                }
+            }
+        }
+        if (selectedSections.contains("bosses") && !selectedSections.contains("effects")) {
+            for (var boss : newSnap.bosses().values()) {
+                for (var atk : boss.attacks()) {
+                    String fx = atk.telegraphEffect();
+                    if (fx != null && !java.util.Objects.equals(base.effects().get(fx), newSnap.effects().get(fx))) {
+                        warnings.add("Boss '" + boss.id() + "' dùng chung effect '" + fx
+                            + "' đã thay đổi nhưng mục 'effects' chưa được chọn phát hành cùng.");
+                    }
+                }
+            }
+        }
+        return List.copyOf(warnings);
     }
 
     private static void summarizeSection(

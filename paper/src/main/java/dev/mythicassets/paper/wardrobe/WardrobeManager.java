@@ -64,6 +64,18 @@ public final class WardrobeManager implements Listener {
     public record PendingPartnerInvite(UUID inviterId, String inviterName, UUID targetId, AssetId emoteId, long expiresAtMs) {
     }
 
+    public record GroupPoseSession(
+        UUID hostId,
+        AssetId emoteId,
+        int maxParticipants,
+        long startedAtMs,
+        List<UUID> participants
+    ) {
+        public GroupPoseSession {
+            participants = participants == null ? List.of() : List.copyOf(participants);
+        }
+    }
+
     private final Plugin plugin;
     private final PaperItemFactory itemFactory;
     private final EffectManager effectManager;
@@ -76,12 +88,18 @@ public final class WardrobeManager implements Listener {
     private final Map<UUID, ActiveEmote> activeEmotes = new ConcurrentHashMap<>();
     private final Map<UUID, Player> activeEmotePlayers = new ConcurrentHashMap<>();
     private final Map<UUID, PendingPartnerInvite> pendingInvites = new ConcurrentHashMap<>();
+    private final Map<UUID, GroupPoseSession> groupPosesByHost = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> hostByGroupMember = new ConcurrentHashMap<>();
+    private final Map<UUID, List<Long>> emoteTimestampsByPlayer = new ConcurrentHashMap<>();
     private final Map<String, Long> emoteCooldownUntilMs = new ConcurrentHashMap<>();
     private final Map<UUID, Map<CosmeticDefinition.CosmeticSlot, ItemStack>> realItemBackups = new ConcurrentHashMap<>();
     private final Map<UUID, Player> activeOverlayPlayers = new ConcurrentHashMap<>();
     private final Map<UUID, Map<CosmeticDefinition.CosmeticSlot, Boolean>> hiddenInArena = new ConcurrentHashMap<>();
     private volatile List<String> arenaWorlds = List.of();
     private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
+    private volatile java.util.function.BiConsumer<Player, AssetId> emotePlayListener;
+    private volatile int emoteRateLimitPerMinute = 12;
+    private volatile float lobbyEmoteVolume = 0.7f;
 
     public WardrobeManager(
         Plugin plugin,
@@ -122,6 +140,30 @@ public final class WardrobeManager implements Listener {
 
     public void setStatsStore(dev.mythicassets.core.stats.PlayerStatsStore statsStore) {
         this.statsStore = statsStore;
+    }
+
+    public void setEmotePlayListener(java.util.function.BiConsumer<Player, AssetId> listener) {
+        this.emotePlayListener = listener;
+    }
+
+    public void setEmoteRateLimitPerMinute(int maxPerMinute) {
+        this.emoteRateLimitPerMinute = Math.max(0, maxPerMinute);
+    }
+
+    public void setLobbyEmoteVolume(float volume) {
+        this.lobbyEmoteVolume = Float.isFinite(volume) ? Math.max(0.0f, Math.min(1.0f, volume)) : 0.7f;
+    }
+
+    public int activeGroupPoseCount() {
+        return groupPosesByHost.size();
+    }
+
+    public Optional<GroupPoseSession> getGroupPose(UUID playerId) {
+        if (playerId == null) {
+            return Optional.empty();
+        }
+        UUID hostId = hostByGroupMember.getOrDefault(playerId, playerId);
+        return Optional.ofNullable(groupPosesByHost.get(hostId));
     }
 
     public PlayerWardrobeStore getStore() {
@@ -185,6 +227,9 @@ public final class WardrobeManager implements Listener {
         if (!preview && now < emoteCooldownUntilMs.getOrDefault(cdKey, 0L)) {
             return new ActionResult(false, "Emote đang hồi chiêu.");
         }
+        if (!preview && !allowEmoteRate(uid, now)) {
+            return new ActionResult(false, "Bạn đang dùng emote quá nhanh ở sảnh (giới hạn " + emoteRateLimitPerMinute + "/phút).");
+        }
 
         // Stop any previous emote cleanly before starting a new one
         stopEmote(player, null);
@@ -200,7 +245,7 @@ public final class WardrobeManager implements Listener {
             }
         }
         if (def.sound() != null && player.getLocation() != null && player.getLocation().getWorld() != null) {
-            player.getLocation().getWorld().playSound(player.getLocation(), def.sound(), SoundCategory.PLAYERS, 1.0f, 1.0f);
+            player.getLocation().getWorld().playSound(player.getLocation(), def.sound(), SoundCategory.PLAYERS, lobbyEmoteVolume, 1.0f);
         }
 
         Location startLoc = player.getLocation() != null ? player.getLocation().clone() : null;
@@ -217,8 +262,123 @@ public final class WardrobeManager implements Listener {
                 // Keep in-memory increment even if persistence retries later.
             }
         }
+        if (!preview && emotePlayListener != null) {
+            emotePlayListener.accept(player, emoteId);
+        }
         String suffix = bmPlayed ? "" : " (BetterModel chưa có hoạt ảnh — giữ nguyên quyền mở khóa, phát hiệu ứng xem trước)";
         return new ActionResult(true, (preview ? "Đang xem thử emote " : "Đang phát emote ") + def.displayName() + suffix + ".");
+    }
+
+    public ActionResult createGroupPose(Player host, AssetId emoteId) {
+        if (host == null || emoteId == null) {
+            return new ActionResult(false, "Thiếu thông tin chụp ảnh nhóm.");
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        EmoteDefinition def = snap == null ? null : snap.emotes().get(emoteId.asString());
+        if (def == null) {
+            return new ActionResult(false, "Không tìm thấy emote: " + emoteId);
+        }
+        if (!def.groupPose()) {
+            return new ActionResult(false, "Emote '" + emoteId + "' không phải tư thế nhóm.");
+        }
+        if (!store.hasEmote(host.getUniqueId(), emoteId.asString())) {
+            return new ActionResult(false, "Emote đang khóa (" + def.unlockHint() + ").");
+        }
+        leaveGroupPose(host, null);
+        long now = clockMs.getAsLong();
+        GroupPoseSession session = new GroupPoseSession(
+            host.getUniqueId(), emoteId, def.maxParticipants(), now, List.of(host.getUniqueId())
+        );
+        groupPosesByHost.put(host.getUniqueId(), session);
+        hostByGroupMember.put(host.getUniqueId(), host.getUniqueId());
+        activeEmotePlayers.put(host.getUniqueId(), host);
+        activeEmotes.put(host.getUniqueId(), new ActiveEmote(emoteId, false, now,
+            host.getLocation() != null ? host.getLocation().clone() : null, null));
+        return new ActionResult(true, "Đã mở tư thế nhóm " + def.displayName() + " (tối đa " + def.maxParticipants() + " người).");
+    }
+
+    public ActionResult joinGroupPose(Player guest, Player host) {
+        if (guest == null || host == null) {
+            return new ActionResult(false, "Thiếu thông tin người tham gia.");
+        }
+        GroupPoseSession session = groupPosesByHost.get(host.getUniqueId());
+        if (session == null) {
+            return new ActionResult(false, host.getName() + " chưa mở tư thế nhóm nào.");
+        }
+        if (store.getProfile(guest.getUniqueId()).hideOtherEmotes()) {
+            return new ActionResult(false, "Bạn đang tắt emote của người khác.");
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        EmoteDefinition def = snap == null ? null : snap.emotes().get(session.emoteId().asString());
+        double maxDist = def == null ? 6.0 : Math.max(4.0, def.maxPartnerDistance());
+        if (!isWithinPartnerRange(host, guest, maxDist)) {
+            return new ActionResult(false, "Cần đứng trong khoảng " + maxDist + " block cạnh " + host.getName() + ".");
+        }
+        if (session.participants().size() >= session.maxParticipants()) {
+            return new ActionResult(false, "Tư thế nhóm đã đủ số người (" + session.maxParticipants() + ").");
+        }
+        List<UUID> next = new ArrayList<>(session.participants());
+        if (!next.contains(guest.getUniqueId())) {
+            next.add(guest.getUniqueId());
+        }
+        groupPosesByHost.put(host.getUniqueId(), new GroupPoseSession(
+            session.hostId(), session.emoteId(), session.maxParticipants(), session.startedAtMs(), next
+        ));
+        hostByGroupMember.put(guest.getUniqueId(), host.getUniqueId());
+        activeEmotePlayers.put(guest.getUniqueId(), guest);
+        activeEmotes.put(guest.getUniqueId(), new ActiveEmote(session.emoteId(), false, clockMs.getAsLong(),
+            guest.getLocation() != null ? guest.getLocation().clone() : null, null));
+        return new ActionResult(true, "Đã tham gia tư thế nhóm cùng " + host.getName() + " (" + next.size() + "/" + session.maxParticipants() + ").");
+    }
+
+    public boolean leaveGroupPose(Player player, String reason) {
+        if (player == null) {
+            return false;
+        }
+        UUID uid = player.getUniqueId();
+        UUID hostId = hostByGroupMember.remove(uid);
+        if (hostId == null) {
+            return false;
+        }
+        GroupPoseSession session = groupPosesByHost.get(hostId);
+        if (session == null) {
+            return false;
+        }
+        if (uid.equals(hostId)) {
+            groupPosesByHost.remove(hostId);
+            for (UUID memberId : session.participants()) {
+                hostByGroupMember.remove(memberId);
+                activeEmotes.remove(memberId);
+                Player mp = resolveOnlinePlayer(memberId);
+                if (mp != null && reason != null && !reason.isBlank()) {
+                    mp.sendMessage("[MythicAssets] Tư thế nhóm đã kết thúc (" + reason + ").");
+                }
+            }
+            return true;
+        }
+        List<UUID> remaining = new ArrayList<>(session.participants());
+        remaining.remove(uid);
+        groupPosesByHost.put(hostId, new GroupPoseSession(
+            session.hostId(), session.emoteId(), session.maxParticipants(), session.startedAtMs(), remaining
+        ));
+        activeEmotes.remove(uid);
+        return true;
+    }
+
+    private boolean allowEmoteRate(UUID playerId, long nowMs) {
+        if (emoteRateLimitPerMinute <= 0) {
+            return true;
+        }
+        List<Long> times = emoteTimestampsByPlayer.computeIfAbsent(playerId, k -> new ArrayList<>());
+        long cutoff = nowMs - 60_000L;
+        synchronized (times) {
+            times.removeIf(t -> t < cutoff);
+            if (times.size() >= emoteRateLimitPerMinute) {
+                return false;
+            }
+            times.add(nowMs);
+            return true;
+        }
     }
 
     public ActionResult invitePartnerEmote(Player inviter, Player target, AssetId emoteId) {
@@ -320,6 +480,7 @@ public final class WardrobeManager implements Listener {
             return false;
         }
         UUID uid = player.getUniqueId();
+        leaveGroupPose(player, reason);
         ActiveEmote prev = activeEmotes.remove(uid);
         activeEmotePlayers.remove(uid);
         if (prev == null) {
@@ -404,10 +565,17 @@ public final class WardrobeManager implements Listener {
             return new ActionResult(false, "Không tìm thấy cosmetic: " + cosmeticId);
         }
         UUID uid = player.getUniqueId();
-        if (!store.hasCosmetic(uid, cosmeticId.asString())) {
-            return new ActionResult(false, "Cosmetic đang khóa (" + def.unlockHint() + ").");
+        List<String> expired = store.pruneExpiredCosmetics(uid, clockMs.getAsLong());
+        if (!expired.isEmpty()) {
+            persistQuietly();
+        }
+        if (!store.isCosmeticActive(uid, cosmeticId.asString(), clockMs.getAsLong())) {
+            return new ActionResult(false, "Cosmetic đang khóa hoặc đã hết hạn (" + def.unlockHint() + ").");
         }
 
+        String conflictWarning = previewArmorConflict(player, cosmeticId)
+            .map(w -> " [Lưu ý: " + w + "]")
+            .orElse("");
         String replacedMsg = store.equipCosmetic(uid, def.slot(), cosmeticId.asString())
             .map(prev -> " (thay thế " + prev + " cùng vị trí " + def.slot() + ")")
             .orElse("");
@@ -422,7 +590,71 @@ public final class WardrobeManager implements Listener {
             restoreRealItem(player, def.slot());
         }
         String arenaNote = hideNow ? " — tạm ẩn trong đấu trường." : ".";
-        return new ActionResult(true, "Đã trang bị " + def.displayName() + replacedMsg + arenaNote);
+        return new ActionResult(true, "Đã trang bị " + def.displayName() + replacedMsg + arenaNote + conflictWarning);
+    }
+
+    public Optional<String> previewArmorConflict(Player player, AssetId cosmeticId) {
+        if (player == null || cosmeticId == null) {
+            return Optional.empty();
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        CosmeticDefinition def = snap == null ? null : snap.cosmetics().get(cosmeticId.asString());
+        PlayerInventory inv = player.getInventory();
+        if (def == null || inv == null) {
+            return Optional.empty();
+        }
+        if (def.slot() == CosmeticDefinition.CosmeticSlot.HEAD && inv.getHelmet() != null
+                && !isAirMaterial(inv.getHelmet().getType())) {
+            return Optional.of("vị trí HEAD sẽ tạm che mũ giáp đang mặc (" + inv.getHelmet().getType().name() + ")");
+        }
+        if (def.slot() == CosmeticDefinition.CosmeticSlot.BACK && inv.getChestplate() != null
+                && !isAirMaterial(inv.getChestplate().getType())) {
+            return Optional.of("vị trí BACK có thể che áo giáp/cánh đang mặc (" + inv.getChestplate().getType().name() + ")");
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isAirMaterial(org.bukkit.Material type) {
+        if (type == null) {
+            return true;
+        }
+        String name = type.name();
+        return "AIR".equals(name) || "CAVE_AIR".equals(name) || "VOID_AIR".equals(name);
+    }
+
+    public ActionResult applyContextLoadout(Player player, String context) {
+        if (player == null || context == null || context.isBlank()) {
+            return new ActionResult(false, "Thiếu ngữ cảnh bộ đồ.");
+        }
+        String norm = context.trim().toLowerCase(Locale.ROOT);
+        var profile = store.getProfile(player.getUniqueId());
+        for (var loadout : profile.loadouts().values()) {
+            if (loadout.context().equalsIgnoreCase(norm)) {
+                return applyLoadout(player, loadout.name());
+            }
+        }
+        return new ActionResult(false, "Chưa có bộ đồ đã lưu cho ngữ cảnh '" + norm + "'.");
+    }
+
+    public ActionResult transferCosmetic(Player from, Player to, AssetId cosmeticId) {
+        if (from == null || to == null || cosmeticId == null) {
+            return new ActionResult(false, "Thiếu thông tin chuyển nhượng cosmetic.");
+        }
+        AssetRegistrySnapshot snap = snapshotSupplier.get();
+        CosmeticDefinition def = snap == null ? null : snap.cosmetics().get(cosmeticId.asString());
+        if (def == null) {
+            return new ActionResult(false, "Không tìm thấy cosmetic: " + cosmeticId);
+        }
+        if (!def.transferable()) {
+            return new ActionResult(false, "Cosmetic '" + def.displayName() + "' gắn với tài khoản (không thể chuyển nhượng).");
+        }
+        boolean ok = store.transferCosmetic(from.getUniqueId(), to.getUniqueId(), cosmeticId.asString(), true);
+        if (!ok) {
+            return new ActionResult(false, from.getName() + " không sở hữu cosmetic này hoặc giao dịch không hợp lệ.");
+        }
+        restoreRealItem(from, def.slot());
+        persistQuietly();
+        return new ActionResult(true, "Đã chuyển " + def.displayName() + " từ " + from.getName() + " sang " + to.getName() + ".");
     }
 
     public ActionResult unequipSlot(Player player, CosmeticDefinition.CosmeticSlot slot) {

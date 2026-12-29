@@ -155,6 +155,10 @@ public final class BbModelCompiler {
         }
         el.add("from", vec3Json(from));
         el.add("to", vec3Json(to));
+        JsonObject rotationObj = buildCubeRotationJson(cube, pivot, scale);
+        if (rotationObj != null) {
+            el.add("rotation", rotationObj);
+        }
 
         JsonObject facesObj = new JsonObject();
         for (Map.Entry<String, BbModelDocument.BbFace> fe : cube.faces().entrySet()) {
@@ -186,6 +190,40 @@ public final class BbModelCompiler {
         }
         int seen = slugCounts.merge(base, 1, Integer::sum);
         return seen == 1 ? base : base + "_" + seen;
+    }
+
+    private static JsonObject buildCubeRotationJson(BbModelDocument.BbCube cube, double[] bonePivot, double scale) {
+        double[] rot = cube.rotation();
+        double ax = Math.abs(rot[0]);
+        double ay = Math.abs(rot[1]);
+        double az = Math.abs(rot[2]);
+        double maxAbs = Math.max(ax, Math.max(ay, az));
+        if (maxAbs < 1e-4) {
+            return null;
+        }
+        String axis;
+        double angle;
+        if (ax >= ay && ax >= az) {
+            axis = "x";
+            angle = rot[0];
+        } else if (ay >= az) {
+            axis = "y";
+            angle = rot[1];
+        } else {
+            axis = "z";
+            angle = rot[2];
+        }
+        double clampedAngle = round(Math.max(-45.0, Math.min(45.0, angle)));
+        double[] rawOrigin = cube.origin();
+        double[] origin = new double[3];
+        for (int i = 0; i < 3; i++) {
+            origin[i] = clampModelCoord((rawOrigin[i] - bonePivot[i]) * scale + 8.0);
+        }
+        JsonObject obj = new JsonObject();
+        obj.add("origin", vec3Json(origin));
+        obj.addProperty("axis", axis);
+        obj.addProperty("angle", clampedAngle);
+        return obj;
     }
 
     private static double clampModelCoord(double v) {

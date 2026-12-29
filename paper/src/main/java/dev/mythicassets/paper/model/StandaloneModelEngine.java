@@ -283,6 +283,30 @@ public final class StandaloneModelEngine implements Listener {
         return Optional.of(base.clone().add(rx * scale, d[1] * scale, rz * scale));
     }
 
+    public Optional<Location> getSeatAnchorLocation(Entity host) {
+        return getAnchorLocation(host, "seat");
+    }
+
+    public Optional<Location> getShoulderAnchorLocation(Entity host) {
+        return getAnchorLocation(host, "shoulder");
+    }
+
+    public boolean playStandaloneEmote(Player player, String animation) {
+        if (player == null || animation == null || animation.isBlank()) {
+            return false;
+        }
+        if (activeRigs.containsKey(player.getUniqueId())) {
+            return playAnimation(player, animation);
+        }
+        for (CompiledModel model : models.values()) {
+            if (model.definition().hasAnimation(animation)) {
+                return attachModel(player, model.definition().id().asString())
+                    && playAnimation(player, animation);
+            }
+        }
+        return false;
+    }
+
     public void tickAll(double deltaSeconds) {
         if (activeRigs.isEmpty()) {
             stopTickTask();
@@ -346,7 +370,7 @@ public final class StandaloneModelEngine implements Listener {
 
             @Override
             public boolean playPlayerEmote(Player player, String animation, boolean loop) {
-                return StandaloneModelEngine.this.playAnimation(player, animation);
+                return StandaloneModelEngine.this.playStandaloneEmote(player, animation);
             }
 
             @Override
@@ -453,7 +477,7 @@ public final class StandaloneModelEngine implements Listener {
                 }
                 double[] tr = pose.translationBlocks();
                 double[] rot = pose.rotationDegrees();
-                double[] sc = pose.scale();
+                double[] sc = pose.visible() ? pose.scale() : new double[] {0.0, 0.0, 0.0};
 
                 display.teleport(hostLocation);
                 Quaternionf leftRot = new Quaternionf().rotateYXZ(
@@ -468,6 +492,7 @@ public final class StandaloneModelEngine implements Listener {
                     new Quaternionf()
                 );
                 display.setTransformation(tx);
+                display.setBrightness(pose.emissive() ? new Display.Brightness(15, 15) : null);
             }
 
             @Override
