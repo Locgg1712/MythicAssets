@@ -22,6 +22,8 @@ Supported top-level sections:
 - `furniture` — Display + Interaction hitbox furniture (`item`, `hitbox_width`, `hitbox_height`, `scale_x/y/z`, `offset_y`, `rotatable`, `sittable`, `light_level`, `solid`, `solid_size: { width, height, depth }`, `placeable_on: { floor, walls, ceiling }`, `display_transformation: { transform, translation: {x,y,z}, rotation: {x,y,z}, auto_update_in_world }`, `storage_rows`, `permission`, `actions`, `place_sound`, `break_sound`). Supports multi-block barrier footprints (up to `3x3x3`), PDC Base64 storage, occupied-seat guards, player-only breaking, orphan seat cleanup, and cancellable `FurniturePlaceEvent` / `FurnitureBreakEvent`.
 - `recipes` — `SHAPED`, `SHAPELESS`, `FURNACE`, `BLASTING`, `SMOKING`, `CAMPFIRE`, `STONECUTTING`, `SMITHING`, `ANVIL_REPAIR`, `BREWING` with PDC-native `RecipeChoiceCompat` ingredient verification (`predicateChoice` on 26.2+, `ExactChoice` fallback on 1.21.4–26.1.2).
 - `loots` — Extended loot tables (`type: BLOCK|MOB|FISHING`, `target`, `drop_only_first`, `ignore_spawner`, `worlds`, `biomes`, `drops`). Supports vanilla materials, vanilla mobs, MythicMobs IDs (via soft-depend `MythicMobsHook`), wildcard/negated world rules, and biome filters.
+- `effects` — Reusable visual/audio effect templates (`type: RING|TRAIL|IMPACT`, `particle`, `color` `#RRGGBB`, `radius`, `length`, `thickness`, `speed`, `duration_ticks`, `points`, `sound`, `sound_volume`, `sound_pitch`, `hud_hint`, `audience: ALL|CASTER|ALLIES|ENEMIES|NEARBY`, `view_distance`, `reduced: { particle_multiplier, max_points, particle_override, disable_flash }`).
+  - Behaviors under `items.<id>.behaviors[]` may reference `effect`, `impact_effect`, and `miss_effect` (validated against `effects:` with `E_EFFECT_INVALID`), plus `cooldown_message` (`{remaining}` placeholder on ActionBar) and `ready_message` (deduplicated single timer per `(player, itemId)`).
 - `overlays` — First-party versioned resource pack overlays (`directory`, `min_format`, `max_format`). Emitted into `pack.mcmeta` `"overlays.entries"` only when declared (external imported ZIP overlays remain rejected by `SafeZipReader`).
 
 ## Plugin Config (`config.yml`)
@@ -32,10 +34,14 @@ Supported top-level sections:
 - `items.auto-update.enabled: true` / `items.auto-update.enchantment-mode: MERGE` — Automatically updates outdated items on reload/join/open/hold (`MERGE` preserves player enchants; `REPLACE` overwrites them).
 - `delivery.proxy-mode: false` — Disables auto-sending packs on join/broadcast when managed by a reverse proxy (Velocity/BungeeCord).
 - `delivery.proxy-dedup-seconds: 0` — Suppresses duplicate pack sends for the same `buildId` within the window (`0` = disabled).
+- `delivery.max-cache-mb: 128` — Maximum RAM reserved for cached pack ZIPs on the embedded HTTP server (active build is always kept).
 - `crafting.allow-custom-items-in-vanilla-recipes: false` — Prevents MythicAssets custom items from being accidentally consumed as ingredients in vanilla crafting recipes.
 - `emoji.{sign, anvil, book, inventory-title, scoreboard}: true` — Enables/disables `:emoji:` and `:space_N:` replacement on each surface (signs, anvils, and books also check `mythicassets.emoji.sign`, `mythicassets.emoji.anvil`, `mythicassets.emoji.book`).
 - `blocks.cancel-break-wrong-tool: true` — Global default when a block's `tool.cancel-break-wrong-tool` is unset.
 - `blocks.wrong-tool-message` — Message sent when breaking a block with the wrong tool/tier.
 - `blocks.fortune-bonus-per-level: 0.5` — Multiplier formula `round(base * (1 + level * bonus))`.
+- `blocks.max-displays-per-chunk: 0` — Optional cap on display-backed custom blocks per chunk (`0` = unlimited).
+- `migration.chunk-budget-ms: 15` — Per-tick time budget (ms) for batched `/ma migrate itemsadder world|all` scans.
+- `migration.aliases: {}` — Explicit ItemsAdder ID → MythicAssets ID mapping used during `/ma import` and `/ma migrate`.
 
 See `fixtures/packs/shadowmancer_full/pack.yml`, [docs/pack-delivery.md](pack-delivery.md), and [docs/importer.md](importer.md) for full details.

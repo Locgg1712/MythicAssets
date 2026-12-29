@@ -61,3 +61,29 @@ java -Djava.awt.headless=true -cp "lib/*" ItemsAdderImportProbe.java > rerun.csv
 ```
 
 Chương trình tạo thư mục mới mỗi lần chạy. Cột `items` và `blocks` đếm các định nghĩa trong registry sau khi build. Dấu `-` biểu thị bước build bị bỏ qua vì không áp dụng được pack. Thư viện core đã dùng có SHA-256 `f782897882d71d032d2d3cbe251b357ed9161f7d17c2708743befe78f8368a95`, khớp bản phát hành.
+
+## 6. Kết quả xử lý trong `v0.7.0` (bao gồm `0.5.1` & `0.6.0`)
+
+Toàn bộ 4 rủi ro đọc mã ở mục 3 và các lỗi importer ở mục 2 đã được xử lý và kiểm chứng bằng test hồi quy + `ItemsAdderImportProbe` chạy độc lập trên `mythicassets-core-0.7.0.jar`:
+
+- **Bỏ sót block đã đặt**: `ItemsAdderRuntimeMigrator#migrateChunk` nay quét ứng viên qua `ChunkSnapshot` (khử trùng theo tọa độ) và có test end-to-end gọi `migrateWorldLoadedChunks(...)`.
+- **Báo thành công sai**: `migrateBlock` và `migrateFurnitureEntity` kiểm tra `canPlace*` **trước** khi xóa đối tượng IA, xác nhận kết quả boolean khi đặt mới, và tự gọi `ItemsAdderBridge#placeBlock` / `spawnFurniture` để khôi phục khi đặt mới thất bại (bộ đếm thành công giữ ở `0`, ghi tọa độ + `restored=true|false`).
+- **Phạm vi `all` & rollback**: `MigrationReport` hiển thị rõ `scope`, `playersScanned`, `chunksScanned`, `chunksSkipped`, `blockScanEnabled`, `blocksFailed`/`furnitureFailed`, `failures`, và cảnh báo rằng `/ma rollback` chỉ khôi phục resource pack build.
+- **Độ trễ quản trị & giới hạn display**: `/ma diff` và `/ma apply <build> --preview` chạy ngoài luồng chính (kèm cảnh báo khi build đang chạy thay đổi); `/ma migrate itemsadder world|all` chạy theo lô `BatchWorldMigration` (`migration.chunk-budget-ms: 15`), hỗ trợ `migration.aliases` và giới hạn `blocks.max-displays-per-chunk`.
+
+```csv
+case,layout,missing,unsupported,warnings,applied,build,items,blocks
+item,1,0,0,0,true,ok,1,0
+entity_block,1,0,0,0,true,ok,1,1
+item,2,0,0,0,true,ok,1,0
+entity_block,2,0,0,0,true,ok,1,1
+item,3,0,0,0,true,ok,1,0
+entity_block,3,0,0,0,true,ok,1,1
+item,4,0,0,0,true,ok,1,0
+entity_block,4,0,0,0,true,ok,1,1
+item,5,0,0,0,true,ok,1,0
+entity_block,5,0,0,0,true,ok,1,1
+specific_properties,2,0,0,0,true,ok,1,1
+disabled_item,2,0,0,1,true,ok,0,0
+```
+

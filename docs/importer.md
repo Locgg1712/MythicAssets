@@ -5,29 +5,38 @@ MythicAssets cung cấp bộ chuyển đổi clean-room (`ItemsAdderImporter`) v
 ## Lệnh sử dụng
 
 ```text
-/ma import itemsadder                           # Dry-run preview từ plugins/ItemsAdder/ (kèm kiểm tra trùng namespace)
-/ma import itemsadder --apply                   # Áp dụng import an toàn (hủy nếu thiếu file hoặc trùng namespace)
-/ma import itemsadder --apply --overwrite       # Sao lưu pack cũ vào backups/ rồi thay thế
-/ma import itemsadder <path>                    # Dry-run preview từ đường dẫn tùy chọn
-/ma import itemsadder <path> --apply [--overwrite]
+/ma import itemsadder                                   # Dry-run preview từ plugins/ItemsAdder/ (kèm kiểm tra trùng namespace)
+/ma import itemsadder --apply                           # Áp dụng import an toàn (hủy nếu thiếu file hoặc trùng namespace)
+/ma import itemsadder --apply --overwrite               # Sao lưu pack cũ vào backups/ rồi thay thế
+/ma import itemsadder --apply --strict                  # Hủy nếu còn bất kỳ trường nào chưa hỗ trợ tự động
+/ma import itemsadder <path> --apply [--overwrite] [--strict]
 ```
 
 - Quyền yêu cầu: `mythicassets.admin` (mặc định `op`).
-- Java API: `ItemsAdderImporter.importAll(Path iaDir, Path maDir[, boolean overwriteExisting])`, `ItemsAdderImporter.apply(Path iaRoot, Path outputPacksDir[, boolean overwriteExisting])`, `ItemsAdderImporter.preview(Path iaRoot[, Path outputPacksDir])`.
-- An toàn dữ liệu (`v0.4.1+`):
+- Java API: `ItemsAdderImporter.preview(iaRoot, out[, ImportOptions])`, `ItemsAdderImporter.apply(iaRoot, out[, ImportOptions])`, `ItemsAdderImporter.importAll(iaDir, maDir[, boolean overwriteExisting])`.
+- An toàn dữ liệu (`v0.4.1+` / `v0.6.0+`):
   - **Pre-flight**: kiểm tra tồn tại của mọi file PNG/JSON/OGG ngay cả ở chế độ `preview` (`report.missingAssets()`).
   - **Atomic staging**: ghi và xác thực `PackLoader` trong `.import-staging-*` trước khi chạm vào `packs/`.
   - **Chống ghi đè ngầm**: báo `report.conflictingNamespaces()` và hủy nếu namespace đã tồn tại mà không truyền `--overwrite`; khi có `--overwrite`, tự động sao lưu pack cũ vào `plugins/MythicAssets/backups/import-<ns>-<timestamp>/`.
+  - **Chế độ nghiêm ngặt (`--strict`)**: hủy không ghi file khi còn bất kỳ `unsupportedFields` nào.
+  - **Bỏ qua item/recipe tắt (`enabled: false`)**: ghi vào `report.disabledItems()` kèm cảnh báo thay vì kích hoạt ngoài ý muốn.
+  - **Hỗ trợ kép block & cooking**: nhận cả `specific_properties.block` lẫn `behaviours.block` (kiểm tra khóa con `placed_model`) và chuyển đổi `recipes.cooking.*` (`FURNACE`/`BLASTING`/`SMOKING`/`CAMPFIRE`).
 - Summary log chuẩn:
   ```text
   Imported X items, Y blocks, Z furniture, W fonts
   ```
 
-## Cấu trúc thư mục hỗ trợ
+## Cấu trúc thư mục hỗ trợ (đủ 5 cấu trúc IA + legacy)
 
-1. **IA 3.3+ / 4.x:** `plugins/ItemsAdder/contents/<namespace>/configs/*.yml` (asset trong `contents/<namespace>/resourcepack/assets/<namespace>/...`).
-2. **Legacy IA:** `plugins/ItemsAdder/data/items_packs/<namespace>/*.yml` (fallback asset trong `data/resource_pack/assets/<namespace>/...`).
-3. Truyền thẳng thư mục chứa `<namespace>/configs/`: importer tự nhận diện thư mục con hợp lệ.
+1. `contents/<namespace>/resourcepack/assets/<namespace>/...` *(chuẩn IA 3.3+ / 4.x)*
+2. `contents/<namespace>/resourcepack/<namespace>/...`
+3. `contents/<namespace>/assets/<namespace>/...`
+4. `contents/<namespace>/<namespace>/...`
+5. `contents/<namespace>/...` *(asset đặt trực tiếp trong thư mục namespace)*
+6. **Legacy IA:** `data/items_packs/<namespace>/*.yml` (fallback asset trong `data/resource_pack/assets/<namespace>/...`).
+7. Truyền thẳng thư mục chứa `<namespace>/configs/`: importer tự nhận diện thư mục con hợp lệ.
+
+Tất cả ứng viên đường dẫn đều đi qua `PackLoader.resolveSafe(...)` để chống path traversal.
 
 ## Bảng ánh xạ cấu hình (IA 4.x → MythicAssets Schema v1)
 

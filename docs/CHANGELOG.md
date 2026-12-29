@@ -5,6 +5,28 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-29 — v0.7.0 (Data-Safe Migration 0.5.1, Importer 0.6.0 & Custom Effects 0.7.0)
+
+### 0.5.1 — Bảo toàn dữ liệu migration & admin async
+- [fix] (migration): mở rộng `MigrationReport` (`scope`, `playersScanned`, `chunksScanned`, `chunksSkipped`, `blocksFailed`, `furnitureFailed`, `blockScanEnabled`, `failures`, cảnh báo phạm vi chunk đã nạp & `/ma rollback`)
+- [fix] (migration): tích hợp quét block ứng viên (`ChunkSnapshot`) trực tiếp vào `ItemsAdderRuntimeMigrator#migrateChunk`, kiểm tra idempotency, pre-validate trước khi xóa, kiểm chứng kết quả đặt mới và gọi rollback IA (`placeBlock`/`spawnFurniture`) khi lỗi
+- [feat] (migration): thêm `BatchWorldMigration` xử lý theo ngân sách `migration.chunk-budget-ms` mỗi tick, hỗ trợ alias từ `migration.aliases` và giới hạn `blocks.max-displays-per-chunk` (`CustomBlockManager`)
+- [fix] (admin): chuyển `/ma diff` và `/ma apply <build> --preview` sang chạy bất đồng bộ ngoài luồng chính kèm kiểm tra `lifecycleEpoch` và cảnh báo nếu build đang chạy thay đổi
+
+### 0.6.0 — Hoàn thiện ItemsAdder Importer
+- [feat] (importer): hỗ trợ cả 5 cấu trúc thư mục asset của ItemsAdder (`resourcepack/assets/<ns>`, `resourcepack/<ns>`, `assets/<ns>`, `<ns>`, gốc namespace) kèm fallback `data/resource_pack` và an toàn `PackLoader.resolveSafe`
+- [feat] (importer): hợp nhất `convertBlockDefinition` cho cả `specific_properties.block` lẫn `behaviours.block` (chấp nhận khóa `placed_model` hợp lệ và báo rõ khóa lạ)
+- [fix] (importer): bỏ qua item/recipe có `enabled: false`, ghi vào `ImportReport.disabledItems()` kèm cảnh báo tường minh
+- [feat] (importer): hỗ trợ `recipes.cooking.*` (`FURNACE`/`BLASTING`/`SMOKING`/`CAMPFIRE`), thêm `ImportOptions` và cờ `--strict` hủy import nếu còn trường chưa hỗ trợ
+
+### 0.7.0 — Custom Effects Engine & Shadow Staff templates
+- [feat] (effects): thêm `EffectDefinition` (`RING`/`TRAIL`/`IMPACT`, `audience`, `reduced`), `EffectSamplePlanner` (hình học 3D tất định, giữ >= 6 điểm vòng báo đòn ở chế độ giảm hạt), `ErrorCodes.E_EFFECT_INVALID` và kiểm tra chéo tham chiếu effect từ `BehaviorSpec`
+- [feat] (effects): thêm `EffectManager` trên Paper (`NORMAL`/`REDUCED` theo người chơi, lọc audience/khoảng cách, `DustOptions` màu `#RRGGBB`, hủy task khi dừng/quit/disable, deduplicate timer sẵn sàng theo `(player, itemId)`)
+- [feat] (behavior): mở rộng `ItemBehaviorListener` giữ im âm thanh khi đang hồi chiêu, gửi ActionBar `{remaining}s`, gọi `effect`/`impact_effect`/`miss_effect` và hẹn tín hiệu sẵn sàng
+- [feat] (fixture,command): thêm 3 effect mẫu (`shadow_ring`, `shadow_trail`, `shadow_impact`) cho `shadow_staff` trong `shadowmancer_full`, lệnh `/ma effect <list|preview|quality|stop>`, `/ma list effects`, quyền `mythicassets.effect`
+
+### Kiểm thử
+- [test] (core,paper): thêm `CustomEffectsCoreTest`, `CustomEffectsPaperTest`; mở rộng `ItemsAdderImporterTest` (đủ 12 ca `ItemsAdderImportProbe` + cooking + strict), `ShadowmancerFullFixtureTest`, `MigrationAndAdminToolsTest`, `RuntimeMigrationAndBridgeTest`, `LocalClasspathTest`
 - [test] (core, paper) Thêm `quickCheck`, JaCoCo, PIT và [công cụ so mốc trước và sau khi sửa](KIEM_THU_SHIFT_LEFT.md). Bổ sung các ca biên cho luật world, đồ rơi, hồi chiêu Shadow Staff, URL và giới hạn tải pack.
 - [ci] Chạy bộ kiểm tra mở rộng trên Paper 26.3 và lưu báo cáo 14 ngày. Giữ kiểm tra JAR trên cả năm cấu hình.
 - [docs] Bổ sung [đánh giá v0.5.0](review-v0.5.0.md), mẫu kiểm tra importer và [kế hoạch phát triển nội dung tùy biến](KE-HOACH-CAI-TIEN.md).

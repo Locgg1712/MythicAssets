@@ -22,19 +22,22 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 ## Sau v0.5.0
 
 - [x] Thêm [kiểm thử sớm](KIEM_THU_SHIFT_LEFT.md) cho core và Paper, đo độ phủ, chạy PIT trên năm lớp và so sánh trước khi rút gọn code.
-- [ ] Đối chiếu các lỗi chuyển pack và chuyển dữ liệu trong [đánh giá v0.5.0](review-v0.5.0.md) trước khi mở rộng tính năng.
+- [x] Đối chiếu và xử lý toàn bộ các rủi ro chuyển pack và chuyển dữ liệu trong [đánh giá v0.5.0](review-v0.5.0.md) (`0.5.1` + `0.6.0`, đã xác minh bằng `ItemsAdderImportProbe` 12/12 ca và test hồi quy).
 
-[Kế hoạch sản phẩm và nội dung tùy biến](KE-HOACH-CAI-TIEN.md) trình bày hướng thử nghiệm hiệu ứng, entity, emote và các giai đoạn sau 1.0. Các mốc này là đề xuất, chưa phải tính năng đã phát hành.
+[Kế hoạch sản phẩm và nội dung tùy biến](KE-HOACH-CAI-TIEN.md) trình bày hướng thử nghiệm hiệu ứng, entity, emote và các giai đoạn sau 1.0.
 
 ## Hướng phát triển tiếp theo
 
-Các mốc dưới đây phản ánh trạng thái sau **v0.5.0**. Ưu tiên khả năng vận hành và chuyển đổi dữ liệu cho server RPG dùng Paper 1.21.4+ hoặc 26.x.
+Các mốc dưới đây phản ánh trạng thái hiện tại ở **v0.7.0**. Ưu tiên kiểm thử trên server Paper thật và mở rộng gói RPG mẫu.
 
 | Phiên bản | Mục tiêu | Trạng thái / Cách đánh giá |
 | --- | --- | --- |
-| 0.5.0 | Hỗ trợ chuyển runtime từ ItemsAdder & công cụ quản trị | **Đã phát hành (headless-verified):** `ItemsAdderIdMapper`, `MigrationReport`, `ItemsAdderRuntimeMigrator` (`/ma migrate itemsadder <inventory\|world\|all> [target] [--apply]`), `BuildDiffCalculator` (`/ma diff`, `/ma apply <build> --preview`), `PackConflictScanner` (`/ma conflicts`). Vẫn khuyến nghị thử trên bản sao world thật trước khi áp dụng production. |
-| 0.8.0 | Mở rộng gameplay | Chọn crops, chest loot hoặc worldgen theo phản hồi từ server thử nghiệm |
-| 0.9.0 | Ổn định API | Có plugin mẫu dùng `MythicAssetsApi` và kiểm thử tích hợp với MythicExpansion, MythicMobs và BetterModel |
+| 0.5.0 | Benchmark, migration runtime & công cụ quản trị | **Đã phát hành (headless-verified):** `ItemsAdderIdMapper`, `MigrationReport`, `ItemsAdderRuntimeMigrator`, `BuildDiffCalculator`, `PackConflictScanner`. |
+| 0.5.1 | Bảo toàn dữ liệu migration & admin async | **Đã tích hợp trong v0.7.0 (headless-verified):** quét block trong `migrateChunk`, pre-validate trước khi xóa, kiểm chứng đặt mới + rollback IA khi lỗi, idempotency, báo cáo phạm vi/chunk/thất bại, `BatchWorldMigration` theo budget ms/tick, `blocks.max-displays-per-chunk`, `/ma diff` & `--preview` bất đồng bộ kèm cảnh báo đổi build. |
+| 0.6.0 | Hoàn thiện ItemsAdder importer | **Đã tích hợp trong v0.7.0 (headless-verified):** hỗ trợ cả 5 cấu trúc thư mục asset, cú pháp kép `specific_properties.block` & `behaviours.block` (kèm kiểm tra `placed_model`), bỏ qua `enabled: false` có cảnh báo & `disabledItems`, `recipes.cooking.*` (`FURNACE`/`BLASTING`/`SMOKING`/`CAMPFIRE`), `--strict` và `migration.aliases`. Đạt 12/12 ca `ItemsAdderImportProbe`. |
+| 0.7.0 | Custom Effects Engine & Shadow Staff templates | **Đã tích hợp (headless-verified):** `EffectDefinition` (`RING`/`TRAIL`/`IMPACT`), `EffectSamplePlanner`, `EffectManager` (`NORMAL`/`REDUCED`, lọc audience, hủy task khi ngắt/quit, deduplicate timer hồi chiêu), 3 hiệu ứng mẫu trên `shadowmancer_full`, `/ma effect <list\|preview\|quality\|stop>`, `/ma list effects`, thông báo ActionBar hồi chiêu im âm thanh. *(Cần nghiệm thu hình ảnh & đo p95/p99 tick trên server Paper thật.)* |
+| 0.8.0 | Boss & nghi lễ Shadowmancer | Tích hợp hoàn chỉnh `Shadow Altar` + `Shadow Knight` qua BetterModel và MythicMobs |
+| 0.9.0 | Emote, tủ đồ & ổn định API | Động tác chiến thắng/phụ kiện thử nghiệm, plugin mẫu dùng `MythicAssetsApi` |
 | 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế, kết quả hiệu năng, quy trình nâng cấp và khôi phục đã thử thành công |
 
 ## Trạng thái v0.4.0
