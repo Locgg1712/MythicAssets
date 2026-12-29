@@ -7,6 +7,7 @@ import dev.mythicassets.core.model.BehaviorSpec;
 import dev.mythicassets.core.model.BlockDropSpec;
 import dev.mythicassets.core.model.BlockToolSpec;
 import dev.mythicassets.core.model.CustomBlockDefinition;
+import dev.mythicassets.core.model.EffectDefinition;
 import dev.mythicassets.core.model.EquipmentDefinition;
 import dev.mythicassets.core.model.EquipmentRef;
 import dev.mythicassets.core.model.ErrorCodes;
@@ -54,7 +55,15 @@ public final class PackLoader {
     private static final Set<String> TOP_LEVEL_KEYS = Set.of(
         "schema", "namespace", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
-        "loots", "overlays"
+        "loots", "overlays", "effects"
+    );
+    private static final Set<String> EFFECT_KEYS = Set.of(
+        "type", "particle", "color", "radius", "length", "thickness", "speed",
+        "duration_ticks", "points", "sound", "sound_volume", "sound_pitch",
+        "hud_hint", "audience", "view_distance", "reduced"
+    );
+    private static final Set<String> EFFECT_REDUCED_KEYS = Set.of(
+        "particle_multiplier", "max_points", "particle_override", "disable_flash"
     );
     private static final Set<String> ITEM_KEYS = Set.of(
         "material", "name", "display_name", "lore", "texture", "model",
@@ -133,6 +142,7 @@ public final class PackLoader {
         Map<String, String> seenBlockIds = new LinkedHashMap<>();
         Map<String, String> seenFurnitureIds = new LinkedHashMap<>();
         Map<String, String> seenRecipeIds = new LinkedHashMap<>();
+        Map<String, String> seenEffectIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -143,7 +153,7 @@ public final class PackLoader {
             PackDefinition def = loadSinglePack(
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
-                seenBlockIds, seenFurnitureIds, seenRecipeIds
+                seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds
             );
             if (def != null) {
                 packs.add(def);
@@ -165,7 +175,8 @@ public final class PackLoader {
         Map<String, String> seenEquipmentIds,
         Map<String, String> seenBlockIds,
         Map<String, String> seenFurnitureIds,
-        Map<String, String> seenRecipeIds
+        Map<String, String> seenRecipeIds,
+        Map<String, String> seenEffectIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -224,8 +235,9 @@ public final class PackLoader {
         Map<AssetId, RecipeDefinition> recipes = parseRecipes(namespace, source, root.get("recipes"), issues, seenRecipeIds);
         Map<AssetId, LootTableDefinition> loots = parseLoots(namespace, source, root.get("loots"), issues);
         List<PackOverlaySpec> overlays = parseOverlays(source, root.get("overlays"), issues);
+        Map<AssetId, EffectDefinition> effects = parseEffects(namespace, source, root.get("effects"), issues, seenEffectIds);
 
-        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays);
+        return new PackDefinition(schema, namespace, packDir, items, fonts, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays, effects);
     }
 
     @SuppressWarnings("unchecked")
@@ -1162,6 +1174,103 @@ public final class PackLoader {
         return out;
     }
 
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, EffectDefinition> parseEffects(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, EffectDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_EFFECT_INVALID, source, "effects", "Mục effects phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "effects." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_EFFECT_INVALID, source, field, "Effect phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, EFFECT_KEYS, source, field, issues);
+
+            String typeRaw = asString(entry.get("type"));
+            EffectDefinition.EffectType type;
+            try {
+                type = EffectDefinition.EffectType.valueOf((typeRaw == null ? "RING" : typeRaw).trim().toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_EFFECT_INVALID, source, field + ".type",
+                    "Loại effect không hợp lệ: " + typeRaw + " (dùng RING, TRAIL, hoặc IMPACT)."
+                ));
+                continue;
+            }
+
+            String colorHex = asString(entry.get("color"));
+            if (colorHex != null && !colorHex.isBlank() && !colorHex.matches("^#[0-9A-Fa-f]{6}$")) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_EFFECT_INVALID, source, field + ".color",
+                    "Màu effect phải ở định dạng #RRGGBB: " + colorHex
+                ));
+                continue;
+            }
+
+            String audienceRaw = asString(entry.get("audience"));
+            EffectDefinition.EffectAudience audience = EffectDefinition.EffectAudience.ALL;
+            if (audienceRaw != null && !audienceRaw.isBlank()) {
+                try {
+                    audience = EffectDefinition.EffectAudience.valueOf(audienceRaw.trim().toUpperCase());
+                } catch (IllegalArgumentException ex) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_EFFECT_INVALID, source, field + ".audience",
+                        "audience không hợp lệ: " + audienceRaw + " (ALL, CASTER, ALLIES, ENEMIES, NEARBY)."
+                    ));
+                    continue;
+                }
+            }
+
+            EffectDefinition.ReducedEffectSpec reduced = EffectDefinition.ReducedEffectSpec.DEFAULT;
+            if (entry.get("reduced") instanceof Map<?, ?> redRaw) {
+                Map<String, Object> red = (Map<String, Object>) redRaw;
+                checkUnknownKeys(red, EFFECT_REDUCED_KEYS, source, field + ".reduced", issues);
+                reduced = new EffectDefinition.ReducedEffectSpec(
+                    asDouble(red.get("particle_multiplier"), 0.35),
+                    asInt(red.get("max_points"), 12),
+                    asString(red.get("particle_override")),
+                    asBoolean(red.get("disable_flash"), true)
+                );
+            }
+
+            out.put(id, new EffectDefinition(
+                id,
+                type,
+                asString(entry.get("particle")),
+                colorHex,
+                asDouble(entry.get("radius"), 2.5),
+                asDouble(entry.get("length"), 6.0),
+                asDouble(entry.get("thickness"), 0.15),
+                asDouble(entry.get("speed"), 1.0),
+                asInt(entry.get("duration_ticks"), 20),
+                asInt(entry.get("points"), 24),
+                asString(entry.get("sound")),
+                (float) asDouble(entry.get("sound_volume"), 1.0),
+                (float) asDouble(entry.get("sound_pitch"), 1.0),
+                asString(entry.get("hud_hint")),
+                audience,
+                asDouble(entry.get("view_distance"), 32.0),
+                reduced,
+                source
+            ));
+        }
+        return out;
+    }
+
     private List<AttributeSpec> parseAttributes(Object raw) {
         if (!(raw instanceof List<?> list)) {
             return List.of();
@@ -1258,7 +1367,12 @@ public final class PackLoader {
                 asString(m.get("command")),
                 effects,
                 asBoolean(m.get("cancel_event"), false),
-                asBoolean(m.get("consume_item"), false)
+                asBoolean(m.get("consume_item"), false),
+                asString(m.get("effect")),
+                asString(m.get("impact_effect")),
+                asString(m.get("miss_effect")),
+                asString(m.get("cooldown_message")),
+                asString(m.get("ready_message"))
             ));
             idx++;
         }

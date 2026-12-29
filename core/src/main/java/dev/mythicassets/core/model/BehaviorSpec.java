@@ -14,7 +14,12 @@ public record BehaviorSpec(
     String command,
     List<PotionSpec> effects,
     boolean cancelEvent,
-    boolean consumeItem
+    boolean consumeItem,
+    String effect,
+    String impactEffect,
+    String missEffect,
+    String cooldownMessage,
+    String readyMessage
 ) {
     public enum Trigger {
         RIGHT_CLICK,
@@ -22,6 +27,20 @@ public record BehaviorSpec(
         EAT,
         HIT,
         EQUIP
+    }
+
+    public BehaviorSpec(
+        Trigger trigger,
+        long cooldownMs,
+        String sound,
+        String message,
+        String command,
+        List<PotionSpec> effects,
+        boolean cancelEvent,
+        boolean consumeItem
+    ) {
+        this(trigger, cooldownMs, sound, message, command, effects, cancelEvent, consumeItem,
+            null, null, null, null, null);
     }
 
     public BehaviorSpec {

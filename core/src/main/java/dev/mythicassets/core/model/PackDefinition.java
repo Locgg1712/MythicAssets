@@ -21,7 +21,8 @@ public record PackDefinition(
     Map<AssetId, FurnitureDefinition> furniture,
     Map<AssetId, RecipeDefinition> recipes,
     Map<AssetId, LootTableDefinition> loots,
-    List<PackOverlaySpec> overlays
+    List<PackOverlaySpec> overlays,
+    Map<AssetId, EffectDefinition> effects
 ) {
     public PackDefinition(
         int schema,
@@ -36,7 +37,25 @@ public record PackDefinition(
         Map<AssetId, FurnitureDefinition> furniture,
         Map<AssetId, RecipeDefinition> recipes
     ) {
-        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, Map.of(), List.of());
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, Map.of(), List.of(), Map.of());
+    }
+
+    public PackDefinition(
+        int schema,
+        String namespace,
+        Path packDir,
+        Map<AssetId, ItemDefinition> items,
+        Map<AssetId, FontImageDefinition> fontImages,
+        Map<AssetId, HudDefinition> huds,
+        Map<AssetId, SoundDefinition> sounds,
+        Map<AssetId, EquipmentDefinition> equipment,
+        Map<AssetId, CustomBlockDefinition> blocks,
+        Map<AssetId, FurnitureDefinition> furniture,
+        Map<AssetId, RecipeDefinition> recipes,
+        Map<AssetId, LootTableDefinition> loots,
+        List<PackOverlaySpec> overlays
+    ) {
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, loots, overlays, Map.of());
     }
 
     public PackDefinition {
@@ -52,5 +71,6 @@ public record PackDefinition(
         recipes = recipes == null ? Map.of() : Map.copyOf(recipes);
         loots = loots == null ? Map.of() : Map.copyOf(loots);
         overlays = overlays == null ? List.of() : List.copyOf(overlays);
+        effects = effects == null ? Map.of() : Map.copyOf(effects);
     }
 }

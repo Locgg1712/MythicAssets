@@ -85,6 +85,13 @@ class ShadowmancerFullFixtureTest {
             assertEquals(1500L, cast.cooldownMs());
             assertEquals("shadowmancer_full:shadow_burst_cast", cast.sound());
             assertTrue(res.snapshot().sounds().containsKey(cast.sound()));
+            assertEquals(3, res.snapshot().effects().size());
+            assertEquals("shadowmancer_full:shadow_ring", cast.effect());
+            assertEquals("shadowmancer_full:shadow_impact", cast.impactEffect());
+            assertEquals("shadowmancer_full:shadow_trail", cast.missEffect());
+            assertTrue(res.snapshot().effects().containsKey(cast.effect()));
+            assertTrue(res.snapshot().effects().containsKey(cast.impactEffect()));
+            assertTrue(res.snapshot().effects().containsKey(cast.missEffect()));
         }
     }
 }

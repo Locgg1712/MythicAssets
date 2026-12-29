@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|playsound|repair|status|import|migrate>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|effect|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
@@ -69,3 +69,6 @@ permissions:
   mythicassets.hud:
     description: Allows toggling HUDs with /ma hud
     default: op
+  mythicassets.effect:
+    description: Allows previewing, stopping, and changing quality mode for custom effects with /ma effect
+    default: true

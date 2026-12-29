@@ -44,11 +44,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
-        "rename", "item", "furniture", "gui", "emoji", "hud", "playsound", "repair", "status", "import", "migrate"
+        "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
-        "items", "blocks", "furniture", "fonts", "huds", "sounds", "recipes", "loots", "builds"
+        "items", "blocks", "furniture", "fonts", "huds", "effects", "sounds", "recipes", "loots", "builds"
     );
 
     private final MythicAssetsPlugin plugin;
@@ -82,6 +82,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "gui" -> handleGui(sender, args);
             case "emoji" -> handleEmoji(sender, args);
             case "hud" -> handleHud(sender, args);
+            case "effect" -> handleEffect(sender, args);
             case "playsound" -> handlePlaySound(sender, args);
             case "repair" -> handleRepair(sender, args);
             case "status" -> handleStatus(sender);
@@ -193,25 +194,42 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         BuildStore store = plugin.getBuildStore();
-        try {
-            BuildStore.StoredBuild from;
-            BuildStore.StoredBuild to;
-            if (args.length >= 3) {
-                from = store.loadBuild(args[1]).orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[1]));
-                to = store.loadBuild(args[2]).orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[2]));
-            } else {
-                String activeId = plugin.activeBuildId().orElse(null);
-                from = activeId == null ? null : store.loadBuild(activeId).orElse(null);
-                to = store.loadBuild(args[1]).orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[1]));
+        String expectedActiveId = plugin.activeBuildId().orElse(null);
+        boolean explicitPair = args.length >= 3;
+        String argA = explicitPair ? args[1] : expectedActiveId;
+        String argB = explicitPair ? args[2] : args[1];
+        long gen = plugin.getLifecycleEpoch();
+        sender.sendMessage("[MythicAssets] Đang tính diff...");
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                BuildStore.StoredBuild from;
+                if (explicitPair) {
+                    from = store.loadBuild(argA).orElseThrow(() ->
+                        new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + argA));
+                } else {
+                    from = argA == null ? null : store.loadBuild(argA).orElse(null);
+                }
+                BuildStore.StoredBuild to = store.loadBuild(argB).orElseThrow(() ->
+                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + argB));
+                String summary = BuildDiffCalculator.diff(from, to).formatSummary();
+                if (!plugin.isEpochActive(gen)) {
+                    return;
+                }
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    String currentActiveId = plugin.activeBuildId().orElse(null);
+                    String driftNote = (!explicitPair && !java.util.Objects.equals(expectedActiveId, currentActiveId))
+                        ? "\n[Lưu ý] Build đang hoạt động đã thay đổi trong khi tính diff ("
+                            + expectedActiveId + " -> " + currentActiveId + ")."
+                        : "";
+                    sender.sendMessage(summary + driftNote);
+                });
+            } catch (Exception ex) {
+                if (plugin.isEpochActive(gen)) {
+                    Bukkit.getScheduler().runTask(plugin, () ->
+                        sender.sendMessage("[MythicAssets] Không thể tính diff: " + ex.getMessage()));
+                }
             }
-            BuildDiffCalculator.BuildDiff diff = BuildDiffCalculator.diff(from, to);
-            sender.sendMessage(diff.formatSummary());
-        } catch (Exception ex) {
-            sender.sendMessage("[MythicAssets] Không thể tính diff: " + ex.getMessage());
-        }
+        });
         return true;
     }
 
@@ -232,16 +250,34 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         BuildStore store = plugin.getBuildStore();
         if (preview) {
-            try {
-                String activeId = plugin.activeBuildId().orElse(null);
-                BuildStore.StoredBuild active = activeId == null ? null : store.loadBuild(activeId).orElse(null);
-                BuildStore.StoredBuild candidate = store.loadBuild(buildId).orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + buildId));
-                BuildDiffCalculator.BuildDiff diff = BuildDiffCalculator.diff(active, candidate);
-                sender.sendMessage("[MythicAssets] Preview (chưa kích hoạt):\n" + diff.formatSummary());
-            } catch (Exception ex) {
-                sender.sendMessage("[MythicAssets] Không thể preview build: " + ex.getMessage());
-            }
+            String expectedActiveId = plugin.activeBuildId().orElse(null);
+            long gen = plugin.getLifecycleEpoch();
+            sender.sendMessage("[MythicAssets] Đang tạo preview cho " + buildId + "...");
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    BuildStore.StoredBuild active = expectedActiveId == null
+                        ? null : store.loadBuild(expectedActiveId).orElse(null);
+                    BuildStore.StoredBuild candidate = store.loadBuild(buildId).orElseThrow(() ->
+                        new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + buildId));
+                    String summary = BuildDiffCalculator.diff(active, candidate).formatSummary();
+                    if (!plugin.isEpochActive(gen)) {
+                        return;
+                    }
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        String currentActiveId = plugin.activeBuildId().orElse(null);
+                        String driftNote = !java.util.Objects.equals(expectedActiveId, currentActiveId)
+                            ? "\n[Cảnh báo] Build đang chạy đã đổi (" + expectedActiveId + " -> " + currentActiveId
+                                + "). Chạy lại --preview trước khi apply."
+                            : "";
+                        sender.sendMessage("[MythicAssets] Preview (chưa kích hoạt):\n" + summary + driftNote);
+                    });
+                } catch (Exception ex) {
+                    if (plugin.isEpochActive(gen)) {
+                        Bukkit.getScheduler().runTask(plugin, () ->
+                            sender.sendMessage("[MythicAssets] Không thể preview build: " + ex.getMessage()));
+                    }
+                }
+            });
             return true;
         }
         try {
@@ -336,6 +372,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "furniture" -> new ArrayList<>(snap.furniture().keySet());
             case "fonts" -> new ArrayList<>(snap.fontImages().keySet());
             case "huds" -> new ArrayList<>(snap.huds().keySet());
+            case "effects" -> new ArrayList<>(snap.effects().keySet());
             case "sounds" -> new ArrayList<>(snap.sounds().keySet());
             case "recipes" -> new ArrayList<>(snap.recipes().keySet());
             case "loots" -> new ArrayList<>(snap.loots().keySet());
@@ -548,6 +585,69 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleEffect(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.effect")) {
+            return true;
+        }
+        var effectManager = plugin.getEffectManager();
+        var effects = plugin.getActiveSnapshot().effects();
+        if (args.length < 2 || "list".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("[MythicAssets] Effects (" + effects.size() + "): "
+                + (effects.isEmpty() ? "(trống)" : String.join(", ", effects.keySet())));
+            return true;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Lệnh này chỉ dùng trong game.");
+            return true;
+        }
+        if (effectManager == null) {
+            sender.sendMessage("[MythicAssets] EffectManager chưa sẵn sàng.");
+            return true;
+        }
+        switch (action) {
+            case "quality" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("[MythicAssets] Chất lượng hiệu ứng hiện tại: "
+                        + effectManager.getQuality(player.getUniqueId()) + " | Cú pháp: /ma effect quality <normal|reduced>");
+                    return true;
+                }
+                String modeRaw = args[2].trim().toUpperCase(Locale.ROOT);
+                dev.mythicassets.paper.effect.EffectManager.QualityMode mode;
+                try {
+                    mode = dev.mythicassets.paper.effect.EffectManager.QualityMode.valueOf(modeRaw);
+                } catch (IllegalArgumentException ex) {
+                    sender.sendMessage("[MythicAssets] Chế độ không hợp lệ: " + args[2] + " (dùng normal hoặc reduced).");
+                    return true;
+                }
+                effectManager.setQuality(player.getUniqueId(), mode);
+                sender.sendMessage("[MythicAssets] Đã đặt chế độ hiệu ứng: " + mode + ".");
+            }
+            case "stop" -> {
+                effectManager.cancelEffects(player.getUniqueId());
+                sender.sendMessage("[MythicAssets] Đã dừng mọi hiệu ứng đang chạy của bạn.");
+            }
+            case "preview" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma effect preview <id> [normal|reduced]");
+                    return true;
+                }
+                String effId = args[2].trim().toLowerCase(Locale.ROOT);
+                var def = effects.get(effId);
+                if (def == null) {
+                    sender.sendMessage("[MythicAssets] Không tìm thấy effect: " + effId);
+                    return true;
+                }
+                boolean forceReduced = args.length >= 4 && "reduced".equalsIgnoreCase(args[3]);
+                effectManager.playEffect(player, player.getLocation(), player.getLocation().getDirection(), def, forceReduced);
+                sender.sendMessage("[MythicAssets] Đang xem thử effect " + effId
+                    + (forceReduced ? " (REDUCED)" : "") + ".");
+            }
+            default -> sender.sendMessage("Cú pháp: /ma effect <list|preview|quality|stop>");
+        }
+        return true;
+    }
+
     private boolean handlePlaySound(CommandSender sender, String[] args) {
         if (!checkPerm(sender, "mythicassets.playsound")) {
             return true;
@@ -604,6 +704,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + "\n  Items=" + snap.items().size()
             + " Fonts=" + snap.fontImages().size()
             + " HUDs=" + snap.huds().size()
+            + " Effects=" + snap.effects().size()
             + " Sounds=" + snap.sounds().size()
             + " Equipment=" + snap.equipment().size()
             + " Blocks=" + snap.blocks().size()
@@ -633,31 +734,36 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length < 2 || !"itemsadder".equalsIgnoreCase(args[1])) {
-            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite]");
+            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite] [--strict]");
             return true;
         }
         Path iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
         boolean apply = false;
         boolean overwrite = false;
+        boolean strict = false;
         for (int i = 2; i < args.length; i++) {
             String token = args[i];
             if ("--apply".equalsIgnoreCase(token)) {
                 apply = true;
             } else if ("--overwrite".equalsIgnoreCase(token)) {
                 overwrite = true;
+            } else if ("--strict".equalsIgnoreCase(token)) {
+                strict = true;
             } else {
                 iaRoot = Path.of(token);
             }
         }
         Path resolvedIaRoot = iaRoot;
         boolean doApply = apply;
-        boolean doOverwrite = overwrite;
+        ItemsAdderImporter.ImportOptions options = new ItemsAdderImporter.ImportOptions(
+            overwrite, strict, plugin.getMigrationAliases()
+        );
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 ItemsAdderImporter.ImportReport report = doApply
-                    ? ItemsAdderImporter.apply(resolvedIaRoot, plugin.getPacksDir(), doOverwrite)
-                    : ItemsAdderImporter.preview(resolvedIaRoot, plugin.getPacksDir());
+                    ? ItemsAdderImporter.apply(resolvedIaRoot, plugin.getPacksDir(), options)
+                    : ItemsAdderImporter.preview(resolvedIaRoot, plugin.getPacksDir(), options);
                 if (!plugin.isEpochActive(gen)) {
                     return;
                 }
@@ -698,51 +804,91 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         boolean dryRun = !apply;
         AssetRegistrySnapshot snapshot = plugin.getActiveSnapshot();
+        Map<String, String> aliases = plugin.getMigrationAliases();
         var migrator = plugin.getRuntimeMigrator();
         if (migrator == null) {
             sender.sendMessage("[MythicAssets] Runtime migrator chưa sẵn sàng.");
             return true;
         }
-        MigrationReport report;
         switch (scope) {
             case "inventory" -> {
+                MigrationReport report;
                 if (targetArg != null) {
                     Player target = Bukkit.getPlayerExact(targetArg);
                     if (target == null) {
                         sender.sendMessage("[MythicAssets] Không tìm thấy người chơi online: " + targetArg);
                         return true;
                     }
-                    MigrationReport.Builder rb = MigrationReport.builder(dryRun);
+                    MigrationReport.Builder rb = MigrationReport.builder(dryRun)
+                        .scope("inventory:" + target.getName())
+                        .blockScanEnabled(true);
                     if (!plugin.getItemsAdderBridge().isAvailable()) {
                         rb.addNote("ItemsAdder không khả dụng — không thể quét inventory runtime.");
                     } else {
+                        rb.recordPlayerScanned();
                         migrator.migrateInventory(
                             target.getInventory(), snapshot,
-                            new dev.mythicassets.core.migration.ItemsAdderIdMapper(snapshot, Map.of()),
+                            new dev.mythicassets.core.migration.ItemsAdderIdMapper(snapshot, aliases),
                             dryRun, rb
                         );
                     }
                     report = rb.build();
                 } else {
-                    report = migrator.migrateOnlinePlayers(snapshot, Map.of(), dryRun);
+                    report = migrator.migrateOnlinePlayers(snapshot, aliases, dryRun);
                 }
+                sendMigrationSummary(sender, report);
             }
             case "world" -> {
                 World world = targetArg != null
                     ? Bukkit.getWorld(targetArg)
                     : (sender instanceof Player p ? p.getWorld() : (Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0)));
-                report = migrator.migrateWorldLoadedChunks(world, snapshot, Map.of(), dryRun);
+                var batch = migrator.startWorldBatch(world, snapshot, aliases, dryRun);
+                runBatchOrImmediate(sender, batch);
             }
-            case "all" -> report = migrator.migrateAll(snapshot, Map.of(), dryRun);
-            default -> {
-                sender.sendMessage("Cú pháp: /ma migrate itemsadder <inventory|world|all> [target] [--apply]");
-                return true;
+            case "all" -> {
+                var batch = migrator.startAllBatch(snapshot, aliases, dryRun);
+                runBatchOrImmediate(sender, batch);
             }
+            default -> sender.sendMessage("Cú pháp: /ma migrate itemsadder <inventory|world|all> [target] [--apply]");
         }
+        return true;
+    }
+
+    private void runBatchOrImmediate(
+        CommandSender sender,
+        dev.mythicassets.paper.migration.ItemsAdderRuntimeMigrator.BatchWorldMigration batch
+    ) {
+        if (batch.totalChunks() <= 4) {
+            batch.step(Long.MAX_VALUE / 2);
+            sendMigrationSummary(sender, batch.buildReport());
+            return;
+        }
+        long budgetNanos = plugin.getMigrationChunkBudgetMs() * 1_000_000L;
+        long gen = plugin.getLifecycleEpoch();
+        sender.sendMessage("[MythicAssets] Bắt đầu migration theo lô cho " + batch.totalChunks()
+            + " chunk đã nạp (budget " + plugin.getMigrationChunkBudgetMs() + " ms/tick)...");
+        final org.bukkit.scheduler.BukkitTask[] taskRef = new org.bukkit.scheduler.BukkitTask[1];
+        taskRef[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!plugin.isEpochActive(gen)) {
+                if (taskRef[0] != null) {
+                    taskRef[0].cancel();
+                }
+                return;
+            }
+            boolean done = batch.step(budgetNanos);
+            if (done) {
+                if (taskRef[0] != null) {
+                    taskRef[0].cancel();
+                }
+                sendMigrationSummary(sender, batch.buildReport());
+            }
+        }, 1L, 1L);
+    }
+
+    private void sendMigrationSummary(CommandSender sender, MigrationReport report) {
         String summary = report.formatSummary();
         plugin.getLogger().info("[MythicAssets] " + summary.replace('\n', ' '));
         sender.sendMessage(summary);
-        return true;
     }
 
     @Override
@@ -784,6 +930,23 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && "hud".equals(sub)) {
             return List.of("list", "show", "hide");
         }
+        if (args.length == 2 && "effect".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("list", "preview", "quality", "stop").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 3 && "effect".equals(sub) && "preview".equalsIgnoreCase(args[1])) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            return plugin.getActiveSnapshot().effects().keySet().stream()
+                .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 3 && "effect".equals(sub) && "quality".equalsIgnoreCase(args[1])) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            return List.of("normal", "reduced").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 4 && "effect".equals(sub) && "preview".equalsIgnoreCase(args[1])) {
+            String prefix = args[3].toLowerCase(Locale.ROOT);
+            return List.of("normal", "reduced").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
         if (args.length == 2 && "item".equals(sub)) {
             return List.of("auto-update");
         }
@@ -806,7 +969,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return List.of("itemsadder");
         }
         if (args.length >= 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
-            return Arrays.asList("--apply", "--overwrite");
+            return Arrays.asList("--apply", "--overwrite", "--strict");
         }
         if (args.length == 2 && "migrate".equals(sub)) {
             return List.of("itemsadder");

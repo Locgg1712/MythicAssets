@@ -28,6 +28,11 @@ items:
         cooldown_ms: 1500
         sound: shadowmancer_full:shadow_burst_cast
         message: "<light_purple>Shadow Burst cast!"
+        effect: shadowmancer_full:shadow_ring
+        impact_effect: shadowmancer_full:shadow_impact
+        miss_effect: shadowmancer_full:shadow_trail
+        cooldown_message: "<gray>Hồi chiêu Shadow Staff: <light_purple>{remaining}s"
+        ready_message: "<light_purple>Shadow Staff đã sẵn sàng!"
         effects:
           - effect: speed
             duration_ticks: 80
@@ -125,3 +130,50 @@ recipes:
     key:
       A: AMETHYST_SHARD
       B: BLAZE_ROD
+
+effects:
+  shadow_ring:
+    type: RING
+    particle: WITCH
+    color: "#9B59B6"
+    radius: 2.5
+    thickness: 0.15
+    speed: 1.0
+    duration_ticks: 16
+    points: 24
+    audience: ALL
+    view_distance: 32.0
+    reduced:
+      particle_multiplier: 0.35
+      max_points: 10
+      disable_flash: true
+
+  shadow_trail:
+    type: TRAIL
+    particle: PORTAL
+    color: "#6C3483"
+    length: 6.0
+    duration_ticks: 10
+    points: 18
+    audience: NEARBY
+    view_distance: 28.0
+    reduced:
+      particle_multiplier: 0.35
+      max_points: 8
+      disable_flash: true
+
+  shadow_impact:
+    type: IMPACT
+    particle: DRAGON_BREATH
+    color: "#D2B4DE"
+    radius: 1.4
+    duration_ticks: 8
+    points: 20
+    sound: shadowmancer_full:shadow_burst_cast
+    audience: ALL
+    view_distance: 32.0
+    reduced:
+      particle_multiplier: 0.4
+      max_points: 8
+      disable_flash: true
+

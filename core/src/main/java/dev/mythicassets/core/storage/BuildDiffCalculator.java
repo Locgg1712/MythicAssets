@@ -166,6 +166,7 @@ public final class BuildDiffCalculator {
         sections.put("equipment", diffMap(oldSnap.equipment(), newSnap.equipment()));
         sections.put("recipes", diffMap(oldSnap.recipes(), newSnap.recipes()));
         sections.put("loots", diffMap(oldSnap.loots(), newSnap.loots()));
+        sections.put("effects", diffMap(oldSnap.effects(), newSnap.effects()));
 
         List<String> breaking = new ArrayList<>();
         Set<String> removedSet = new TreeSet<>(removedItems);

@@ -16,6 +16,7 @@ import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.BuildManifest;
 import dev.mythicassets.core.model.CustomBlockDefinition;
+import dev.mythicassets.core.model.EffectDefinition;
 import dev.mythicassets.core.model.EquipmentDefinition;
 import dev.mythicassets.core.model.ErrorCodes;
 import dev.mythicassets.core.model.FontImageDefinition;
@@ -133,6 +134,7 @@ public final class DeterministicPackBuilder {
         Map<String, FurnitureDefinition> allFurniture = new TreeMap<>();
         Map<String, RecipeDefinition> allRecipes = new TreeMap<>();
         Map<String, LootTableDefinition> allLoots = new TreeMap<>();
+        Map<String, EffectDefinition> allEffects = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
@@ -304,6 +306,9 @@ public final class DeterministicPackBuilder {
             for (LootTableDefinition loot : pack.loots().values()) {
                 allLoots.put(loot.id().asString(), loot);
             }
+            for (EffectDefinition eff : pack.effects().values()) {
+                allEffects.put(eff.id().asString(), eff);
+            }
             for (PackOverlaySpec ov : pack.overlays()) {
                 allOverlays.add(ov);
                 Path ovDir = PackLoader.resolveSafe(packDir, "overlays/" + ov.directory());
@@ -314,7 +319,7 @@ public final class DeterministicPackBuilder {
             }
         }
 
-        // Cross-reference validation for equipment refs on items
+        // Cross-reference validation for equipment and effect refs on items
         for (ItemDefinition item : allItems.values()) {
             if (item.equipment() != null) {
                 String eqId = item.equipment().equipmentId().asString();
@@ -325,6 +330,12 @@ public final class DeterministicPackBuilder {
                         "Item " + item.id().asString() + " tham chiếu equipment không tồn tại: " + eqId
                     ));
                 }
+            }
+            for (int i = 0; i < item.behaviors().size(); i++) {
+                var b = item.behaviors().get(i);
+                validateBehaviorEffectRef(item, i, "effect", b.effect(), allEffects, issues);
+                validateBehaviorEffectRef(item, i, "impact_effect", b.impactEffect(), allEffects, issues);
+                validateBehaviorEffectRef(item, i, "miss_effect", b.missEffect(), allEffects, issues);
             }
         }
 
@@ -455,9 +466,28 @@ public final class DeterministicPackBuilder {
             allFurniture,
             allRecipes,
             assignedGlyphs,
-            allLoots
+            allLoots,
+            allEffects
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
+    }
+
+    private static void validateBehaviorEffectRef(
+        ItemDefinition item, int index, String fieldName, String ref,
+        Map<String, EffectDefinition> allEffects, List<ValidationIssue> issues
+    ) {
+        if (ref == null || ref.isBlank()) {
+            return;
+        }
+        String normalized = ref.contains(":") ? ref.trim().toLowerCase(Locale.ROOT)
+            : item.id().namespace() + ":" + ref.trim().toLowerCase(Locale.ROOT);
+        if (!allEffects.containsKey(normalized)) {
+            issues.add(ValidationIssue.error(
+                ErrorCodes.E_EFFECT_INVALID, item.sourceFile(),
+                "items." + item.id().path() + ".behaviors[" + index + "]." + fieldName,
+                "Item " + item.id().asString() + " tham chiếu effect không tồn tại: " + normalized
+            ));
+        }
     }
 
     /**

@@ -1,0 +1,298 @@
+package dev.mythicassets.paper.effect;
+
+import dev.mythicassets.core.effect.EffectSamplePlanner;
+import dev.mythicassets.core.emoji.EmojiReplacer;
+import dev.mythicassets.core.model.AssetId;
+import dev.mythicassets.core.model.EffectDefinition;
+import dev.mythicassets.paper.item.TextFormatter;
+import org.bukkit.Bukkit;
+import org.bukkit.Color;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.SoundCategory;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/**
+ * Paper runtime renderer for reusable {@link EffectDefinition} templates ({@code RING},
+ * {@code TRAIL}, {@code IMPACT}) with per-player quality mode ({@code NORMAL}/{@code REDUCED}),
+ * audience filtering, active-task cancellation on interrupt/quit/disable, and deduplicated
+ * single ready-signal timers per {@code (player, itemId)}.
+ */
+public final class EffectManager implements Listener {
+
+    public enum QualityMode {
+        NORMAL,
+        REDUCED
+    }
+
+    private final Plugin plugin;
+    private final Supplier<EmojiReplacer> emojiSupplier;
+    private final Map<UUID, QualityMode> playerQuality = new ConcurrentHashMap<>();
+    private final Map<UUID, List<BukkitTask>> activeTasks = new ConcurrentHashMap<>();
+    private final Map<String, BukkitTask> readyTimers = new ConcurrentHashMap<>();
+
+    public EffectManager(Plugin plugin, Supplier<EmojiReplacer> emojiSupplier) {
+        this.plugin = plugin;
+        this.emojiSupplier = emojiSupplier;
+    }
+
+    public QualityMode getQuality(UUID playerId) {
+        if (playerId == null) {
+            return QualityMode.NORMAL;
+        }
+        return playerQuality.getOrDefault(playerId, QualityMode.NORMAL);
+    }
+
+    public void setQuality(UUID playerId, QualityMode mode) {
+        if (playerId == null || mode == null) {
+            return;
+        }
+        if (mode == QualityMode.NORMAL) {
+            playerQuality.remove(playerId);
+        } else {
+            playerQuality.put(playerId, mode);
+        }
+    }
+
+    public int activeTaskCount(UUID playerId) {
+        List<BukkitTask> list = activeTasks.get(playerId);
+        return list == null ? 0 : list.size();
+    }
+
+    public int readyTimerCount() {
+        return readyTimers.size();
+    }
+
+    public void cancelEffects(UUID playerId) {
+        if (playerId == null) {
+            return;
+        }
+        List<BukkitTask> tasks = activeTasks.remove(playerId);
+        if (tasks != null) {
+            for (BukkitTask t : tasks) {
+                if (t != null) {
+                    t.cancel();
+                }
+            }
+        }
+    }
+
+    public void cancelAll() {
+        for (UUID id : new ArrayList<>(activeTasks.keySet())) {
+            cancelEffects(id);
+        }
+        for (BukkitTask t : new ArrayList<>(readyTimers.values())) {
+            if (t != null) {
+                t.cancel();
+            }
+        }
+        readyTimers.clear();
+    }
+
+    public void scheduleReadySignal(Player player, AssetId itemId, long cooldownMs, String readyMessage) {
+        if (player == null || itemId == null || cooldownMs <= 0L || readyMessage == null || readyMessage.isBlank()) {
+            return;
+        }
+        String key = player.getUniqueId() + "|" + itemId.asString();
+        BukkitTask prev = readyTimers.remove(key);
+        if (prev != null) {
+            prev.cancel();
+        }
+        long delayTicks = Math.max(1L, Math.round(cooldownMs / 50.0));
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            readyTimers.remove(key);
+            if (player.isOnline()) {
+                player.sendActionBar(TextFormatter.format(readyMessage, emojiSupplier.get()));
+            }
+        }, delayTicks);
+        if (task != null) {
+            readyTimers.put(key, task);
+        }
+    }
+
+    public List<Player> resolveViewers(Player caster, Location origin, EffectDefinition def, Collection<? extends Player> candidates) {
+        if (origin == null || def == null || candidates == null || candidates.isEmpty()) {
+            return List.of();
+        }
+        double maxDistSq = def.viewDistance() * def.viewDistance();
+        World originWorld = origin.getWorld();
+        UUID casterId = caster == null ? null : caster.getUniqueId();
+        List<Player> out = new ArrayList<>();
+        for (Player viewer : candidates) {
+            if (viewer == null || !viewer.isOnline()) {
+                continue;
+            }
+            if (def.audience() == EffectDefinition.EffectAudience.CASTER) {
+                if (casterId != null && casterId.equals(viewer.getUniqueId())) {
+                    out.add(viewer);
+                }
+                continue;
+            }
+            Location vLoc = viewer.getLocation();
+            if (vLoc == null || (originWorld != null && vLoc.getWorld() != null && !originWorld.equals(vLoc.getWorld()))) {
+                continue;
+            }
+            if (vLoc.distanceSquared(origin) > maxDistSq) {
+                continue;
+            }
+            if (def.audience() == EffectDefinition.EffectAudience.ENEMIES && casterId != null && casterId.equals(viewer.getUniqueId())) {
+                continue;
+            }
+            out.add(viewer);
+        }
+        return out;
+    }
+
+    /**
+     * Renders a single deterministic frame of {@code def} to each eligible viewer using
+     * that viewer's {@link QualityMode} (or {@code forceReduced}). Returns total particles spawned.
+     */
+    public int renderFrame(
+        Player caster,
+        Location origin,
+        Vector direction,
+        EffectDefinition def,
+        double progress01,
+        boolean forceReduced,
+        Collection<? extends Player> candidates
+    ) {
+        if (origin == null || def == null) {
+            return 0;
+        }
+        double dx = direction != null ? direction.getX() : 0.0;
+        double dy = direction != null ? direction.getY() : 0.0;
+        double dz = direction != null ? direction.getZ() : 1.0;
+
+        List<Player> viewers = resolveViewers(caster, origin, def, candidates);
+        if (viewers.isEmpty()) {
+            return 0;
+        }
+        int spawned = 0;
+        for (Player viewer : viewers) {
+            boolean reduced = forceReduced || getQuality(viewer.getUniqueId()) == QualityMode.REDUCED;
+            Particle particle = resolveParticle(def.effectiveParticle(reduced));
+            Object dustData = buildParticleData(particle, def.colorHex(), def.thickness());
+            List<EffectSamplePlanner.Point3D> points = EffectSamplePlanner.sample(def, dx, dy, dz, progress01, reduced);
+            for (EffectSamplePlanner.Point3D pt : points) {
+                Location loc = new Location(origin.getWorld(), origin.getX() + pt.x(), origin.getY() + pt.y(), origin.getZ() + pt.z());
+                if (dustData != null) {
+                    viewer.spawnParticle(particle, loc, 1, 0.0, 0.0, 0.0, 0.0, dustData);
+                } else {
+                    viewer.spawnParticle(particle, loc, 1, 0.0, 0.0, 0.0, 0.0);
+                }
+                spawned++;
+            }
+        }
+        return spawned;
+    }
+
+    public boolean playEffect(Player caster, Location origin, Vector direction, EffectDefinition def, boolean forceReduced) {
+        if (origin == null || origin.getWorld() == null || def == null) {
+            return false;
+        }
+        if (def.sound() != null && !def.sound().isBlank()) {
+            origin.getWorld().playSound(origin, def.sound(), SoundCategory.PLAYERS, def.soundVolume(), def.soundPitch());
+        }
+        if (def.hudHint() != null && !def.hudHint().isBlank() && caster != null) {
+            caster.sendActionBar(TextFormatter.format(def.hudHint(), emojiSupplier.get()));
+        }
+
+        World world = origin.getWorld();
+        Location base = origin.clone();
+        Vector dir = direction != null ? direction.clone() : new Vector(0, 0, 1);
+
+        if (def.type() == EffectDefinition.EffectType.IMPACT || def.durationTicks() <= 1) {
+            renderFrame(caster, base, dir, def, 1.0, forceReduced, world.getPlayers());
+            return true;
+        }
+
+        int totalTicks = def.durationTicks();
+        int[] step = {0};
+        UUID ownerId = caster != null ? caster.getUniqueId() : null;
+        final BukkitTask[] taskRef = new BukkitTask[1];
+        taskRef[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            int cur = step[0]++;
+            double progress = Math.min(1.0, (double) cur / Math.max(1, totalTicks - 1));
+            renderFrame(caster, base, dir, def, progress, forceReduced, world.getPlayers());
+            if (cur >= totalTicks - 1) {
+                if (taskRef[0] != null) {
+                    taskRef[0].cancel();
+                    removeTask(ownerId, taskRef[0]);
+                }
+            }
+        }, 0L, 1L);
+        if (ownerId != null && taskRef[0] != null) {
+            activeTasks.computeIfAbsent(ownerId, k -> new ArrayList<>()).add(taskRef[0]);
+        }
+        return true;
+    }
+
+    private void removeTask(UUID ownerId, BukkitTask task) {
+        if (ownerId == null || task == null) {
+            return;
+        }
+        List<BukkitTask> list = activeTasks.get(ownerId);
+        if (list != null) {
+            list.remove(task);
+            if (list.isEmpty()) {
+                activeTasks.remove(ownerId);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        cancelEffects(id);
+        playerQuality.remove(id);
+        String prefix = id + "|";
+        readyTimers.entrySet().removeIf(e -> {
+            if (e.getKey().startsWith(prefix)) {
+                if (e.getValue() != null) {
+                    e.getValue().cancel();
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
+    static Particle resolveParticle(String name) {
+        if (name != null && !name.isBlank()) {
+            try {
+                return Particle.valueOf(name.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return Particle.WITCH;
+    }
+
+    private static Object buildParticleData(Particle particle, String colorHex, double thickness) {
+        if (particle != Particle.DUST || colorHex == null || !colorHex.matches("^#[0-9A-Fa-f]{6}$")) {
+            return null;
+        }
+        try {
+            int rgb = Integer.parseInt(colorHex.substring(1), 16);
+            float size = (float) Math.max(0.2, Math.min(4.0, thickness > 0.0 ? thickness * 6.0 : 1.0));
+            return new Particle.DustOptions(Color.fromRGB(rgb), size);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+}

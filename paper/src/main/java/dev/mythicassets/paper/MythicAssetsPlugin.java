@@ -23,6 +23,7 @@ import dev.mythicassets.paper.delivery.HttpPackServer;
 import dev.mythicassets.paper.delivery.PackDeliveryManager;
 import dev.mythicassets.paper.delivery.PackLockService;
 import dev.mythicassets.paper.delivery.RateLimiter;
+import dev.mythicassets.paper.effect.EffectManager;
 import dev.mythicassets.paper.gui.AssetBrowserGui;
 import dev.mythicassets.paper.hook.HookLoader;
 import dev.mythicassets.paper.hook.MythicMobsHook;
@@ -59,8 +60,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Standalone Paper entry point for MythicAssets tying together core build/storage,
- * Paper item factory, recipes, behaviors, custom blocks, furniture, HUDs, emojis,
- * GUI browser, embedded HTTP delivery, and optional ItemsAdder soft-bridge.
+ * Paper item factory, recipes, behaviors, custom effects, custom blocks, furniture, HUDs,
+ * emojis, GUI browser, embedded HTTP delivery, and optional ItemsAdder soft-bridge.
  */
 public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssetsApi {
 
@@ -75,6 +76,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private ItemAutoUpdater itemAutoUpdater;
     private RecipeManager recipeManager;
     private HudManager hudManager;
+    private EffectManager effectManager;
     private ExtendedEmojiListener extendedEmojiListener;
     private ProtectionService protectionService;
     private MythicMobsHook mythicMobsHook;
@@ -115,6 +117,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         this.recipeManager.setAllowCustomInVanilla(getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false));
         this.hudManager = new HudManager(this, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.effectManager = new EffectManager(this, this::getEmojiReplacer);
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
@@ -151,7 +154,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(recipeManager, this);
         pm.registerEvents(itemAutoUpdater, this);
-        pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer), this);
+        pm.registerEvents(effectManager, this);
+        pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, effectManager), this);
         pm.registerEvents(customBlockManager, this);
         pm.registerEvents(extendedLootListener, this);
         pm.registerEvents(furnitureManager, this);
@@ -206,6 +210,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         lifecycleEpoch.incrementAndGet();
         if (hudManager != null) {
             hudManager.stop();
+        }
+        if (effectManager != null) {
+            effectManager.cancelAll();
         }
         if (recipeManager != null) {
             recipeManager.clearRecipes();
@@ -371,9 +378,29 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             getConfig().getString("blocks.wrong-tool-message", CustomBlockManager.DEFAULT_WRONG_TOOL_MESSAGE),
             fortuneBonus
         );
+        customBlockManager.setMaxDisplaysPerChunk(getConfig().getInt("blocks.max-displays-per-chunk", 0));
         if (extendedLootListener != null) {
             extendedLootListener.setFortuneBonusPerLevel(fortuneBonus);
         }
+    }
+
+    public long getMigrationChunkBudgetMs() {
+        return Math.max(1L, getConfig().getLong("migration.chunk-budget-ms", 15L));
+    }
+
+    public Map<String, String> getMigrationAliases() {
+        org.bukkit.configuration.ConfigurationSection sec = getConfig().getConfigurationSection("migration.aliases");
+        if (sec == null) {
+            return Map.of();
+        }
+        Map<String, String> aliases = new java.util.LinkedHashMap<>();
+        for (String key : sec.getKeys(false)) {
+            String value = sec.getString(key);
+            if (value != null && !value.isBlank()) {
+                aliases.put(key, value);
+            }
+        }
+        return java.util.Collections.unmodifiableMap(aliases);
     }
 
     public void activateBuildOnMainThread(BuildStore.StoredBuild build) {
@@ -608,6 +635,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public HudManager getHudManager() {
         return hudManager;
+    }
+
+    public EffectManager getEffectManager() {
+        return effectManager;
     }
 
     public ExtendedEmojiListener getExtendedEmojiListener() {
