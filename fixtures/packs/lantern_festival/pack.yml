@@ -1,0 +1,100 @@
+schema: 1
+namespace: lantern_festival
+
+items:
+  festival_lantern:
+    material: LANTERN
+    name: "<gold>Đèn Lồng Lễ Hội"
+    lore:
+      - "<gray>Tỏa sáng dịu mắt trong sảnh bang hội."
+    texture: item/lantern
+    glow: true
+    category: festival
+
+  lantern_crown_item:
+    material: LEATHER_HELMET
+    name: "<yellow>Mũ Lụa Đèn Lồng"
+    texture: item/silk_hat
+    dye_color: "#F59E0B"
+    category: festival
+
+font_images:
+  festival_icon:
+    texture: font/festival_icon
+    ascent: 7
+    height: 8
+
+furniture:
+  hanging_lantern:
+    item: lantern_festival:festival_lantern
+    hitbox_width: 0.7
+    hitbox_height: 1.0
+    rotatable: true
+    light_level: 12
+    placeable_on:
+      ceiling: true
+      floor: true
+      walls: true
+
+effects:
+  lantern_aura:
+    type: AURA
+    particle: DUST
+    color: "#FBBF24"
+    radius: 1.2
+    duration_ticks: 24
+    points: 20
+    audience: ALL
+    view_distance: 28.0
+    reduced:
+      particle_multiplier: 0.4
+      max_points: 8
+      disable_flash: true
+
+  lantern_steps:
+    type: FOOTPRINT
+    particle: END_ROD
+    color: "#FDE68A"
+    length: 4.5
+    duration_ticks: 16
+    points: 10
+    audience: NEARBY
+    view_distance: 20.0
+    reduced:
+      particle_multiplier: 0.5
+      max_points: 5
+      disable_flash: true
+
+emotes:
+  lantern_cheer:
+    display_name: "<gold>Chào Đèn Lồng Đôi"
+    better_model_animation: lantern_cheer
+    duration_ticks: 40
+    loop: false
+    cooldown_ms: 2500
+    preview_effect: lantern_festival:lantern_aura
+    unlock_hint: "Tham gia sự kiện Lễ Hội Đèn Lồng"
+    disabled_worlds: []
+    allow_in_combat: false
+    partner_required: true
+    max_partner_distance: 4.0
+
+cosmetics:
+  lantern_hat:
+    display_name: "<gold>Mũ Lụa Đèn Lồng"
+    slot: HEAD
+    item: lantern_festival:lantern_crown_item
+    unlock_hint: "Phần thưởng Lễ Hội Đèn Lồng"
+    hide_in_arena: true
+    disabled_worlds: []
+    transferable: false
+
+loots:
+  festival_chest:
+    type: CHEST
+    target: chests/village/village_plains_house
+    drops:
+      - item: lantern_festival:festival_lantern
+        min: 1
+        max: 2
+        chance: 0.5

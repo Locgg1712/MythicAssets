@@ -20,7 +20,8 @@ public record LootTableDefinition(
     public enum TargetType {
         BLOCK,
         MOB,
-        FISHING
+        FISHING,
+        CHEST
     }
 
     public LootTableDefinition {

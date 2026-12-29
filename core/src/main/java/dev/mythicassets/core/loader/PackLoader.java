@@ -104,7 +104,8 @@ public final class PackLoader {
     private static final Set<String> BOSS_REWARD_ITEM_KEYS = Set.of("item", "amount");
     private static final Set<String> EMOTE_KEYS = Set.of(
         "display_name", "name", "better_model_animation", "duration_ticks", "loop",
-        "cooldown_ms", "preview_effect", "sound", "unlock_hint", "disabled_worlds", "allow_in_combat"
+        "cooldown_ms", "preview_effect", "sound", "unlock_hint", "disabled_worlds", "allow_in_combat",
+        "partner_required", "partner", "max_partner_distance"
     );
     private static final Set<String> COSMETIC_KEYS = Set.of(
         "display_name", "name", "slot", "item", "unlock_hint",
@@ -1271,7 +1272,7 @@ public final class PackLoader {
             } catch (IllegalArgumentException ex) {
                 issues.add(ValidationIssue.error(
                     ErrorCodes.E_EFFECT_INVALID, source, field + ".type",
-                    "Loại effect không hợp lệ: " + typeRaw + " (dùng RING, TRAIL, hoặc IMPACT)."
+                    "Loại effect không hợp lệ: " + typeRaw + " (dùng RING, TRAIL, IMPACT, BEAM, AURA, FOOTPRINT, hoặc PORTAL)."
                 ));
                 continue;
             }
@@ -1529,6 +1530,8 @@ public final class PackLoader {
             if (displayName == null || displayName.isBlank()) {
                 displayName = asString(entry.get("name"));
             }
+            boolean partnerRequired = asBoolean(entry.get("partner_required"), asBoolean(entry.get("partner"), false));
+            double maxPartnerDistance = asDouble(entry.get("max_partner_distance"), 3.5);
             out.put(id, new EmoteDefinition(
                 id, displayName,
                 asString(entry.get("better_model_animation")),
@@ -1540,6 +1543,8 @@ public final class PackLoader {
                 asString(entry.get("unlock_hint")),
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("allow_in_combat"), false),
+                partnerRequired,
+                maxPartnerDistance,
                 source
             ));
         }

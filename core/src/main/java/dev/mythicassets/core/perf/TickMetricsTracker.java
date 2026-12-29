@@ -1,0 +1,131 @@
+package dev.mythicassets.core.perf;
+
+import java.util.Arrays;
+import java.util.Locale;
+
+/**
+ * Thread-safe sliding-window tick telemetry tracker with deterministic nearest-rank
+ * percentiles (p50/p95/p99/max) and adaptive LOD recommendations to protect combat
+ * readability when many effects are active.
+ */
+public final class TickMetricsTracker {
+
+    public enum AdaptiveLod {
+        FULL,
+        REDUCED_FAR,
+        COMBAT_ONLY
+    }
+
+    public record PerfSnapshot(
+        int sampleCount,
+        double avgMs,
+        double p50Ms,
+        double p95Ms,
+        double p99Ms,
+        double maxMs,
+        AdaptiveLod recommendedLod,
+        long particlesRendered,
+        long decorativeFramesShed
+    ) {
+    }
+
+    private final long[] samplesNanos;
+    private int writeIndex = 0;
+    private int sampleCount = 0;
+    private long particlesRendered = 0L;
+    private long decorativeFramesShed = 0L;
+    private final double softBudgetMs;
+    private final double hardBudgetMs;
+
+    public TickMetricsTracker() {
+        this(600, 3.0, 8.0);
+    }
+
+    public TickMetricsTracker(int windowSize, double softBudgetMs, double hardBudgetMs) {
+        int clampedWindow = Math.max(16, Math.min(4096, windowSize));
+        this.samplesNanos = new long[clampedWindow];
+        this.softBudgetMs = (Double.isFinite(softBudgetMs) && softBudgetMs > 0.0) ? softBudgetMs : 3.0;
+        this.hardBudgetMs = (Double.isFinite(hardBudgetMs) && hardBudgetMs >= this.softBudgetMs)
+            ? hardBudgetMs
+            : Math.max(this.softBudgetMs * 2.0, 8.0);
+    }
+
+    public synchronized void recordNanos(long durationNanos) {
+        long clamped = Math.max(0L, durationNanos);
+        samplesNanos[writeIndex] = clamped;
+        writeIndex = (writeIndex + 1) % samplesNanos.length;
+        if (sampleCount < samplesNanos.length) {
+            sampleCount++;
+        }
+    }
+
+    public synchronized void recordParticles(int count) {
+        if (count > 0) {
+            particlesRendered += count;
+        }
+    }
+
+    public synchronized void recordDecorativeFrameShed() {
+        decorativeFramesShed++;
+    }
+
+    public synchronized void reset() {
+        Arrays.fill(samplesNanos, 0L);
+        writeIndex = 0;
+        sampleCount = 0;
+        particlesRendered = 0L;
+        decorativeFramesShed = 0L;
+    }
+
+    public synchronized PerfSnapshot snapshot() {
+        if (sampleCount == 0) {
+            return new PerfSnapshot(0, 0.0, 0.0, 0.0, 0.0, 0.0, AdaptiveLod.FULL, particlesRendered, decorativeFramesShed);
+        }
+        long[] copy = new long[sampleCount];
+        long sum = 0L;
+        for (int i = 0; i < sampleCount; i++) {
+            copy[i] = samplesNanos[i];
+            sum += samplesNanos[i];
+        }
+        Arrays.sort(copy);
+        double avgMs = (sum / (double) sampleCount) / 1_000_000.0;
+        double p50Ms = percentileMs(copy, 50.0);
+        double p95Ms = percentileMs(copy, 95.0);
+        double p99Ms = percentileMs(copy, 99.0);
+        double maxMs = copy[sampleCount - 1] / 1_000_000.0;
+        AdaptiveLod lod = classifyLod(p95Ms);
+        return new PerfSnapshot(sampleCount, avgMs, p50Ms, p95Ms, p99Ms, maxMs, lod, particlesRendered, decorativeFramesShed);
+    }
+
+    public AdaptiveLod recommendedLod() {
+        return snapshot().recommendedLod();
+    }
+
+    public String formatSummary(int activeEffects, int activeBosses, int activePets, int activeMounts) {
+        PerfSnapshot s = snapshot();
+        return String.format(
+            Locale.ROOT,
+            "[MythicAssets] Perf (%d mẫu) | avg=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms | LOD=%s | particles=%d shed=%d | active(effects=%d bosses=%d pets=%d mounts=%d)",
+            s.sampleCount(), s.avgMs(), s.p50Ms(), s.p95Ms(), s.p99Ms(), s.maxMs(),
+            s.recommendedLod(), s.particlesRendered(), s.decorativeFramesShed(),
+            activeEffects, activeBosses, activePets, activeMounts
+        );
+    }
+
+    private AdaptiveLod classifyLod(double p95Ms) {
+        if (p95Ms >= hardBudgetMs) {
+            return AdaptiveLod.COMBAT_ONLY;
+        }
+        if (p95Ms >= softBudgetMs) {
+            return AdaptiveLod.REDUCED_FAR;
+        }
+        return AdaptiveLod.FULL;
+    }
+
+    private static double percentileMs(long[] sortedNanos, double pct) {
+        int n = sortedNanos.length;
+        int rank = (int) Math.ceil((pct / 100.0) * n);
+        int idx = Math.max(0, Math.min(n - 1, rank - 1));
+        return sortedNanos[idx] / 1_000_000.0;
+    }
+}

@@ -1,0 +1,97 @@
+schema: 1
+namespace: sunset_raceway
+
+items:
+  race_whistle:
+    material: BLAZE_ROD
+    name: "<gold>Còi Gọi Thú Cưỡi Hoàng Hôn"
+    lore:
+      - "<gray>Dùng để bắt đầu chặng đua hoàng hôn."
+    texture: item/whistle
+    glow: true
+    category: raceway
+
+  sunset_trophy:
+    material: GOLD_INGOT
+    name: "<yellow>Cúp Hoàng Hôn"
+    texture: item/trophy
+    glow: true
+    category: raceway
+
+effects:
+  checkpoint_portal:
+    type: PORTAL
+    particle: DUST
+    color: "#F59E0B"
+    radius: 1.5
+    duration_ticks: 20
+    points: 20
+    audience: ALL
+    view_distance: 40.0
+    reduced:
+      particle_multiplier: 0.4
+      max_points: 10
+      disable_flash: true
+
+  finish_beam:
+    type: BEAM
+    particle: END_ROD
+    color: "#FBBF24"
+    length: 8.0
+    thickness: 0.2
+    duration_ticks: 16
+    points: 18
+    audience: ALL
+    view_distance: 48.0
+    reduced:
+      particle_multiplier: 0.4
+      max_points: 8
+      disable_flash: true
+
+  hoof_trail:
+    type: FOOTPRINT
+    particle: FLAME
+    color: "#EA580C"
+    length: 5.0
+    duration_ticks: 12
+    points: 10
+    audience: NEARBY
+    view_distance: 24.0
+    reduced:
+      particle_multiplier: 0.5
+      max_points: 5
+      disable_flash: true
+
+pets:
+  ember_fox:
+    display_name: "<gold>Cáo Lửa Hoàng Hôn"
+    better_model: ember_fox
+    fallback_entity_type: FOX
+    variants:
+      - amber
+      - dusk
+    shoulder_perch: false
+    follow_distance: 3.5
+    teleport_distance: 18.0
+    summon_effect: sunset_raceway:hoof_trail
+    unlock_hint: "Hoàn thành vòng thử Đường Đua Hoàng Hôn"
+    disabled_worlds:
+      - "dungeon_*"
+    hide_in_arena: true
+
+mounts:
+  sunstrider:
+    display_name: "<gold>Tuấn Mã Sunstrider"
+    better_model: sunstrider
+    fallback_entity_type: HORSE
+    speed: 0.36
+    jump_strength: 0.72
+    clearance_width: 1.1
+    clearance_height: 2.2
+    max_height_y: 220
+    summon_effect: sunset_raceway:checkpoint_portal
+    unlock_hint: "Phần thưởng Đường Đua Hoàng Hôn"
+    enabled_worlds: []
+    disabled_worlds:
+      - "dungeon_*"
+    allow_in_arena: false

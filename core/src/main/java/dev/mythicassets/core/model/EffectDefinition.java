@@ -29,7 +29,11 @@ public record EffectDefinition(
     public enum EffectType {
         RING,
         TRAIL,
-        IMPACT
+        IMPACT,
+        BEAM,
+        AURA,
+        FOOTPRINT,
+        PORTAL
     }
 
     public enum EffectAudience {

@@ -26,8 +26,8 @@ public final class EffectSamplePlanner {
         }
         int scaled = (int) Math.round(base * def.reduced().particleMultiplier());
         int capped = Math.min(scaled, def.reduced().maxPoints());
-        // Keep >= 6 perimeter points for rings so combat telegraphs remain readable
-        int minFloor = def.type() == EffectDefinition.EffectType.RING ? 6 : 4;
+        // Keep >= 6 perimeter points for rings and portals so combat telegraphs/frames remain readable
+        int minFloor = (def.type() == EffectDefinition.EffectType.RING || def.type() == EffectDefinition.EffectType.PORTAL) ? 6 : 4;
         return Math.max(minFloor, Math.min(base, capped));
     }
 
@@ -42,6 +42,10 @@ public final class EffectSamplePlanner {
             case RING -> sampleRing(def, p, reduced);
             case TRAIL -> sampleTrail(def, dirX, dirY, dirZ, p, reduced);
             case IMPACT -> sampleImpact(def, reduced);
+            case BEAM -> sampleBeam(def, dirX, dirY, dirZ, p, reduced);
+            case AURA -> sampleAura(def, p, reduced);
+            case FOOTPRINT -> sampleFootprint(def, dirX, dirY, dirZ, p, reduced);
+            case PORTAL -> samplePortal(def, dirX, dirY, dirZ, p, reduced);
         };
     }
 
@@ -106,6 +110,110 @@ public final class EffectSamplePlanner {
             ));
         }
         return points;
+    }
+
+    public static List<Point3D> sampleBeam(
+        EffectDefinition def,
+        double dirX, double dirY, double dirZ,
+        double progress01,
+        boolean reduced
+    ) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double[] fwd = normalizeOrDefault(dirX, dirY, dirZ, 0.0, 0.0, 1.0);
+        // Build an orthonormal basis around fwd for the subtle spiral pulse in normal mode
+        double upX = Math.abs(fwd[1]) > 0.9 ? 1.0 : 0.0;
+        double upY = Math.abs(fwd[1]) > 0.9 ? 0.0 : 1.0;
+        double upZ = 0.0;
+        double rightX = fwd[1] * upZ - fwd[2] * upY;
+        double rightY = fwd[2] * upX - fwd[0] * upZ;
+        double rightZ = fwd[0] * upY - fwd[1] * upX;
+        double[] right = normalizeOrDefault(rightX, rightY, rightZ, 1.0, 0.0, 0.0);
+        double perpX = right[1] * fwd[2] - right[2] * fwd[1];
+        double perpY = right[2] * fwd[0] - right[0] * fwd[2];
+        double perpZ = right[0] * fwd[1] - right[1] * fwd[0];
+
+        double amp = reduced ? 0.0 : Math.min(0.25, def.thickness());
+        double phase = p * 2.0 * Math.PI;
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double t = count == 1 ? 0.0 : (def.length() * i) / (count - 1);
+            double swirl = phase + i * 0.65;
+            double ox = (right[0] * Math.cos(swirl) + perpX * Math.sin(swirl)) * amp;
+            double oy = (right[1] * Math.cos(swirl) + perpY * Math.sin(swirl)) * amp;
+            double oz = (right[2] * Math.cos(swirl) + perpZ * Math.sin(swirl)) * amp;
+            points.add(new Point3D(fwd[0] * t + ox, fwd[1] * t + oy, fwd[2] * t + oz));
+        }
+        return points;
+    }
+
+    public static List<Point3D> sampleAura(EffectDefinition def, double progress01, boolean reduced) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double r = Math.max(0.25, def.radius());
+        double rot = p * 2.0 * Math.PI;
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double frac = count == 1 ? 0.0 : (double) i / (count - 1);
+            double angle = rot + frac * 4.0 * Math.PI;
+            double y = 0.15 + frac * 1.70;
+            points.add(new Point3D(Math.cos(angle) * r, y, Math.sin(angle) * r));
+        }
+        return points;
+    }
+
+    public static List<Point3D> sampleFootprint(
+        EffectDefinition def,
+        double dirX, double dirY, double dirZ,
+        double progress01,
+        boolean reduced
+    ) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double[] fwd = normalizeOrDefault(dirX, 0.0, dirZ, 0.0, 0.0, 1.0);
+        double rightX = -fwd[2];
+        double rightZ = fwd[0];
+        double travel = def.length() * (0.2 + 0.8 * p);
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double frac = count == 1 ? 0.0 : (double) i / (count - 1);
+            double dist = travel * frac;
+            double side = (i % 2 == 0) ? 0.22 : -0.22;
+            points.add(new Point3D(fwd[0] * dist + rightX * side, 0.04, fwd[2] * dist + rightZ * side));
+        }
+        return points;
+    }
+
+    public static List<Point3D> samplePortal(
+        EffectDefinition def,
+        double dirX, double dirY, double dirZ,
+        double progress01,
+        boolean reduced
+    ) {
+        double p = clamp01(progress01);
+        int count = effectivePointCount(def, reduced);
+        double[] fwd = normalizeOrDefault(dirX, 0.0, dirZ, 0.0, 0.0, 1.0);
+        double rightX = -fwd[2];
+        double rightZ = fwd[0];
+        double r = Math.max(0.4, def.radius());
+        double ry = r * 1.35;
+        double phase = p * 2.0 * Math.PI;
+        List<Point3D> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            double angle = phase + (2.0 * Math.PI * i) / count;
+            double hx = Math.cos(angle) * r;
+            double vy = ry + Math.sin(angle) * ry;
+            points.add(new Point3D(rightX * hx, vy, rightZ * hx));
+        }
+        return points;
+    }
+
+    private static double[] normalizeOrDefault(double x, double y, double z, double dx, double dy, double dz) {
+        double len = Math.sqrt(x * x + y * y + z * z);
+        if (!Double.isFinite(len) || len < 1e-6) {
+            return new double[]{dx, dy, dz};
+        }
+        return new double[]{x / len, y / len, z / len};
     }
 
     private static double clamp01(double value) {
