@@ -16,7 +16,7 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 ## Sprint 9 — Kiểm thử, benchmark & công cụ vận hành (v0.5.0)
 
 - [x] **P1** [Phân phối pack](review-v0.4.0.md#pack-delivery) — đọc ZIP và HTTP HEAD ngoài luồng chính, bỏ qua kết quả cũ khi đổi build/rollback, giới hạn RAM cache (`delivery.max-cache-mb`, mặc định `128 MB`) và giữ build đang hoạt động.
-- [ ] Chạy [P01–P05 và G01–G03](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên môi trường thử nghiệm. Ghi phiên bản Paper, client, plugin, mã commit và kết quả từng ca.
+- [x] Chạy [P01–P05](plan.md#6-kiểm-thử-sớm-và-bảo-vệ-khi-tối-ưu-code) trên Paper `26.3-278` sống (xem [verification-v1.0.0.md](verification-v1.0.0.md)); `G01–G03` vẫn cần client Minecraft đồ họa thật.
 - [x] Đo thời gian build, mức sử dụng RAM (heap delta) với pack có nhiều model/texture riêng so sánh với mẫu dùng chung texture — xem [benchmarks.md](benchmarks.md). *(Thời gian chiếm luồng chính vẫn cần đo trực tiếp trên server Paper sống.)*
 
 ## Sau v0.5.0
@@ -28,7 +28,7 @@ Bắt đầu với ca import thiếu texture trong `ItemsAdderImporterTest`. M�
 
 ## Hướng phát triển tiếp theo
 
-Các mốc dưới đây phản ánh trạng thái hiện tại ở **v0.11.0**. Các hạng mục phần mềm đến Effects v2, emote đôi, đổi bảng màu, chest loot và telemetry/adaptive LOD đã được kiểm thử headless; mốc `1.0.0` ổn định chờ hoàn tất kiểm thử thực tế trên server Paper + client vanilla.
+Các mốc dưới đây phản ánh trạng thái hiện tại ở **v1.0.0**. Toàn bộ tính năng đến Standalone Blockbench `.bbmodel` Engine, Player Stats/Pet Bond Progression và tương thích nâng cấp trực tiếp từ `v0.4.1`/`v0.9.0` đều đã qua ma trận 5 phiên bản Paper API, Shift-Left PIT guard và kiểm thử sống `P01–P05` trên Paper `26.3-278`; chỉ còn nghiệm thu đồ họa thủ công `G01–G03` trên client vanilla.
 
 | Phiên bản | Mục tiêu | Trạng thái / Cách đánh giá |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Các mốc dưới đây phản ánh trạng thái hiện tại ở **v0.11.0**.
 | 0.9.0 | Emote, tủ đồ & ổn định API | **Đã phát hành (headless-verified):** `EmoteDefinition`, `CosmeticDefinition`, `PlayerWardrobeStore`, `WardrobeManager`, mẫu `shadow_bow` & `shadow_crown`, `/ma emote`, `/ma wardrobe`, mở rộng `MythicAssetsApi`, plugin mẫu `examples/sample-addon/`. *(Cần kiểm thử thực tế trên server Paper + BetterModel.)* |
 | 0.10.0 | Loadouts, Pets, Mounts, Author Tools & Runbook | **Đã phát hành (headless-verified):** `WardrobeLoadout` + `remapCosmeticId`/`remapEmoteId`, `PetDefinition` + `PetCollectionStore` + `PetManager` (`void_raven`), `MountDefinition` + `MountOwnershipStore` + `SafeDismountPlanner` + `MountManager` (`duskfang`), `PackScaffolder` (4 mẫu build được ngay), `UpgradeReadinessAnalyzer` (`/ma author review`), [runbook nâng cấp/phục hồi](runbook-upgrade-recovery.md). *(Cần nghiệm thu địa hình thú cưỡi, pet và server sống.)* |
 | 0.11.0 | Effects v2, Emote đôi, Theme Swapper, Chest Loot, Telemetry & Showcase Packs | **Đã tích hợp (headless-verified):** `BEAM`/`AURA`/`FOOTPRINT`/`PORTAL` (`EffectSamplePlanner`), emote đôi (`invite`/`accept`/`decline`, hủy đồng bộ), `CHEST` loot (`LootGenerateEvent`), `ThemePaletteSwapper` (`/ma author recolor`), `TickMetricsTracker` + adaptive LOD (`FULL`/`REDUCED_FAR`/`COMBAT_ONLY`, `/ma perf`), 2 bộ mẫu `fixtures/showcase_packs/lantern_festival` & `sunset_raceway`. *(Cần nghiệm thu thực tế trên server Paper sống.)* |
-| 1.0.0 | Phát hành ổn định | Công bố ma trận phiên bản đã chạy thực tế (`P01–P05`, `G01–G03`), kết quả hiệu năng p95/p99, quy trình nâng cấp và khôi phục đã thử thành công |
+| 1.0.0 | Phát hành ổn định + Standalone `.bbmodel` Engine + Player Stats | **Đã hoàn tất & xác minh trên Paper `26.3-278` sống:** `BbModelParser`/`BbModelCompiler`/`BbAnimationEvaluator`/`StandaloneModelEngine` (`/ma model`, fallback trong `BetterModelHook`, gói `standalone_automaton`), `PlayerStatsStore` (`data/player-stats.json`, `{stat:<key>}`, `petBondLevel`, `/ma stats`), tương thích nâng cấp trực tiếp từ `v0.4.1`/`v0.9.0`, qua Shift-Left PIT guard, ma trận 5 Paper API, `sample-addon`, và `P01–P05` ([verification-v1.0.0.md](verification-v1.0.0.md)). *(Còn nghiệm thu đồ họa thủ công `G01–G03` trên client vanilla.)* |
 
 ## Trạng thái v0.4.0
 
@@ -133,8 +133,8 @@ Các ước tính trước đây về độ phủ tính năng (~75–80% ItemsAd
 - [ ] WorldGen populators (ore, tree, cave, surface)
 - [ ] Custom crops
 - [ ] Custom liquids
-- [ ] Chest loot tables
-- [ ] Player stats (storage + API)
+- [x] Chest loot tables
+- [x] Player stats (storage + API)
 - [ ] Custom `.ttf` font packaging
 - [ ] Text effects (shader rung/cầu vồng) — nếu cần
 

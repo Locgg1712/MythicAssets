@@ -5,6 +5,14 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-29 — v1.0.0 (Standalone Blockbench Engine, Player Stats, Direct-Upgrade Hardening & Live Paper 26.3 Verification)
+
+- [feat] (bbmodel): thêm engine Blockbench `.bbmodel` độc lập tùy chọn (`BbModelDefinition`, `BbModelDocument`, `BbModelParser`, `BbModelCompiler`, `BbAnimationEvaluator`, `ErrorCodes.E_BBMODEL_INVALID`), hỗ trợ `LOOP` (liền mạch `t=0 == t=T`), `HOLD`, `ONCE`, nội suy `linear`/`step`/`catmullrom`, điểm gắn `anchors`, báo cảnh báo tường minh cho thành phần chưa hỗ trợ (`mesh`, `locator`, Molang) và tích hợp `models:` vào `PackLoader`, `DeterministicPackBuilder`, `BuildDiffCalculator`, `UpgradeReadinessAnalyzer`
+- [feat] (paper,models): thêm `StandaloneModelEngine` điều khiển xương `ItemDisplay` ở 20 TPS (tự thu hồi khi chết/thoát/đổi world/shutdown), fallback tự động trong `BetterModelHook` (ưu tiên BetterModel khi đã cài), lệnh `/ma model <list|inspect|preview|stop>`, quyền `mythicassets.model` và bộ mẫu `fixtures/showcase_packs/standalone_automaton`
+- [feat] (stats): thêm `PlayerStatsStore` lưu JSON nguyên tử (`data/player-stats.json`), công thức cấp thân thiết pet (`petBondLevel`), placeholder HUD `{stat:<key>}`, tự cộng `boss_kills`/`emote_uses`/`pet_bond`, lệnh `/ma stats <player> [list|get|set|add|reset]` và quyền `mythicassets.stats`
+- [feat] (api,examples): mở rộng `MythicAssetsApi` bằng các `default` method `listModelIds`, `isStandaloneModelEngineAvailable`, `getPlayerStat`, `setPlayerStat`, `incrementPlayerStat`; cập nhật `SampleAddonPlugin` và `examples/sample-addon` lên `1.0.0`
+- [test] (core,paper,e2e): thêm `BbModelEngineCoreTest`, `PlayerStatsAndDirectUpgradeCoreTest` (nâng cấp trực tiếp từ `registry.json` v0.4.1 & `wardrobe.json` v0.9.0), `StandaloneModelAndStatsPaperTest`, và công cụ kiểm thử sống `tools/paper-e2e-verify.py` (`P01`–`P05`, HTTP `HEAD`/`GET`/`429`, `sample-addon`, nâng cấp trực tiếp trên Paper `26.3`)
+
 ## 2026-12-29 — v0.11.0 (Effects v2, Partner Emotes, Theme Swapper, Chest Loot, Adaptive LOD Telemetry & Showcase Packs)
 
 - [feat] (effects): mở rộng `EffectDefinition.EffectType` & `EffectSamplePlanner` thêm 4 mẫu mới `BEAM`, `AURA`, `FOOTPRINT`, `PORTAL` (giữ sàn `>= 6` điểm cho `RING`/`PORTAL`, tia lõi thẳng cho `BEAM` ở chế độ `REDUCED`)

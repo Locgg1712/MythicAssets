@@ -110,4 +110,7 @@
 | Theme / Palette Swapper | `docs/KE-HOACH-CAI-TIEN.md` §14 | `ThemePaletteSwapper` (`/ma author recolor`) | ✅ v0.11.0 |
 | Chest Loot Tables (`CHEST`) | `LootGenerateEvent` | `LootTableDefinition` + `ExtendedLootListener` | ✅ v0.11.0 |
 | Tick Telemetry & Adaptive LOD | `docs/KE-HOACH-CAI-TIEN.md` §15 | `TickMetricsTracker` + `EffectManager` (`/ma perf`) | ✅ v0.11.0 |
-| Showcase Packs (`lantern_festival`, `sunset_raceway`) | `docs/KE-HOACH-CAI-TIEN.md` §14 | `fixtures/showcase_packs/*` | ✅ v0.11.0 |
+| Showcase Packs (`lantern_festival`, `sunset_raceway`, `standalone_automaton`) | `docs/KE-HOACH-CAI-TIEN.md` §14 | `fixtures/showcase_packs/*` | ✅ v1.0.0 |
+| Standalone Blockbench `.bbmodel` Engine | `docs/KE-HOACH-CAI-TIEN.md` §13 | `core/bbmodel/*` + `paper/model/StandaloneModelEngine` (`/ma model`) | ✅ v1.0.0 |
+| Player Stats & Pet Bond Progression | `docs/ROADMAP.md` Backlog / §11 | `core/stats/PlayerStatsStore` + `HudManager` (`{stat:<key>}`) + `PetManager` (`/ma stats`) | ✅ v1.0.0 |
+| Direct-Upgrade Compatibility (`v0.4.1`/`v0.9.0` → `v1.0.0`) | `docs/runbook-upgrade-recovery.md` | `AssetRegistrySnapshot` + `PlayerWardrobeStore` + `tools/paper-e2e-verify.py` | ✅ v1.0.0 |

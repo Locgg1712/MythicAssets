@@ -19,6 +19,7 @@
 | `E_RECIPE_INVALID` | Recipe lacks required type, result, pattern/key, or ingredients. |
 | `E_BLOCK_INVALID` | Custom block declares an invalid `base_block`. |
 | `E_FURNITURE_INVALID` | Furniture hitbox dimensions are non-positive. |
+| `E_BBMODEL_INVALID` | Standalone Blockbench `.bbmodel` file is missing, malformed, has zero cubes, unsafe texture path, invalid renderer/scale, or triggers unsupported-feature warnings (`mesh`, `locator`, Molang). |
 | `E_CONFLICT_PATH` | Two pack sources provide different bytes for the same archive path. |
 | `E_CASE_CONFLICT` | Two archive paths collide case-insensitively. |
 | `E_ZIP_UNSAFE` | Imported ZIP contains unsafe path, duplicate entry, or exceeds byte/file/ratio limits. |

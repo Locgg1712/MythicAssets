@@ -11,7 +11,7 @@ Supported top-level sections:
   - Negative/positive pixel shifts are automatically provided in `assets/minecraft/font/default.json` via `SpaceFont` (`U+F801..U+F82D`) whenever `font_images` or `huds` are present.
   - Use `:space_<N>:` or `:offset_<N>:` (e.g. `:space_-8:`, `:space_16:`) in item names, lore, chat, or HUD templates.
 - `huds` — ActionBar or BossBar overlays (`type: ACTIONBAR|BOSSBAR`, `template`, `color`, `overlay`, `update_ticks`, `enabled`).
-  - Built-in placeholders: `{player}`, `{world}`, `{x}`, `{y}`, `{z}`, `{ping}`, `{exp}`, `{hp}`, `{max_hp}`, `{food}`, `{level}`, `{build}`, and `:emoji:` / `:space_<N>:`.
+  - Built-in placeholders: `{player}`, `{world}`, `{x}`, `{y}`, `{z}`, `{ping}`, `{exp}`, `{hp}`, `{max_hp}`, `{food}`, `{level}`, `{build}`, `{stat:<key>}`, and `:emoji:` / `:space_<N>:`.
   - Segmented icon bars (pipe-delimited): `{bar:<filledToken>|<emptyToken>|<metric>|<segments>}` where `<metric>` is `hp`, `food`, `exp`, or `<current>/<max>` (e.g. `{bar:heart_full|heart_empty|hp|10}` or `{bar::ns:full:|:ns:empty:|5/10|4}`).
   - Optional reflection-only **PlaceholderAPI** integration when installed (`%placeholder%` syntax).
 - `sounds` — Custom sound events (`files`, `subtitle`, `stream`, `volume`, `pitch`). Event names preserve exact underscores (e.g. `shadowmancer:shadow_burst_cast`).
@@ -33,6 +33,7 @@ Supported top-level sections:
 - `cosmetics` — Wardrobe cosmetic definitions (`display_name`, `slot: HEAD|BACK|WEAPON_SKIN|AURA`, `item`, `unlock_hint`, `hide_in_arena`, `disabled_worlds`, `transferable`). Item references are validated against `items:` (`E_COSMETIC_INVALID`).
 - `pets` — Decorative companion pet definitions (`display_name`, `better_model`, `fallback_entity_type`, `variants`, `shoulder_perch`, `follow_distance`, `teleport_distance`, `summon_effect`, `sound`, `unlock_hint`, `disabled_worlds`, `hide_in_arena`). Summon effects are validated against `effects:` (`E_PET_INVALID`).
 - `mounts` — Ground mount definitions (`display_name`, `better_model`, `fallback_entity_type`, `speed`, `jump_strength`, `clearance_width`, `clearance_height`, `max_height_y`, `summon_effect`, `sound`, `unlock_hint`, `enabled_worlds`, `disabled_worlds`, `allow_in_arena`). Summon effects are validated against `effects:` (`E_MOUNT_INVALID`).
+- `models` — Opt-in standalone Blockbench `.bbmodel` bone-rig definitions (`file`/`source`, `renderer: AUTO|BETTERMODEL|STANDALONE`, `scale`, `default_animation`, `anchors: { <name>: <boneName> }`). Compiles deterministically to per-bone textures/models/item-models and runs via articulated Paper `ItemDisplay` rigs at 20 TPS when BetterModel is absent. Unsupported constructs (`mesh`, `locator`, Molang expressions) emit explicit `E_BBMODEL_INVALID` warnings.
 - `overlays` — First-party versioned resource pack overlays (`directory`, `min_format`, `max_format`). Emitted into `pack.mcmeta` `"overlays.entries"` only when declared (external imported ZIP overlays remain rejected by `SafeZipReader`).
 
 ## Plugin Config (`config.yml`)
