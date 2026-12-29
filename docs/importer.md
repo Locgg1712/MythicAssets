@@ -38,6 +38,11 @@ MythicAssets cung cấp bộ chuyển đổi clean-room (`ItemsAdderImporter`) v
 | `resource.textures[0]` | `texture: <path>` | Tự bỏ tiền tố `textures/` và hậu tố `.png` |
 | `durability.max_custom_durability` | `max_durability` | — |
 | `durability.unbreakable` | `unbreakable` | Boolean |
+| `template` / `variant_of` | `template` / `variant_of` | Giữ nguyên `namespace:` khi chuẩn hóa |
+| `graphics` (`texture`, `model`, `icon`, `textures`, `models`, `parent`, `oversized_in_gui`, `hand_animation_on_swap`) | `graphics` | Hỗ trợ đầy đủ cú pháp IA 4.0.13+ |
+| `max_stack_size` | `max_stack_size` | Clamp `1..99` |
+| `auto_update` / `auto_update.enabled` | `auto_update` | Boolean |
+| `fuel` / `fuel.burn_ticks` | `fuel_burn_ticks` | Số tick đốt trong lò |
 | `enchants` (`NAME:LVL`) | `enchantments` | Map lowercase → int |
 | `specific_properties.armor` | `equipment: { id, slot }` | Gắn với `armors_rendering` / `equipments` |
 

@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:0.3.0")
+    compileOnly("dev.mythicassets:mythicassets-api:0.4.0")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:0.3.0")
+    implementation("dev.mythicassets:mythicassets-core:0.4.0")
 }
 ```
 
-Or drop `mythicassets-api-0.3.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.3.0.jar"))`.
+Or drop `mythicassets-api-0.4.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.4.0.jar"))`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 
@@ -47,9 +47,11 @@ Or drop `mythicassets-api-0.3.0.jar` directly into your project's `libs/` folder
 | Feature | MythicAssets |
 |---|---|
 | Multi-version Paper support | Yes (`1.21.4`–`1.21.11`, `26.1.2`, `26.2`, `26.3`, `26.4.1`; `api-version: '1.21'`) |
-| Multi-era `pack.mcmeta` (`min_format`/`max_format`) | Yes (default dual-era `46..104`, or `26.x`-only `84..104` via config) |
-| Custom 2D/3D items (`item_model` + optional CMD) | Yes (Paper native `ItemMeta#setItemModel`) |
-| PDC-only item identity (`mythicassets:item_id`) | Yes (rename-safe, texture-update-safe) |
+| Multi-era `pack.mcmeta` (`min_format`/`max_format`) + first-party `overlays/` | Yes (default dual-era `46..104`, or `26.x`-only `84..104` via config) |
+| Custom 2D/3D items (`item_model`, optional CMD, IA 4.0.13+ `graphics:`, stateful Bow/Crossbow/Shield/FishingRod/Trident, 2D GUI `icon`, `oversized_in_gui`) | Yes (Paper native `ItemMeta#setItemModel` + `ItemModelJsonGenerator`) |
+| Template inheritance (`template: true` / `variant_of:`) & item auto-updater (`MERGE`/`REPLACE`, durability, opt-out) | Yes |
+| Modern components (`max_stack_size`, `tooltip_style`, `use_cooldown`, `jukebox_song`, `fuel_burn_ticks`) | Yes |
+| PDC-only item identity (`mythicassets:item_id` + SHA-256 `item_hash`) | Yes (rename-safe, texture-update-safe) |
 | Custom durability, glow, dye, enchantments, attributes, food | Yes |
 | Declarative item behaviors (`RIGHT_CLICK`, `LEFT_CLICK`, `EAT`, `HIT`) with cooldowns | Yes |
 | Custom Armor (vanilla `equipment` JSON + `EquippableComponent`) | Yes (no core shaders required) |
@@ -57,16 +59,17 @@ Or drop `mythicassets-api-0.3.0.jar` directly into your project's `libs/` folder
 | Negative/positive pixel shift font (`SpaceFont` `U+F801..U+F82D`, `:space_<N>:`) | Yes |
 | Custom HUDs (`ACTIONBAR` & Adventure `BossBar`, `{bar:...}` icon bars, rich placeholders + PlaceholderAPI soft-hook) | Yes |
 | Custom Sounds (`sounds.json` merger preserving underscores + `/ma playsound`) | Yes |
-| Custom Blocks (`ItemDisplay` + chunk PDC, hardness, light, tool/tier check, Fortune, Silk Touch, `drops[]` loot tables) | Yes |
-| Custom Furniture (`ItemDisplay` + `Interaction` hitbox, 8-way rotation, occupied-seat guard, orphan seat cleanup, cancellable events) | Yes |
-| Custom Recipes (all 7 types, `RecipeChoiceCompat` using `predicateChoice` on 26.2+ & `ExactChoice` fallback on 1.21.4–26.1.2, vanilla-recipe spoof protection) | Yes |
-| In-game paginated Browser & full 7-type Recipe Preview GUI (`/ma gui`, left/right/shift-left click, Back) | Yes |
+| Custom Blocks (`ItemDisplay` + chunk PDC, hardness, light, tool/tier check, Fortune, Silk Touch, `drops[]`, world rules, directional, toggle ON/OFF, `face_textures`) | Yes |
+| Custom Furniture (`ItemDisplay` + `Interaction` hitbox, 8-way rotation, `placeable_on`, `display_transformation`, multi-block `solid_size`, `storage_rows`, `permission`, `actions`, occupied-seat guard) | Yes |
+| Custom Recipes (10 types: 7 core + `CAMPFIRE`, `ANVIL_REPAIR`, `BREWING`, custom furnace fuel, `RecipeChoiceCompat`, vanilla-spoof protection) | Yes |
+| Extended Loot Tables (vanilla blocks, mobs/MythicMobs soft-hook, fishing, `ignore_spawner`, `drop_only_first`, world/biome filters) | Yes |
+| In-game paginated Browser & full 10-type Recipe Preview GUI (`/ma gui`, left/right/shift-left click, Back) | Yes |
 | Deterministic ZIP Builder (sorted entries, fixed timestamp, SHA-256/SHA-1) | Yes (`5,000` items in `~0.56s`) |
-| Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict, format-drift guards) | Yes |
+| Safe BetterModel/ZIP Merger (traversal, byte-limit, ratio, overlay, conflict, format-drift & `W_MULTIPLE_ATLASES` guards) | Yes |
 | Atomic Versioned Build Store + Rollback | Yes |
-| Embedded JDK HTTP Pack Delivery + `HEAD` self-check + external-host + rate-limit + pack-lock + kick policies | Yes (see [pack-delivery.md](docs/pack-delivery.md)) |
-| Soft-depend Protection Hooks (`WorldGuard`, `GriefPrevention`, `Towny`, fake-event fallback) | Yes (reflection-only, zero hard deps) |
-| ItemsAdder 4.x Migrator (`/ma import itemsadder [path] [--apply]`) | Yes (items, blocks/tools/loots, furniture/sit, fonts, equipment, sounds, recipes — see [importer.md](docs/importer.md)) |
+| Embedded JDK HTTP Pack Delivery + `HEAD` self-check + external-host + rate-limit + pack-lock + kick + proxy mode/dedup | Yes (see [pack-delivery.md](docs/pack-delivery.md)) |
+| Soft-depend Protection & Mob Hooks (`WorldGuard`, `GriefPrevention`, `Towny`, `MythicMobs`, fake-event fallback) | Yes (reflection-only, zero hard deps) |
+| ItemsAdder 4.x Migrator (`/ma import itemsadder [path] [--apply]`) | Yes (items, `graphics:`, templates, blocks/tools/loots, furniture/sit, mobs/fishing loots, fonts, equipment, sounds, recipes — see [importer.md](docs/importer.md)) |
 | Optional Reflection-Only ItemsAdder Soft-Bridge | Yes (`CustomStack`, `CustomBlock`, `CustomFurniture`, `FontImageWrapper`; never shades JARs) |
 
 ## Commands & Permissions
@@ -75,24 +78,27 @@ Or drop `mythicassets-api-0.3.0.jar` directly into your project's `libs/` folder
 |---|---|---|
 | `/ma validate` | `mythicassets.validate` (`op`) | Validate all packs & imports without writing files |
 | `/ma build` | `mythicassets.build` (`op`) | Async single-flight deterministic build |
-| `/ma apply <build>` | `mythicassets.admin` (`op`) | Verify SHA-256, activate build, reload recipes/HUDs, broadcast HTTP pack |
+| `/ma apply <build>` | `mythicassets.admin` (`op`) | Verify SHA-256, activate build, reload recipes/HUDs, refresh loaded furniture, broadcast HTTP pack |
 | `/ma rollback` | `mythicassets.admin` (`op`) | Restore previous valid build and re-push pack |
-| `/ma reload` | `mythicassets.admin` (`op`) | Reload `config.yml`, crafting rules, HTTP delivery, and active build in-place |
-| `/ma list [category]` | `mythicassets.inspect` (`op`) | List `items`, `blocks`, `furniture`, `fonts`, `huds`, `sounds`, `recipes`, or `builds` |
+| `/ma reload` | `mythicassets.admin` (`op`) | Reload `config.yml`, item auto-updater, crafting rules, HTTP/proxy delivery, and active build in-place |
+| `/ma list [category]` | `mythicassets.inspect` (`op`) | List `items`, `blocks`, `furniture`, `fonts`, `huds`, `sounds`, `recipes`, `loots`, or `builds` |
 | `/ma give <player> <id> [amount]` | `mythicassets.give` (`op`) | Grant item with full-inventory fit guard (no partial grants) |
 | `/ma inspect` | `mythicassets.inspect` (`op`) | Inspect held item, or ray-trace looked-at custom furniture / block |
-| `/ma gui [namespace]` | `mythicassets.gui` (`op`) | Open paginated asset browser / 7-type recipe preview |
+| `/ma rename <name>` | `mythicassets.rename` (`op`) | Rename held item with MiniMessage / `&` / `:emoji:` support |
+| `/ma item auto-update <true\|false>` | `mythicassets.admin` (`op`) | Toggle per-stack auto-update opt-out flag on held item |
+| `/ma furniture hitbox [radius]` | `mythicassets.inspect` (`op`) | List nearby furniture `Interaction` hitbox locations & sizes |
+| `/ma gui [namespace]` | `mythicassets.gui` (`op`) | Open paginated asset browser / 10-type recipe preview |
 | `/ma emoji [filter]` | `mythicassets.emoji` (`op`) | List assigned emoji glyphs |
 | `/ma hud <list\|show\|hide> [id]` | `mythicassets.hud` (`op`) | Toggle ActionBar/BossBar HUDs |
 | `/ma playsound <id> [player] [vol] [pitch]` | `mythicassets.playsound` (`op`) | Play custom sound event |
 | `/ma repair [player]` | `mythicassets.admin` (`op`) | Repair held MythicAssets item |
-| `/ma status` | `mythicassets.admin` (`op`) | Show server MC version/tier, pack format range, `RecipeChoice` mode, active build, counts, HTTP health, client statuses, bridge status |
+| `/ma status` | `mythicassets.admin` (`op`) | Show MC version/tier, pack format range, `RecipeChoice` mode, counts (incl. loots), auto-updater, proxy mode, HTTP health, hooks (`MythicMobs`), bridge status |
 | `/ma import itemsadder [path] [--apply]` | `mythicassets.admin` (`op`) | Dry-run preview (default) or migrate ItemsAdder configs (defaults to `plugins/ItemsAdder`) |
 
 ## Architecture
 
-- `core/` — 100% Bukkit/Paper-free (Java 21 bytecode) validation, `MinecraftPackFormats` (`1.21.4`–`26.4.1`), YAML loader, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/`FontReplacer`/`SpaceFont`/HUD-bar engine, `BlockLootCalculator`, sound merger, atomic `BuildStore`, and `ItemsAdderImporter`.
-- `paper/` — Multi-version Paper runtime (`1.21.4+` / `26.1`–`26.4.1`), `PaperRuntimeCompat`, `RecipeChoiceCompat`, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, PDC-native recipes with vanilla-spoof guard, behaviors, custom blocks (tool/fortune/silk-touch/drops), furniture, protection hooks, HUDs (+ PlaceholderAPI soft-hook), extended emoji listeners (chat/sign/anvil/book/inventory/scoreboard), 7-type GUI browser, hardened embedded HTTP server, reflection-only ItemsAdder bridge, and `/ma` CLI.
+- `core/` — 100% Bukkit/Paper-free (Java 21 bytecode) validation, `MinecraftPackFormats` (`1.21.4`–`26.4.1`), YAML loader (templates/variants/graphics/overlays/loots), `ItemModelJsonGenerator`, deterministic ZIP builder, safe ZIP reader/merger, font/emoji/`FontReplacer`/`SpaceFont`/HUD-bar engine, `BlockLootCalculator`, `ExtendedLootEvaluator`, `WorldRuleMatcher`, sound merger, atomic `BuildStore`, and `ItemsAdderImporter`.
+- `paper/` — Multi-version Paper runtime (`1.21.4+` / `26.1`–`26.4.1`), `PaperRuntimeCompat`, `RecipeChoiceCompat`, public `MythicAssetsApi` (`ServicesManager`), cancellable `CustomBlock*`/`Furniture*` events, `MythicAssetsRegistryReloadEvent`, item factory, `ItemAutoUpdater`, 10-type PDC-native recipes + custom fuel, behaviors, custom blocks, advanced furniture, protection & `MythicMobs` hooks, `ExtendedLootListener`, HUDs, extended emoji listeners, 10-type GUI browser, hardened embedded HTTP/proxy delivery, reflection-only ItemsAdder bridge, and `/ma` CLI.
 - `fixtures/` — Minimal C01 fixture (`shadowmancer`) and full showcase fixture (`shadowmancer_full`).
 - `docs/` — [Roadmap](docs/ROADMAP.md), [Schema v1](docs/schema.md), [Pack Delivery](docs/pack-delivery.md), [ItemsAdder Importer](docs/importer.md), [Error Codes](docs/errors.md), [ItemsAdder Migration](docs/migration-itemsadder.md), [Release Checklist](docs/release.md).
 

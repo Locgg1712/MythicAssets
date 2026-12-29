@@ -26,3 +26,4 @@
 | `E_SOURCE_CHANGED` | Input files changed during build; build aborted safely. |
 | `E_IO_ERROR` | Filesystem read/write failure during build or validation. |
 | `W_PACK_FORMAT_DRIFT` | Warning emitted when an imported ZIP declares a `pack.mcmeta` format range that does not overlap the target range. |
+| `W_MULTIPLE_ATLASES` | Warning emitted when a single model mixes textures across multiple atlases (`gui`, `entity`, `paintings`, `particles`, `blocks_items`), which can break rendering on 1.21.11+ / 26.x. |

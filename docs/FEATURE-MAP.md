@@ -10,14 +10,19 @@
 | Build pack ZIP | `Pack/PackBuilder*` | `core/pack/PackBuilder` | ✅ 90% |
 | Merge BetterModel | `...` | `core/pack/PackMerger` | ✅ |
 | Validate model | `...` | `core/pack/Validator` | ✅ |
-| Multi-version overlays | `...` | (chưa) | ❌ |
+| Multi-version overlays | `...` | `core/model/PackOverlaySpec` + `DeterministicPackBuilder` | ✅ Sprint 7 |
+| Atlas mix warning | IA 4.0.14+ | `core/validator/ModelValidator` (`W_MULTIPLE_ATLASES`) | ✅ Sprint 7 |
 | Nén PNG/OGG (ffmpeg) | `...` | (chưa) | ❌ |
 
 ## Custom Items
 
 | Tính năng | IA class | MythicAssets | Trạng thái |
 | --- | --- | --- | --- |
-| Item model + CMD | `Items/...` | `core/item/ItemDefinition` | ✅ 85% |
+| Item model + CMD | `Items/...` | `core/item/ItemDefinition` | ✅ 95% |
+| Modern `graphics:` + stateful items + 2D icon | IA 4.0.13+ | `core/item/ItemModelJsonGenerator` | ✅ Sprint 5 |
+| `template: true` / `variant_of:` inheritance | IA 4.0.12+ | `core/loader/PackLoader` | ✅ Sprint 5 |
+| Modern components (`max_stack_size`, `tooltip_style`, `use_cooldown`, `fuel`, `jukebox_song`) | IA 4.0.12+ | `core/model/ItemComponentsSpec` + `PaperItemFactory` | ✅ Sprint 5 |
+| Auto-updater (`MERGE`/`REPLACE`, durability, opt-out) | IA 4.0.12+ | `paper/item/ItemAutoUpdater` | ✅ Sprint 5 |
 | PDC ID | `...` | `core/item/...` | ✅ |
 | Equipment armor | `...` | `core/item/...` | ✅ |
 | Behaviors + cooldown | `...` | `core/item/...` | ✅ |
@@ -30,7 +35,8 @@
 | Hardness + break | `...` | `core/block/BlockService` | ✅ |
 | Tool/tier check | `Items/Block*` | `core/block/BlockLootCalculator` + `paper/world/CustomBlockManager` | ✅ Sprint 3 |
 | Fortune/silk/drops[] | `Items/Block*` | `core/model/BlockDropSpec` + `core/block/BlockLootCalculator` | ✅ Sprint 3 |
-| Blockstate thật (`note_block`) | `...` | (chưa) | ❌ |
+| World rules, directional, toggle ON/OFF, `face_textures` | IA 4.x | `core/block/WorldRuleMatcher` + `CustomBlockManager` | ✅ Sprint 6 |
+| Blockstate thật (`note_block`) | `...` | (chưa — out of scope) | ❌ |
 
 ## Furniture
 
@@ -39,7 +45,8 @@
 | ItemDisplay + Interaction | `...` | `paper/world/FurnitureManager` | ✅ |
 | Rotate 8 hướng | `...` | `paper/world/FurnitureManager` | ✅ |
 | Ngồi (seat) | `...` | `paper/world/FurnitureManager` | ✅ |
-| Multi-block hitbox | `...` | (chưa) | ❌ |
+| Multi-block solid footprint (`solid_size`) | `...` | `paper/world/FurnitureManager` | ✅ Sprint 6 |
+| `placeable_on`, `display_transformation`, `storage_rows`, `permission`, `actions` | IA 4.x | `FurniturePlacementSpec` + `FurnitureTransformSpec` + `FurnitureManager` | ✅ Sprint 6 |
 
 ## Font / Emoji
 
@@ -51,13 +58,14 @@
 | Emoji sign/anvil/book/inv/scoreboard | `FontImageWrapper` | `paper/hud/ExtendedEmojiListener` | ✅ Sprint 3 |
 | Custom `.ttf` | `...` | (chưa) | ❌ |
 
-## Recipes / GUI
+## Recipes / Loots / GUI
 
 | Tính năng | IA class | MythicAssets | Trạng thái |
 | --- | --- | --- | --- |
-| 7 loại recipe | `Recipes/...` | `paper/recipe/RecipeManager` + `RecipeChoiceCompat` | ✅ 85% |
-| `/ma gui` browser | `...` | `paper/gui/AssetBrowserGui` | ✅ |
-| Anvil repair tùy chỉnh | `...` | (chưa) | ❌ |
+| 10 loại recipe (7 cơ bản + `CAMPFIRE`, `ANVIL_REPAIR`, `BREWING`) | `Recipes/...` | `paper/recipe/RecipeManager` + `RecipeChoiceCompat` | ✅ Sprint 6 |
+| Custom fuel burn ticks | `...` | `RecipeManager#onFurnaceBurn` | ✅ Sprint 6 |
+| `/ma gui` browser (10 loại recipe preview) | `...` | `paper/gui/AssetBrowserGui` | ✅ Sprint 6 |
+| Extended loots (vanilla blocks, mobs/MythicMobs, fishing) | `Loots/...` | `core/block/ExtendedLootEvaluator` + `paper/world/ExtendedLootListener` | ✅ Sprint 7 |
 
 ## Hooks
 
@@ -68,10 +76,10 @@
 | GriefPrevention | `ProtectionPlugins` | `paper/hook/GriefPreventionHook` (reflection) | ✅ Sprint 1 |
 | Towny | `ProtectionPlugins` | `paper/hook/TownyHook` (reflection) | ✅ Sprint 1 |
 | BukkitFakeEvent fallback | — | `paper/hook/BukkitFakeEventHook` | ✅ Sprint 1 |
-| MythicMobs | `MythicMobs/*` | (chưa) | ❌ |
+| MythicMobs | `MythicMobs/*` | `paper/hook/MythicMobsHook` (reflection) | ✅ Sprint 7 |
 | BetterModel | `ModelEngine/*` | `core/zip/DeterministicPackBuilder` | ✅ |
 | ItemsAdderBridge | `api/CustomStack`, `CustomBlock`, `CustomFurniture`, `FontImageWrapper` | `paper/bridge/ItemsAdderBridge` | ✅ Sprint 4 |
-| ItemsAdderImporter | IA 4.x YAML configs | `core/importer/ItemsAdderImporter` + `docs/importer.md` | ✅ Sprint 4 |
+| ItemsAdderImporter | IA 4.x YAML configs | `core/importer/ItemsAdderImporter` + `docs/importer.md` | ✅ Sprint 4 & 7 |
 
 ## Delivery
 
@@ -82,3 +90,4 @@
 | Rate limit | `config.yml` | `paper/delivery/RateLimiter` | ✅ Sprint 2 |
 | Kick on decline/fail | `config.yml` | `paper/delivery/PackDeliveryManager` | ✅ Sprint 2 |
 | Pack lock | `config.yml` | `paper/delivery/PackLockService` + `HudManager` | ✅ Sprint 2 |
+| Proxy mode & dedup window | `config.yml` | `paper/delivery/PackDeliveryManager` | ✅ Sprint 7 |

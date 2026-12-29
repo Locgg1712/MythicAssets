@@ -4,7 +4,9 @@ Every pack resides in `plugins/MythicAssets/packs/<packName>/pack.yml` and must 
 
 Supported top-level sections:
 
-- `items` — Custom items (`material`, `name`/`display_name`, `lore`, XOR `texture` or `model`, `custom_model_data`, `max_durability`, `unbreakable`, `glow`, `hide_flags`, `dye_color`, `enchantments`, `attributes`, `food`, `equipment`, `behaviors`, `category`).
+- `items` — Custom items (`material`, `name`/`display_name`, `lore`, XOR `texture` or `model` or `graphics`, `template`, `variant_of`, `custom_model_data`, `max_durability`, `unbreakable`, `glow`, `hide_flags`, `dye_color`, `enchantments`, `attributes`, `food`, `equipment`, `behaviors`, `category`, `max_stack_size`, `tooltip_style`, `use_cooldown`, `use_cooldown_group`, `fuel_burn_ticks`, `jukebox_song`, `auto_update`).
+  - `template: true` / `variant_of: <key|ns:key>`: two-pass deep-merge inheritance with missing/cycle validation.
+  - `graphics`: `{ texture, model, icon, parent, textures, models, oversized_in_gui, hand_animation_on_swap }` — generates 1.21.4+ / 26.x stateful `items/*.json` (`BOW`, `CROSSBOW`, `SHIELD`, `FISHING_ROD`, `TRIDENT`) and separate 2D GUI `icon` via `minecraft:display_context`.
 - `font_images` — Bitmap emoji/icon glyphs (`texture`, `ascent`, `height`, optional explicit `symbol`). Auto-assigned PUA codepoints in `U+E000..U+F7FF`.
   - Negative/positive pixel shifts are automatically provided in `assets/minecraft/font/default.json` via `SpaceFont` (`U+F801..U+F82D`) whenever `font_images` or `huds` are present.
   - Use `:space_<N>:` or `:offset_<N>:` (e.g. `:space_-8:`, `:space_16:`) in item names, lore, chat, or HUD templates.
@@ -14,17 +16,22 @@ Supported top-level sections:
   - Optional reflection-only **PlaceholderAPI** integration when installed (`%placeholder%` syntax).
 - `sounds` — Custom sound events (`files`, `subtitle`, `stream`, `volume`, `pitch`). Event names preserve exact underscores (e.g. `shadowmancer:shadow_burst_cast`).
 - `equipment` — Vanilla custom armor layer assets (`humanoid`, `humanoid_leggings`, `wings`). Emits `assets/<ns>/equipment/<path>.json`.
-- `blocks` — Display-backed custom blocks (`item`, `base_block`, `texture`, `model`, `hardness`, `light_level`, `drop_self`, `custom_drop`, `place_sound`, `break_sound`, `tool`, `drops`). Supports both block and non-block items (e.g. `PAPER`), Survival `BARRIER` breaking by `hardness`, light level blocks, and cancellable `CustomBlockPlaceEvent` / `CustomBlockBreakEvent`.
+- `blocks` — Display-backed custom blocks (`item`, `base_block`, `texture`, `model`, `hardness`, `light_level`, `drop_self`, `custom_drop`, `place_sound`, `break_sound`, `tool`, `drops`, `directional`, `toggle_block`, `enabled_worlds`, `disabled_worlds`, `face_textures`, `model_parent`). Supports both block and non-block items (e.g. `PAPER`), Survival `BARRIER` breaking by `hardness`, light level blocks, wildcard world rules (`world_*`, `!world_pvp`), right-click ON/OFF swapping, directional yaw, per-face cube models, and cancellable `CustomBlockPlaceEvent` / `CustomBlockBreakEvent`.
   - `tool`: `{ type: PICKAXE|AXE|SHOVEL|HOE|SWORD|SHEARS|ANY, tier: WOOD|GOLD|STONE|COPPER|IRON|DIAMOND|NETHERITE|ANY, cancel-break-wrong-tool: true|false }` (omitting `cancel-break-wrong-tool` inherits `blocks.cancel-break-wrong-tool`).
   - `drops`: list of `{ item, amount | min/max, chance (0.0..1.0), fortune (true/false), silk-touch (true/false) }`. Silk Touch drops the block's own item instead of `drops[]`.
-- `furniture` — Display + Interaction hitbox furniture (`item`, `hitbox_width`, `hitbox_height`, `scale_x/y/z`, `offset_y`, `rotatable`, `sittable`, `light_level`, `solid`, `place_sound`, `break_sound`). Supports occupied-seat guards, player-only breaking, orphan seat cleanup, and cancellable `FurniturePlaceEvent` / `FurnitureBreakEvent`.
-- `recipes` — `SHAPED`, `SHAPELESS`, `FURNACE`, `BLASTING`, `SMOKING`, `STONECUTTING`, `SMITHING` with PDC-native `RecipeChoiceCompat` ingredient verification (`predicateChoice` on 26.2+, `ExactChoice` fallback on 1.21.4–26.1.2).
+- `furniture` — Display + Interaction hitbox furniture (`item`, `hitbox_width`, `hitbox_height`, `scale_x/y/z`, `offset_y`, `rotatable`, `sittable`, `light_level`, `solid`, `solid_size: { width, height, depth }`, `placeable_on: { floor, walls, ceiling }`, `display_transformation: { transform, translation: {x,y,z}, rotation: {x,y,z}, auto_update_in_world }`, `storage_rows`, `permission`, `actions`, `place_sound`, `break_sound`). Supports multi-block barrier footprints (up to `3x3x3`), PDC Base64 storage, occupied-seat guards, player-only breaking, orphan seat cleanup, and cancellable `FurniturePlaceEvent` / `FurnitureBreakEvent`.
+- `recipes` — `SHAPED`, `SHAPELESS`, `FURNACE`, `BLASTING`, `SMOKING`, `CAMPFIRE`, `STONECUTTING`, `SMITHING`, `ANVIL_REPAIR`, `BREWING` with PDC-native `RecipeChoiceCompat` ingredient verification (`predicateChoice` on 26.2+, `ExactChoice` fallback on 1.21.4–26.1.2).
+- `loots` — Extended loot tables (`type: BLOCK|MOB|FISHING`, `target`, `drop_only_first`, `ignore_spawner`, `worlds`, `biomes`, `drops`). Supports vanilla materials, vanilla mobs, MythicMobs IDs (via soft-depend `MythicMobsHook`), wildcard/negated world rules, and biome filters.
+- `overlays` — First-party versioned resource pack overlays (`directory`, `min_format`, `max_format`). Emitted into `pack.mcmeta` `"overlays.entries"` only when declared (external imported ZIP overlays remain rejected by `SafeZipReader`).
 
 ## Plugin Config (`config.yml`)
 
 - `pack.min-client-version: "1.21.4"` / `pack.max-client-version: "26.4.1"` — Controls generated `pack.mcmeta` format range (`46..104` dual-era by default; set `min-client-version: "26.1"` for modern-only `84..104`, or `"auto"` to follow the running Paper server version).
 - `pack.min-format: 0` / `pack.max-format: 0` — Optional explicit numeric overrides (`0` = auto-resolve from client versions above).
 - `pack.description: "MythicAssets Resource Pack"` — Description written into `pack.mcmeta`.
+- `items.auto-update.enabled: true` / `items.auto-update.enchantment-mode: MERGE` — Automatically updates outdated items on reload/join/open/hold (`MERGE` preserves player enchants; `REPLACE` overwrites them).
+- `delivery.proxy-mode: false` — Disables auto-sending packs on join/broadcast when managed by a reverse proxy (Velocity/BungeeCord).
+- `delivery.proxy-dedup-seconds: 0` — Suppresses duplicate pack sends for the same `buildId` within the window (`0` = disabled).
 - `crafting.allow-custom-items-in-vanilla-recipes: false` — Prevents MythicAssets custom items from being accidentally consumed as ingredients in vanilla crafting recipes.
 - `emoji.{sign, anvil, book, inventory-title, scoreboard}: true` — Enables/disables `:emoji:` and `:space_N:` replacement on each surface (signs, anvils, and books also check `mythicassets.emoji.sign`, `mythicassets.emoji.anvil`, `mythicassets.emoji.book`).
 - `blocks.cancel-break-wrong-tool: true` — Global default when a block's `tool.cancel-break-wrong-tool` is unset.

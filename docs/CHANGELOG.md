@@ -3,6 +3,27 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
+## 2026-12-29 — v0.4.0 (Sprints 5–7)
+
+### Sprint 5 — Modern 1.21.4+/26.x Items & Auto-Updater
+- [feat] (items): thêm `ItemGraphicsSpec`, `ItemComponentsSpec`, `ItemModelJsonGenerator` (`bow`, `crossbow`, `shield`, `fishing_rod`, `trident`, 2D GUI `icon` `display_context`, `oversized_in_gui`, `hand_animation_on_swap: false`)
+- [feat] (loader): hỗ trợ kế thừa hai lượt `template: true` / `variant_of:` (hỗ trợ cả `key` và `ns:key` + báo lỗi thiếu/vòng lặp) và modern components (`max_stack_size`, `tooltip_style`, `use_cooldown`, `use_cooldown_group`, `fuel_burn_ticks`, `jukebox_song`, `auto_update`)
+- [feat] (updater): thêm `ItemAutoUpdater` (SHA-256 fingerprint PDC `item_hash`, `MERGE`/`REPLACE` enchantments, giữ độ bền, opt-out per-item & per-stack) và `PaperItemFactory#renameItem`
+
+### Sprint 6 — Advanced Blocks, Furniture, Recipes & Admin Commands
+- [feat] (block): thêm `WorldRuleMatcher` (exact/wildcard/`!negate`), `directional` yaw theo hướng người đặt, `toggle_block` ON/OFF khi chuột phải, và sinh block model `face_textures`
+- [feat] (furniture): thêm `FurniturePlacementSpec` (`floor`/`walls`/`ceiling`), `FurnitureTransformSpec` (`transform`, `translation`, `rotation`, `auto_update_in_world` + refresh khi reload), multi-block solid barrier (`solid_size` tối đa `3x3x3`), `storage_rows` (PDC Base64), `permission`, `actions`
+- [feat] (recipes): bổ sung `CAMPFIRE`, `ANVIL_REPAIR`, `BREWING`, `FurnaceBurnEvent` custom fuel burn ticks, và cập nhật `AssetBrowserGui`
+- [feat] (command): thêm `/ma rename <name>`, `/ma item auto-update <true|false>`, `/ma furniture hitbox [radius]`, `/ma list loots`, mở rộng `/ma status`, và quyền `mythicassets.rename`
+
+### Sprint 7 — Extended Loots, MythicMobs Hook, Overlays & Proxy Delivery
+- [feat] (loots): thêm `LootTableDefinition`, `ExtendedLootEvaluator`, `ExtendedLootListener` (vanilla blocks, mobs/MythicMobs, fishing, `ignore_spawner`, `drop_only_first`, world/biome filters)
+- [feat] (hooks): thêm reflection-only `MythicMobsHook` (zero hard dependency, zero shading)
+- [feat] (pack): thêm `PackOverlaySpec` (first-party `overlays/` trong `pack.yml` → `pack.mcmeta`) và cảnh báo non-fatal `W_MULTIPLE_ATLASES` trong `ModelValidator`
+- [feat] (delivery): thêm `delivery.proxy-mode` (bỏ qua auto-send on join/broadcast) và `delivery.proxy-dedup-seconds` trong `PackDeliveryManager`
+- [feat] (importer): nâng cấp `ItemsAdderImporter` cho IA 4.0.13+ (`graphics:`, `template`/`variant_of`, `max_stack_size`, `auto_update`, `fuel`, `loots.mobs`, `loots.fishing`, vanilla `loots.blocks`)
+- [test] (core,paper): thêm `Sprint5To7CoreFeaturesTest` và `Sprint5To7PaperFeaturesTest`
+
 ## 2026-12-29 — Sprint 4 (ItemsAdder Importer & Bridge)
 
 - [feat] (importer): nâng cấp `ItemsAdderImporter` (`importAll`, `loots.blocks` → `drops[]`, `break_tools_whitelist` → `tool`, `furniture.hitbox`, `furniture_sit` → `sittable`, `fixed_rotation`, duplicate warning, fallback `data/resource_pack`)

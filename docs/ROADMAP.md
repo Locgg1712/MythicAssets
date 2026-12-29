@@ -1,13 +1,13 @@
 # Roadmap
 
-> Sprint hiện tại: **Hoàn thành Sprint 1–4 (~90% production-ready)**
+> Sprint hiện tại: **Hoàn thành Sprint 1–7 (~95%+ modern production-ready, v0.4.0)**
 > Cập nhật lần cuối: `2026-12-29`
 
 ## Trạng thái tổng
 
-- So với toàn bộ IA 4.0.11: **~60-65%**
-- So với nhu cầu server production: **~90%**
-- Mục tiêu: **~90% nhu cầu production** (không cố đuổi 100% IA)
+- So với toàn bộ IA 4.0.12–4.0.16+: **~75–80%**
+- So với nhu cầu server production hiện đại (`1.21.4+` / `26.x`): **~95%+**
+- Mục tiêu: **~95% nhu cầu production** (không cố đuổi 100% legacy IA)
 
 ## Sprint 1 — Protection Hooks (P0)
 
@@ -69,14 +69,36 @@
 - [x] Mở rộng `ItemsAdderBridge` (reflection-only: `CustomStack`, `CustomBlock`, `CustomFurniture`, `FontImageWrapper`) + kiểm chứng API `local-libs/target.jar` (`LocalClasspathTest`)
 - [x] Docs: `docs/importer.md`
 
-## Sprint 5+ — Backlog (P2)
+## Sprint 5 — Modern 1.21.4+/26.x Items & Auto-Updater (P1)
+
+- [x] `ItemGraphicsSpec` + `ItemModelJsonGenerator` (`bow`, `crossbow`, `shield`, `fishing_rod`, `trident`, 2D GUI `icon`, `oversized_in_gui`, `hand_animation_on_swap`)
+- [x] Kế thừa `template: true` / `variant_of:` hai lượt trong `PackLoader` (hỗ trợ `key` & `ns:key`, kiểm tra thiếu/vòng lặp)
+- [x] `ItemComponentsSpec` (`max_stack_size`, `tooltip_style`, `use_cooldown`, `use_cooldown_group`, `fuel_burn_ticks`, `jukebox_song`, `auto_update`)
+- [x] `ItemAutoUpdater` (SHA-256 fingerprint, `MERGE`/`REPLACE` enchantments, giữ độ bền, opt-out per-item/per-stack)
+
+## Sprint 6 — Advanced Blocks, Furniture, Recipes & Admin Commands (P1)
+
+- [x] `WorldRuleMatcher` (`enabled_worlds`/`disabled_worlds` với exact, wildcard, `!negate`) + directional yaw + `toggle_block` + `face_textures`
+- [x] `FurniturePlacementSpec` (`floor`/`walls`/`ceiling`), `FurnitureTransformSpec` (`auto_update_in_world`), multi-block solid footprint (`solid_size`), `storage_rows` (PDC Base64), `permission`, `actions`
+- [x] `CAMPFIRE`, `ANVIL_REPAIR`, `BREWING`, `FurnaceBurnEvent` custom fuel burn ticks + `AssetBrowserGui`
+- [x] Lệnh `/ma rename`, `/ma item auto-update <true|false>`, `/ma furniture hitbox [radius]`, `/ma list loots`, mở rộng `/ma status`, quyền `mythicassets.rename`
+
+## Sprint 7 — Extended Loots, MythicMobs Hook, Overlays & Proxy Delivery (P1)
+
+- [x] `LootTableDefinition` + `ExtendedLootEvaluator` + `ExtendedLootListener` (vanilla blocks, mobs/MythicMobs, fishing, `ignore_spawner`, `drop_only_first`, world/biome filters)
+- [x] `MythicMobsHook` (reflection-only soft-depend)
+- [x] `PackOverlaySpec` (first-party `overlays/` → `pack.mcmeta`) + cảnh báo non-fatal `W_MULTIPLE_ATLASES`
+- [x] `delivery.proxy-mode` + `delivery.proxy-dedup-seconds`
+- [x] Nâng cấp `ItemsAdderImporter` cho IA 4.0.13+ (`graphics:`, `template`/`variant_of`, `fuel`, `loots.mobs`, `loots.fishing`, vanilla `loots.blocks`)
+
+## Backlog (P2 — tùy chọn tương lai)
 
 - [ ] WorldGen populators (ore, tree, cave, surface)
 - [ ] Custom crops
 - [ ] Custom liquids
-- [ ] Loot tables: mob/chest/fishing
+- [ ] Chest loot tables
 - [ ] Player stats (storage + API)
-- [ ] Java scripting động
+- [ ] Custom `.ttf` font packaging
 - [ ] Text effects (shader rung/cầu vồng) — nếu cần
 
 ## Không làm (out of scope)
