@@ -193,4 +193,79 @@ class DeliveryHardeningTest {
         mgr.onQuit(quit);
         assertFalse(lock.isLocked(p2), "Player quit must release pack lock immediately");
     }
+
+    @Test
+    void asyncPublishRunsOffMainThreadAndDiscardsStaleBuild() throws Exception {
+        HttpPackServer server = new HttpPackServer("127.0.0.1", 0);
+        server.start();
+        try {
+            java.nio.file.Path tmpZip1 = java.nio.file.Files.createTempFile("ma-b1-", ".zip");
+            java.nio.file.Path tmpZip2 = java.nio.file.Files.createTempFile("ma-b2-", ".zip");
+            java.nio.file.Files.write(tmpZip1, new byte[] {80, 75, 3, 4, 1});
+            java.nio.file.Files.write(tmpZip2, new byte[] {80, 75, 3, 4, 2});
+
+            Player player = mock(Player.class);
+            java.util.concurrent.atomic.AtomicBoolean mainThreadExecuted = new java.util.concurrent.atomic.AtomicBoolean(false);
+            java.util.List<String> sentUrls = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+            org.mockito.Mockito.doAnswer(inv -> {
+                sentUrls.add(inv.getArgument(1));
+                return null;
+            }).when(player).setResourcePack(any(UUID.class), any(String.class), any(byte[].class), any(Component.class), any(Boolean.class));
+
+            java.util.concurrent.CountDownLatch b1InHead = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch releaseB1Head = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<String> currentBuild = new java.util.concurrent.atomic.AtomicReference<>("b1");
+
+            PackDeliveryManager mgr = new PackDeliveryManager(server, "", true, false, "Pack");
+            mgr.setDeliverySeams(
+                url -> {
+                    if (url.contains("/b1/")) {
+                        b1InHead.countDown();
+                        try {
+                            releaseB1Head.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
+                    return true;
+                },
+                () -> java.util.List.of(player)
+            );
+
+            java.util.concurrent.ExecutorService asyncPool = java.util.concurrent.Executors.newCachedThreadPool();
+            java.util.concurrent.Executor mainExec = task -> {
+                mainThreadExecuted.set(true);
+                task.run();
+            };
+
+            String sha1 = "0123456789abcdef0123456789abcdef01234567";
+            String sha2 = "fedcba9876543210fedcba9876543210fedcba98";
+
+            // Start slow b1 publish
+            mgr.publishAndBroadcastAsync("b1", sha1, tmpZip1, asyncPool, mainExec, () -> "b1".equals(currentBuild.get()), msg -> {});
+            assertTrue(b1InHead.await(3, java.util.concurrent.TimeUnit.SECONDS));
+
+            // While b1 HEAD is still blocked, rollback/apply switches to b2
+            currentBuild.set("b2");
+            mgr.publishAndBroadcastAsync("b2", sha2, tmpZip2, asyncPool, mainExec, () -> "b2".equals(currentBuild.get()), msg -> {});
+            // Wait briefly for b2 broadcast
+            long deadline = System.currentTimeMillis() + 3000;
+            while (sentUrls.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+
+            // Now release slow b1 HEAD — stale b1 MUST be discarded and never broadcast
+            releaseB1Head.countDown();
+            asyncPool.shutdown();
+            assertTrue(asyncPool.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS));
+
+            assertTrue(mainThreadExecuted.get());
+            assertEquals(1, sentUrls.size());
+            assertTrue(sentUrls.getFirst().contains("/b2/"), "Expected only b2 URL, got: " + sentUrls);
+
+            java.nio.file.Files.deleteIfExists(tmpZip1);
+            java.nio.file.Files.deleteIfExists(tmpZip2);
+        } finally {
+            server.stop();
+        }
+    }
 }

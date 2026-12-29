@@ -48,6 +48,8 @@ delivery:
   proxy-mode: false
   # Suppress duplicate pack sends for the same buildId within N seconds (0 = disabled).
   proxy-dedup-seconds: 0
+  # Maximum RAM reserved for cached pack ZIPs on the embedded HTTP server (active build is always kept).
+  max-cache-mb: 128
 
 zip-limits:
   max-files: 10000

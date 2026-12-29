@@ -290,4 +290,85 @@ class ItemsAdderImporterTest {
         assertEquals(1, report.convertedCounts().get("items"));
         assertTrue(Files.isRegularFile(outPacks.resolve("legacy/textures/item/coin.png")));
     }
+
+    @Test
+    void missingTextureAbortsWithoutOverwritingAndValidImportBacksUpOnOverwrite(@TempDir Path tempDir) throws IOException {
+        // 1. Copy shadowmancer fixture into packs/demo with namespace: demo
+        Path packsDir = tempDir.resolve("packs");
+        Path demoDir = packsDir.resolve("demo");
+        Path src = Path.of("..", "fixtures", "packs", "shadowmancer");
+        try (var walk = Files.walk(src)) {
+            for (Path p : walk.toList()) {
+                Path target = demoDir.resolve(src.relativize(p));
+                if (Files.isDirectory(p)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.copy(p, target);
+                }
+            }
+        }
+        Path demoYaml = demoDir.resolve("pack.yml");
+        String origYaml = Files.readString(demoYaml).replace("namespace: shadowmancer", "namespace: demo");
+        Files.writeString(demoYaml, origYaml);
+        byte[] origYamlBytes = Files.readAllBytes(demoYaml);
+        byte[] origPngBytes = Files.readAllBytes(demoDir.resolve("textures/item/orb.png"));
+
+        DeterministicPackBuilder builder = new DeterministicPackBuilder(
+            PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+        );
+        assertTrue(builder.validate(packsDir, tempDir.resolve("imports")).isValid());
+
+        // 2. Create IA pack with same namespace 'demo' and missing ruby.png
+        Path iaRoot = tempDir.resolve("ItemsAdder");
+        Path iaTexDir = iaRoot.resolve("contents/demo/resourcepack/assets/demo/textures/item");
+        Path iaCfgDir = iaRoot.resolve("contents/demo/configs");
+        Files.createDirectories(iaTexDir);
+        Files.createDirectories(iaCfgDir);
+        Files.writeString(iaCfgDir.resolve("items.yml"), """
+            info:
+              namespace: demo
+            items:
+              ruby:
+                resource:
+                  material: DIAMOND
+                  generate: true
+                  textures: [item/ruby.png]
+            """);
+
+        // 3. Preview must report missing ruby.png
+        ItemsAdderImporter.ImportReport previewMissing = ItemsAdderImporter.preview(iaRoot);
+        assertFalse(previewMissing.missingAssets().isEmpty());
+        assertTrue(previewMissing.missingAssets().stream().anyMatch(s -> s.contains("ruby.png")));
+        assertTrue(previewMissing.formatSummary().contains("ruby.png"));
+
+        // 4. Apply must abort and preserve packs/demo byte-for-byte
+        ItemsAdderImporter.ImportReport applyMissing = ItemsAdderImporter.apply(iaRoot, packsDir);
+        assertFalse(applyMissing.applied());
+        assertTrue(applyMissing.missingAssets().stream().anyMatch(s -> s.contains("ruby.png")));
+        assertTrue(java.util.Arrays.equals(origYamlBytes, Files.readAllBytes(demoYaml)));
+        assertTrue(java.util.Arrays.equals(origPngBytes, Files.readAllBytes(demoDir.resolve("textures/item/orb.png"))));
+        assertTrue(builder.validate(packsDir, tempDir.resolve("imports")).isValid());
+
+        // 5. Add valid ruby.png -> preview & default apply report namespace conflict and preserve demo
+        Files.write(iaTexDir.resolve("ruby.png"), PNG);
+        ItemsAdderImporter.ImportReport previewConflict = ItemsAdderImporter.preview(iaRoot, packsDir);
+        assertTrue(previewConflict.missingAssets().isEmpty());
+        assertEquals(java.util.List.of("demo"), previewConflict.conflictingNamespaces());
+
+        ItemsAdderImporter.ImportReport applyNoOverwrite = ItemsAdderImporter.apply(iaRoot, packsDir, false);
+        assertFalse(applyNoOverwrite.applied());
+        assertEquals(java.util.List.of("demo"), applyNoOverwrite.conflictingNamespaces());
+        assertTrue(java.util.Arrays.equals(origYamlBytes, Files.readAllBytes(demoYaml)));
+
+        // 6. Explicit overwrite backs up original pack and replaces packs/demo with valid ruby pack
+        ItemsAdderImporter.ImportReport applyOverwrite = ItemsAdderImporter.apply(iaRoot, packsDir, true);
+        assertTrue(applyOverwrite.applied());
+        Path backupPath = applyOverwrite.backupDirs().get("demo");
+        assertNotNull(backupPath);
+        assertTrue(java.util.Arrays.equals(origYamlBytes, Files.readAllBytes(backupPath.resolve("pack.yml"))));
+        assertTrue(java.util.Arrays.equals(origPngBytes, Files.readAllBytes(backupPath.resolve("textures/item/orb.png"))));
+        assertTrue(Files.isRegularFile(demoDir.resolve("textures/item/ruby.png")));
+        assertTrue(Files.readString(demoYaml).contains("ruby"));
+        assertTrue(builder.validate(packsDir, tempDir.resolve("imports")).isValid());
+    }
 }

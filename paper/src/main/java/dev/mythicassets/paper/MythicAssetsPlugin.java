@@ -103,7 +103,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         ensureDataDirectories();
         snapshotPaperMaterials();
 
-        this.buildStore = new BuildStore(buildsDir);
+        this.buildStore = new BuildStore(buildsDir, msg -> getLogger().warning("[BuildStore] " + msg));
         this.itemFactory = new PaperItemFactory(itemIdKey, getName().toLowerCase());
         this.itemAutoUpdater = new ItemAutoUpdater(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
         applyItemUpdaterConfig();
@@ -208,6 +208,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             recipeManager.clearRecipes();
         }
         if (furnitureManager != null) {
+            furnitureManager.flushAndCloseAllStorages();
             furnitureManager.cleanupAllSeats();
         }
         if (protectionService != null) {
@@ -279,8 +280,12 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private void applyDeliveryHardeningConfig() {
         boolean rateLimitEnabled = getConfig().getBoolean("delivery.rate-limit.enabled", true);
         int rateLimitRps = getConfig().getInt("delivery.rate-limit.requests-per-second", 10);
-        if (httpServer != null && httpServer.getRateLimiter() != null) {
-            httpServer.getRateLimiter().reconfigure(rateLimitEnabled, rateLimitRps);
+        long maxCacheMb = Math.max(0L, getConfig().getLong("delivery.max-cache-mb", 128L));
+        if (httpServer != null) {
+            if (httpServer.getRateLimiter() != null) {
+                httpServer.getRateLimiter().reconfigure(rateLimitEnabled, rateLimitRps);
+            }
+            httpServer.setMaxCacheBytes(maxCacheMb * 1024L * 1024L);
         }
 
         boolean extEnabled = getConfig().getBoolean("delivery.external-host.enabled", false);
@@ -390,15 +395,17 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         }
 
         if (httpServer.isRunning() || deliveryManager.isExternalHostActive()) {
-            try {
-                byte[] zipBytes = Files.readAllBytes(build.zipPath());
-                deliveryManager.publishAndGetUrl(build.buildId(), build.manifest().zipSha1(), zipBytes);
-                if (!deliveryManager.broadcastIfReachable()) {
-                    getLogger().warning("Pack URL HEAD self-check failed; skipping automatic player broadcast.");
-                }
-            } catch (IOException ex) {
-                getLogger().warning("Failed to publish active build over HTTP: " + ex.getMessage());
-            }
+            long gen = getLifecycleEpoch();
+            String expectedBuildId = build.buildId();
+            deliveryManager.publishAndBroadcastAsync(
+                expectedBuildId,
+                build.manifest().zipSha1(),
+                build.zipPath(),
+                task -> Bukkit.getScheduler().runTaskAsynchronously(this, task),
+                task -> Bukkit.getScheduler().runTask(this, task),
+                () -> isEpochActive(gen) && expectedBuildId.equals(this.activeBuildId),
+                msg -> getLogger().warning(msg)
+            );
         }
 
         Bukkit.getPluginManager().callEvent(new MythicAssetsRegistryReloadEvent(prev, build.buildId(), registryVersion()));

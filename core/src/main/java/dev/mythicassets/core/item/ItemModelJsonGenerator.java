@@ -41,7 +41,7 @@ public final class ItemModelJsonGenerator {
             ? normalizeModelParent(g.parent())
             : defaultParentForMaterial(item.material());
 
-        String baseModelKey = item.itemModelKey().asString();
+        String baseModelKey = item.modelAssetKey().asString();
 
         if (g != null) {
             // Copy explicit model references for states

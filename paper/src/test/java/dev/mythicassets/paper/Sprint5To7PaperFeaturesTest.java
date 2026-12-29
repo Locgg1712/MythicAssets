@@ -434,4 +434,150 @@ class Sprint5To7PaperFeaturesTest {
         mgr.onJoin(join);
         verify(player, times(2)).setResourcePack(any(UUID.class), anyString(), any(byte[].class), any(Component.class), anyBoolean());
     }
+
+    @Test
+    void furnitureStorageIsSharedAcrossPlayersAndDropsOnceWhenBroken() {
+        Plugin plugin = mockPlugin();
+        PaperItemFactory factory = mock(PaperItemFactory.class);
+        AssetId itemId = AssetId.parse("demo:cabinet_item");
+        AssetId furnId = AssetId.parse("demo:cabinet");
+        FurnitureDefinition def = new FurnitureDefinition(
+            furnId, itemId, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, false, false, 0, false, null, null, "pack.yml",
+            FurniturePlacementSpec.DEFAULT,
+            FurnitureTransformSpec.DEFAULT, 1, null, List.of(), 1, 1, 1
+        );
+        AssetRegistrySnapshot snapshot = new AssetRegistrySnapshot(
+            null, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(furnId.asString(), def), Map.of(), Map.of()
+        );
+        FurnitureManager manager = new FurnitureManager(plugin, factory, () -> snapshot, () -> null, ProtectionService.allowAll());
+
+        // Backing PDC map and fake serializer
+        java.util.Map<NamespacedKey, String> pdcMap = new java.util.HashMap<>();
+        PersistentDataContainer pdc = mock(PersistentDataContainer.class);
+        when(pdc.get(any(NamespacedKey.class), eq(PersistentDataType.STRING)))
+            .thenAnswer(inv -> pdcMap.get(inv.getArgument(0)));
+        org.mockito.Mockito.doAnswer(inv -> {
+            pdcMap.put(inv.getArgument(0), inv.getArgument(2));
+            return null;
+        }).when(pdc).set(any(NamespacedKey.class), eq(PersistentDataType.STRING), anyString());
+        org.mockito.Mockito.doAnswer(inv -> {
+            pdcMap.remove(inv.getArgument(0));
+            return null;
+        }).when(pdc).remove(any(NamespacedKey.class));
+
+        UUID hitboxId = UUID.randomUUID();
+        World world = mock(World.class);
+        Block block = mock(Block.class);
+        when(block.getType()).thenReturn(Material.AIR);
+        Location loc = new Location(world, 5, 64, 5) {
+            @Override
+            public Block getBlock() {
+                return block;
+            }
+        };
+        Interaction hitbox = mock(Interaction.class);
+        when(hitbox.getUniqueId()).thenReturn(hitboxId);
+        when(hitbox.getPersistentDataContainer()).thenReturn(pdc);
+        when(hitbox.getLocation()).thenReturn(loc);
+        pdcMap.put(manager.getFurnitureIdKey(), furnId.asString());
+
+        List<ItemStack> droppedItems = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            droppedItems.add(inv.getArgument(1));
+            return null;
+        }).when(world).dropItemNaturally(any(Location.class), any(ItemStack.class));
+
+        // Shared fake inventory backed by ItemStack[9]
+        java.util.concurrent.atomic.AtomicReference<org.bukkit.inventory.InventoryHolder> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<ItemStack[]> savedSnapshot = new java.util.concurrent.atomic.AtomicReference<>(new ItemStack[9]);
+        ItemStack[] liveSlots = new ItemStack[9];
+        List<org.bukkit.entity.HumanEntity> viewers = new ArrayList<>();
+        org.bukkit.inventory.Inventory sharedInv = mock(org.bukkit.inventory.Inventory.class);
+        when(sharedInv.getSize()).thenReturn(9);
+        when(sharedInv.getHolder()).thenAnswer(inv -> holderRef.get());
+        when(sharedInv.getContents()).thenAnswer(inv -> liveSlots.clone());
+        when(sharedInv.getViewers()).thenReturn(viewers);
+        org.mockito.Mockito.doAnswer(inv -> {
+            java.util.Arrays.fill(liveSlots, null);
+            return null;
+        }).when(sharedInv).clear();
+
+        manager.setStorageSeams(
+            uuid -> hitboxId.equals(uuid) ? hitbox : null,
+            (holder, size, title) -> {
+                holderRef.set(holder);
+                return sharedInv;
+            },
+            contents -> {
+                savedSnapshot.set(contents.clone());
+                return new byte[] {1, 2, 3};
+            },
+            bytes -> savedSnapshot.get().clone()
+        );
+
+        Player p1 = mock(Player.class);
+        Player p2 = mock(Player.class);
+        when(p1.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(p2.getUniqueId()).thenReturn(UUID.randomUUID());
+        List<org.bukkit.inventory.Inventory> p1Opened = new ArrayList<>();
+        List<org.bukkit.inventory.Inventory> p2Opened = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            p1Opened.add(inv.getArgument(0));
+            viewers.add(p1);
+            return null;
+        }).when(p1).openInventory(any(org.bukkit.inventory.Inventory.class));
+        org.mockito.Mockito.doAnswer(inv -> {
+            p2Opened.add(inv.getArgument(0));
+            viewers.add(p2);
+            return null;
+        }).when(p2).openInventory(any(org.bukkit.inventory.Inventory.class));
+
+        // 1. Both players open the cabinet -> MUST receive the exact same Inventory instance
+        org.bukkit.event.player.PlayerInteractEntityEvent e1 = mock(org.bukkit.event.player.PlayerInteractEntityEvent.class);
+        when(e1.getHand()).thenReturn(EquipmentSlot.HAND);
+        when(e1.getRightClicked()).thenReturn(hitbox);
+        when(e1.getPlayer()).thenReturn(p1);
+        manager.onInteractEntity(e1);
+
+        org.bukkit.event.player.PlayerInteractEntityEvent e2 = mock(org.bukkit.event.player.PlayerInteractEntityEvent.class);
+        when(e2.getHand()).thenReturn(EquipmentSlot.HAND);
+        when(e2.getRightClicked()).thenReturn(hitbox);
+        when(e2.getPlayer()).thenReturn(p2);
+        manager.onInteractEntity(e2);
+
+        assertEquals(1, p1Opened.size());
+        assertEquals(1, p2Opened.size());
+        assertTrue(p1Opened.getFirst() == p2Opened.getFirst(), "Both players must share the exact same live Inventory");
+
+        // 2. Player 1 places item A, Player 2 places item B; close P1 then P2 -> both items preserved
+        ItemStack itemA = mock(ItemStack.class);
+        ItemStack itemB = mock(ItemStack.class);
+        when(itemA.isEmpty()).thenReturn(false);
+        when(itemB.isEmpty()).thenReturn(false);
+        liveSlots[0] = itemA;
+        liveSlots[1] = itemB;
+
+        org.bukkit.event.inventory.InventoryCloseEvent close1 = mock(org.bukkit.event.inventory.InventoryCloseEvent.class);
+        when(close1.getInventory()).thenReturn(sharedInv);
+        when(close1.getPlayer()).thenReturn(p1);
+        manager.onInventoryClose(close1);
+        viewers.remove(p1);
+        assertEquals(itemA, savedSnapshot.get()[0]);
+        assertEquals(itemB, savedSnapshot.get()[1]);
+
+        // Re-open P1 and break while both players still view it -> drop ONCE, clear & close both, late close ignored
+        viewers.add(p1);
+        assertTrue(manager.removeFurniture(hitbox, false));
+        assertEquals(2, droppedItems.size(), "Live items must drop exact once when broken while open");
+        assertTrue(droppedItems.contains(itemA) && droppedItems.contains(itemB));
+        verify(p1).closeInventory();
+        verify(p2).closeInventory();
+        verify(sharedInv).clear();
+        assertFalse(pdcMap.containsKey(manager.getStorageKey()));
+
+        // Late close events after break must be complete no-ops
+        manager.onInventoryClose(close1);
+        assertFalse(pdcMap.containsKey(manager.getStorageKey()));
+    }
 }

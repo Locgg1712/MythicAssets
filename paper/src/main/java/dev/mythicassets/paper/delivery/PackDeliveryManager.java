@@ -104,7 +104,28 @@ public final class PackDeliveryManager implements Listener {
         return "off";
     }
 
+    private final java.util.concurrent.atomic.AtomicLong publishGeneration = new java.util.concurrent.atomic.AtomicLong(0L);
+    private volatile java.util.function.Predicate<String> reachabilityChecker =
+        url -> HttpPackServer.checkUrlReachable(url, Duration.ofSeconds(3));
+    private volatile java.util.function.Supplier<java.util.Collection<? extends Player>> onlinePlayersSupplier =
+        Bukkit::getOnlinePlayers;
+
+    public void setDeliverySeams(
+        java.util.function.Predicate<String> reachabilityChecker,
+        java.util.function.Supplier<java.util.Collection<? extends Player>> onlinePlayersSupplier
+    ) {
+        this.reachabilityChecker = reachabilityChecker == null
+            ? url -> HttpPackServer.checkUrlReachable(url, Duration.ofSeconds(3))
+            : reachabilityChecker;
+        this.onlinePlayersSupplier = onlinePlayersSupplier == null ? Bukkit::getOnlinePlayers : onlinePlayersSupplier;
+    }
+
     public String publishAndGetUrl(String buildId, String sha1Hex, byte[] zipBytes) {
+        publishGeneration.incrementAndGet();
+        return registerAndComputeUrl(buildId, sha1Hex, zipBytes);
+    }
+
+    private String registerAndComputeUrl(String buildId, String sha1Hex, byte[] zipBytes) {
         String path = "/packs/" + buildId + "/" + sha1Hex + ".zip";
         if (httpServer != null && zipBytes != null) {
             path = httpServer.registerPack(buildId, sha1Hex, zipBytes);
@@ -119,6 +140,95 @@ public final class PackDeliveryManager implements Listener {
         return url;
     }
 
+    /**
+     * Reads ZIP bytes, registers in {@link HttpPackServer}, and runs the HEAD self-check off
+     * the main thread. Broadcasts to players ONLY on {@code mainThreadExecutor} and discards
+     * stale results if a newer build/rollback was triggered while I/O was in flight.
+     */
+    public void publishAndBroadcastAsync(
+        String buildId,
+        String sha1Hex,
+        java.nio.file.Path zipPath,
+        java.util.concurrent.Executor asyncExecutor,
+        java.util.concurrent.Executor mainThreadExecutor,
+        java.util.function.BooleanSupplier stillCurrent,
+        java.util.function.Consumer<String> warningLogger
+    ) {
+        long gen = publishGeneration.incrementAndGet();
+        boolean external = externalHostResolver.isActive();
+        String baseSnapshot = this.publicBaseUrl;
+        java.util.function.Consumer<String> warn = warningLogger == null ? msg -> {} : warningLogger;
+        java.util.function.BooleanSupplier guard = () ->
+            publishGeneration.get() == gen && (stillCurrent == null || stillCurrent.getAsBoolean());
+
+        asyncExecutor.execute(() -> {
+            if (!guard.getAsBoolean()) {
+                return;
+            }
+            byte[] zipBytes = null;
+            if (!external && httpServer != null && httpServer.isRunning() && zipPath != null) {
+                try {
+                    zipBytes = java.nio.file.Files.readAllBytes(zipPath);
+                } catch (java.io.IOException ex) {
+                    if (guard.getAsBoolean()) {
+                        warn.accept("Failed to read pack ZIP for HTTP delivery (" + buildId + "): " + ex.getMessage());
+                    }
+                    return;
+                }
+            }
+            if (!guard.getAsBoolean()) {
+                return;
+            }
+            String path = "/packs/" + buildId + "/" + sha1Hex + ".zip";
+            if (httpServer != null && zipBytes != null) {
+                path = httpServer.registerPack(buildId, sha1Hex, zipBytes);
+            }
+            String embeddedBase = (baseSnapshot != null && !baseSnapshot.isBlank())
+                ? baseSnapshot
+                : (httpServer != null ? "http://127.0.0.1:" + httpServer.getPort() : "");
+            String url = externalHostResolver.resolveUrl(buildId, sha1Hex, embeddedBase, path);
+            byte[] sha1Bytes = sha1Hex == null ? null : HexFormat.of().parseHex(sha1Hex);
+            this.activeUrl = url;
+            this.activeSha1Bytes = sha1Bytes;
+            this.activeBuildId = buildId;
+
+            if (proxyManaged) {
+                return;
+            }
+            if (!guard.getAsBoolean()) {
+                return;
+            }
+            boolean reachable;
+            if (external) {
+                reachable = reachabilityChecker.test(url);
+            } else if (httpServer != null && httpServer.isRunning()) {
+                String localCheckUrl = url;
+                if (baseSnapshot != null && !baseSnapshot.isBlank() && url.startsWith(baseSnapshot)) {
+                    localCheckUrl = "http://127.0.0.1:" + httpServer.getPort() + url.substring(baseSnapshot.length());
+                }
+                reachable = reachabilityChecker.test(localCheckUrl);
+            } else {
+                reachable = false;
+            }
+            if (!guard.getAsBoolean()) {
+                return;
+            }
+            if (!reachable) {
+                warn.accept("Pack URL HEAD self-check failed for build " + buildId + "; skipping automatic player broadcast.");
+                return;
+            }
+            mainThreadExecutor.execute(() -> {
+                if (!guard.getAsBoolean() || proxyManaged) {
+                    return;
+                }
+                statuses.clear();
+                for (Player player : onlinePlayersSupplier.get()) {
+                    pushTo(player, url, sha1Bytes);
+                }
+            });
+        });
+    }
+
     public boolean broadcastIfReachable() {
         if (proxyManaged) {
             return true;
@@ -131,19 +241,19 @@ public final class PackDeliveryManager implements Listener {
         }
         boolean reachable;
         if (external) {
-            reachable = HttpPackServer.checkUrlReachable(url, Duration.ofSeconds(3));
+            reachable = reachabilityChecker.test(url);
         } else {
             String localCheckUrl = url;
             if (publicBaseUrl != null && !publicBaseUrl.isBlank() && url.startsWith(publicBaseUrl)) {
                 localCheckUrl = "http://127.0.0.1:" + httpServer.getPort() + url.substring(publicBaseUrl.length());
             }
-            reachable = httpServer.selfCheckReachable(localCheckUrl, Duration.ofSeconds(3));
+            reachable = reachabilityChecker.test(localCheckUrl);
         }
         if (!reachable) {
             return false;
         }
         statuses.clear();
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : onlinePlayersSupplier.get()) {
             pushTo(player, url, hash);
         }
         return true;

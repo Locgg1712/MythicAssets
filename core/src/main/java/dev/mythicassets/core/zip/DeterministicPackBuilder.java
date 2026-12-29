@@ -161,7 +161,7 @@ public final class DeterministicPackBuilder {
                     }
                     continue;
                 }
-                JsonObject itemJson = createItemDefinitionJson(item.itemModelKey());
+                JsonObject itemJson = createItemDefinitionJson(item.modelAssetKey());
                 putEntry(files, fileSources, lowerCasePaths, itemDefPath, jsonBytes(itemJson), item.sourceFile(), issues);
 
                 if (item.texture() != null && !item.texture().isBlank()) {

@@ -118,6 +118,7 @@ public final class PackLoader {
         try (Stream<Path> stream = Files.list(packsDir)) {
             packDirs = stream
                 .filter(Files::isDirectory)
+                .filter(p -> !p.getFileName().toString().startsWith("."))
                 .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                 .toList();
         } catch (IOException ex) {

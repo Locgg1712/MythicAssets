@@ -147,9 +147,40 @@ public final class AssetRegistrySnapshot {
     }
 
     public static AssetRegistrySnapshot fromJson(String json) {
-        AssetRegistrySnapshot raw = GSON.fromJson(json, AssetRegistrySnapshot.class);
+        if (json == null || json.isBlank()) {
+            throw new IllegalArgumentException("Registry JSON is empty");
+        }
+        com.google.gson.JsonElement parsed = com.google.gson.JsonParser.parseString(json);
+        if (!parsed.isJsonObject()) {
+            throw new IllegalArgumentException("Registry JSON must be a JSON object");
+        }
+        com.google.gson.JsonObject obj = parsed.getAsJsonObject();
+        if (obj.size() == 0) {
+            throw new IllegalArgumentException("Registry JSON object is empty");
+        }
+        String[] mapFields = {
+            "items", "fontImages", "huds", "sounds", "equipment",
+            "blocks", "furniture", "recipes", "fontGlyphs", "loots"
+        };
+        boolean hasKnownField = obj.has("manifest");
+        if (obj.has("manifest") && !obj.get("manifest").isJsonNull() && !obj.get("manifest").isJsonObject()) {
+            throw new IllegalArgumentException("Registry JSON field 'manifest' must be an object");
+        }
+        for (String field : mapFields) {
+            if (obj.has(field)) {
+                hasKnownField = true;
+                com.google.gson.JsonElement el = obj.get(field);
+                if (!el.isJsonNull() && !el.isJsonObject()) {
+                    throw new IllegalArgumentException("Registry JSON field '" + field + "' must be an object");
+                }
+            }
+        }
+        if (!hasKnownField) {
+            throw new IllegalArgumentException("Registry JSON contains no recognized AssetRegistrySnapshot fields");
+        }
+        AssetRegistrySnapshot raw = GSON.fromJson(obj, AssetRegistrySnapshot.class);
         if (raw == null) {
-            return empty();
+            throw new IllegalArgumentException("Registry JSON deserialized to null");
         }
         return new AssetRegistrySnapshot(
             raw.manifest,

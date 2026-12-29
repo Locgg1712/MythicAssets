@@ -76,11 +76,23 @@ public record ItemDefinition(
     }
 
     /**
-     * Resolved Minecraft item_model key ({@code namespace:path}).
+     * Resolved Minecraft {@code minecraft:item_model} component key pointing to
+     * {@code assets/<namespace>/items/<path>.json}.
      */
     public AssetId itemModelKey() {
+        return AssetId.of(id.namespace(), id.path());
+    }
+
+    /**
+     * Resolved model asset key pointing to {@code assets/<namespace>/models/<path>.json},
+     * referenced inside {@code assets/<namespace>/items/<path>.json}.
+     */
+    public AssetId modelAssetKey() {
         if (model != null) {
             return model;
+        }
+        if (texture != null && !texture.isBlank()) {
+            return AssetId.of(id.namespace(), texture);
         }
         return AssetId.of(id.namespace(), id.path());
     }
@@ -96,6 +108,7 @@ public record ItemDefinition(
             .append(displayName == null ? "" : displayName).append('|')
             .append(lore).append('|')
             .append(itemModelKey().asString()).append('|')
+            .append(modelAssetKey().asString()).append('|')
             .append(customModelData).append('|')
             .append(maxDurability).append('|')
             .append(unbreakable).append('|')

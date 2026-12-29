@@ -41,10 +41,21 @@ public final class BuildStore {
     }
 
     private final Path buildsDir;
+    private final java.util.function.Consumer<String> warningSink;
     private final AtomicBoolean buildRunning = new AtomicBoolean(false);
+    private volatile List<String> lastLoadDiagnostics = List.of();
 
     public BuildStore(Path buildsDir) {
+        this(buildsDir, msg -> java.util.logging.Logger.getLogger(BuildStore.class.getName()).warning(msg));
+    }
+
+    public BuildStore(Path buildsDir, java.util.function.Consumer<String> warningSink) {
         this.buildsDir = buildsDir;
+        this.warningSink = warningSink == null ? msg -> {} : warningSink;
+    }
+
+    public List<String> lastLoadDiagnostics() {
+        return lastLoadDiagnostics;
     }
 
     public Path buildsDir() {
@@ -114,44 +125,64 @@ public final class BuildStore {
     }
 
     public Optional<StoredBuild> rollback() throws IOException {
+        List<String> diagnostics = new ArrayList<>();
         CurrentPointer current = readPointer().orElse(null);
         if (current == null || current.history().isEmpty()) {
+            this.lastLoadDiagnostics = List.of();
             return Optional.empty();
         }
         List<String> remaining = new ArrayList<>(current.history());
         while (!remaining.isEmpty()) {
             String candidateId = remaining.remove(remaining.size() - 1);
-            Optional<StoredBuild> loaded = loadBuild(candidateId);
+            Optional<StoredBuild> loaded = loadBuildInternal(candidateId, diagnostics);
             if (loaded.isPresent()) {
                 writePointer(new CurrentPointer(candidateId, remaining));
+                this.lastLoadDiagnostics = List.copyOf(diagnostics);
                 return loaded;
             }
         }
+        this.lastLoadDiagnostics = List.copyOf(diagnostics);
         return Optional.empty();
     }
 
     public Optional<StoredBuild> loadActive() {
+        List<String> diagnostics = new ArrayList<>();
         Optional<CurrentPointer> ptr = readPointer();
         if (ptr.isEmpty() || ptr.get().activeBuildId() == null) {
+            this.lastLoadDiagnostics = List.of();
             return Optional.empty();
         }
-        Optional<StoredBuild> active = loadBuild(ptr.get().activeBuildId());
+        Optional<StoredBuild> active = loadBuildInternal(ptr.get().activeBuildId(), diagnostics);
         if (active.isPresent()) {
+            this.lastLoadDiagnostics = List.copyOf(diagnostics);
             return active;
         }
         // Fallback to latest valid build in history if active pointer target is corrupted
         List<String> history = ptr.get().history();
         for (int i = history.size() - 1; i >= 0; i--) {
-            Optional<StoredBuild> fallback = loadBuild(history.get(i));
+            String candidate = history.get(i);
+            Optional<StoredBuild> fallback = loadBuildInternal(candidate, diagnostics);
             if (fallback.isPresent()) {
+                recordDiag(diagnostics, "Đã khôi phục build hợp lệ gần nhất '" + candidate
+                    + "' thay cho '" + ptr.get().activeBuildId() + "'.");
+                this.lastLoadDiagnostics = List.copyOf(diagnostics);
                 return fallback;
             }
         }
+        this.lastLoadDiagnostics = List.copyOf(diagnostics);
         return Optional.empty();
     }
 
     public Optional<StoredBuild> loadBuild(String buildId) {
+        List<String> diagnostics = new ArrayList<>();
+        Optional<StoredBuild> res = loadBuildInternal(buildId, diagnostics);
+        this.lastLoadDiagnostics = List.copyOf(diagnostics);
+        return res;
+    }
+
+    private Optional<StoredBuild> loadBuildInternal(String buildId, List<String> diagnostics) {
         if (buildId == null || buildId.isBlank() || buildId.contains("/") || buildId.contains("\\") || buildId.contains("..")) {
+            recordDiag(diagnostics, "Bỏ qua buildId không hợp lệ: " + buildId);
             return Optional.empty();
         }
         Path dir = buildsDir.resolve(buildId);
@@ -159,25 +190,54 @@ public final class BuildStore {
         Path manifestPath = dir.resolve("manifest.json");
         Path registryPath = dir.resolve("registry.json");
         if (!Files.isRegularFile(zipPath) || !Files.isRegularFile(manifestPath) || !Files.isRegularFile(registryPath)) {
+            recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': thiếu pack.zip, manifest.json hoặc registry.json.");
             return Optional.empty();
         }
         try {
             BuildManifest manifest = GSON.fromJson(Files.readString(manifestPath, StandardCharsets.UTF_8), BuildManifest.class);
-            if (manifest == null || manifest.zipSha256() == null) {
+            if (manifest == null || manifest.zipSha256() == null || manifest.buildId() == null) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': manifest.json không hợp lệ hoặc thiếu trường bắt buộc.");
+                return Optional.empty();
+            }
+            if (!buildId.equals(manifest.buildId())) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': manifest.buildId ('" + manifest.buildId() + "') không khớp.");
                 return Optional.empty();
             }
             byte[] zipBytes = Files.readAllBytes(zipPath);
             String actualSha256 = DeterministicPackBuilder.digestHex("SHA-256", zipBytes);
             if (!manifest.zipSha256().equalsIgnoreCase(actualSha256)) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': SHA-256 của pack.zip không khớp manifest.");
                 return Optional.empty();
             }
             AssetRegistrySnapshot snapshot = AssetRegistrySnapshot.fromJson(
                 Files.readString(registryPath, StandardCharsets.UTF_8)
             );
+            if (snapshot.manifest() == null) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': registry.json thiếu manifest.");
+                return Optional.empty();
+            }
+            if (!buildId.equals(snapshot.manifest().buildId())) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': registry.json thuộc build '" + snapshot.manifest().buildId() + "'.");
+                return Optional.empty();
+            }
+            if (!manifest.zipSha256().equalsIgnoreCase(snapshot.manifest().zipSha256())) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': SHA-256 trong registry.json không khớp manifest.json.");
+                return Optional.empty();
+            }
+            if (manifest.entryCount() != snapshot.manifest().entryCount()) {
+                recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': entryCount trong registry.json không khớp manifest.json.");
+                return Optional.empty();
+            }
             return Optional.of(new StoredBuild(buildId, dir, zipPath, manifest, snapshot));
         } catch (Exception ex) {
+            recordDiag(diagnostics, "Bỏ qua build '" + buildId + "': " + ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    private void recordDiag(List<String> diagnostics, String message) {
+        diagnostics.add(message);
+        warningSink.accept(message);
     }
 
     public List<String> listBuildIds() {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.zip.ZipFile;
@@ -57,6 +58,25 @@ class ShadowmancerFullFixtureTest {
             assertNotNull(zf.getEntry("assets/minecraft/font/default.json"));
             assertNotNull(zf.getEntry("assets/shadowmancer_full/sounds.json"));
             assertNotNull(zf.getEntry("assets/shadowmancer_full/sounds/shadow_burst_cast.ogg"));
+
+            // Verify every item's Paper item_model key resolves to an actual items/*.json and model ref in the ZIP
+            for (var item : res.snapshot().items().values()) {
+                var modelKey = item.itemModelKey();
+                String itemDefPath = "assets/" + modelKey.namespace() + "/items/" + modelKey.path() + ".json";
+                var entry = zf.getEntry(itemDefPath);
+                assertNotNull(entry, "Missing item definition JSON for " + item.id() + ": " + itemDefPath);
+                String json = new String(zf.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8);
+                String ref = com.google.gson.JsonParser.parseString(json).getAsJsonObject()
+                    .getAsJsonObject("model").get("model").getAsString();
+                var refId = dev.mythicassets.core.model.AssetId.parse(ref);
+                String refPath = "assets/" + refId.namespace() + "/models/" + refId.path() + ".json";
+                assertNotNull(zf.getEntry(refPath), "Missing referenced model JSON for " + item.id() + ": " + refPath);
+            }
+
+            var staff = res.snapshot().findItem(dev.mythicassets.core.model.AssetId.parse("shadowmancer_full:shadow_staff"));
+            assertNotNull(staff);
+            assertEquals("shadowmancer_full:shadow_staff", staff.itemModelKey().asString());
+            assertEquals("shadowmancer_full:item/shadow_staff", staff.modelAssetKey().asString());
         }
     }
 }

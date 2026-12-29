@@ -77,9 +77,20 @@ public final class FurnitureManager implements Listener {
     private final NamespacedKey seatMarkerKey;
     private final NamespacedKey barriersKey;
     private final NamespacedKey storageKey;
+    @FunctionalInterface
+    public interface InventoryCreator {
+        Inventory create(InventoryHolder holder, int size, net.kyori.adventure.text.Component title);
+    }
+
     private final Map<UUID, UUID> activeSeatsByPlayer = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> activeSeatByFurniture = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> seatToFurniture = new ConcurrentHashMap<>();
+    private final Map<UUID, StorageHolder> openStorages = new ConcurrentHashMap<>();
+
+    private java.util.function.Function<UUID, Entity> entityLookup = Bukkit::getEntity;
+    private InventoryCreator inventoryCreator = Bukkit::createInventory;
+    private java.util.function.Function<ItemStack[], byte[]> itemSerializer = ItemStack::serializeItemsAsBytes;
+    private java.util.function.Function<byte[], ItemStack[]> itemDeserializer = ItemStack::deserializeItemsFromBytes;
 
     public FurnitureManager(
         Plugin plugin,
@@ -106,6 +117,26 @@ public final class FurnitureManager implements Listener {
         this.seatMarkerKey = new NamespacedKey(plugin, "furniture_seat");
         this.barriersKey = new NamespacedKey(plugin, "furniture_barriers");
         this.storageKey = new NamespacedKey(plugin, "furniture_storage");
+    }
+
+    public void setStorageSeams(
+        java.util.function.Function<UUID, Entity> entityLookup,
+        InventoryCreator inventoryCreator,
+        java.util.function.Function<ItemStack[], byte[]> itemSerializer,
+        java.util.function.Function<byte[], ItemStack[]> itemDeserializer
+    ) {
+        this.entityLookup = entityLookup == null ? Bukkit::getEntity : entityLookup;
+        this.inventoryCreator = inventoryCreator == null ? Bukkit::createInventory : inventoryCreator;
+        this.itemSerializer = itemSerializer == null ? ItemStack::serializeItemsAsBytes : itemSerializer;
+        this.itemDeserializer = itemDeserializer == null ? ItemStack::deserializeItemsFromBytes : itemDeserializer;
+    }
+
+    public NamespacedKey getStorageKey() {
+        return storageKey;
+    }
+
+    public NamespacedKey getFurnitureIdKey() {
+        return furnitureIdKey;
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -270,11 +301,26 @@ public final class FurnitureManager implements Listener {
         if (!(event.getInventory().getHolder() instanceof StorageHolder holder)) {
             return;
         }
-        Entity entity = Bukkit.getEntity(holder.hitboxUuid);
-        if (!(entity instanceof Interaction hitbox)) {
+        if (holder.removed) {
             return;
         }
-        saveStorageToPdc(hitbox, event.getInventory().getContents());
+        Entity entity = entityLookup.apply(holder.hitboxUuid);
+        if (entity instanceof Interaction hitbox) {
+            saveStorageToPdc(hitbox, holder.inventory.getContents());
+        }
+        UUID closingId = event.getPlayer() != null ? event.getPlayer().getUniqueId() : null;
+        boolean hasOtherViewer = false;
+        if (holder.inventory.getViewers() != null) {
+            for (org.bukkit.entity.HumanEntity viewer : holder.inventory.getViewers()) {
+                if (viewer != null && !viewer.getUniqueId().equals(closingId)) {
+                    hasOtherViewer = true;
+                    break;
+                }
+            }
+        }
+        if (!hasOtherViewer) {
+            openStorages.remove(holder.hitboxUuid, holder);
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -444,12 +490,35 @@ public final class FurnitureManager implements Listener {
         }
 
         Location loc = hitbox.getLocation();
-        // Drop stored items before deleting hitbox
-        String storageB64 = pdc.get(storageKey, PersistentDataType.STRING);
-        if (storageB64 != null && !storageB64.isBlank()) {
-            for (ItemStack stored : deserializeItems(storageB64)) {
-                if (stored != null && !stored.isEmpty()) {
-                    loc.getWorld().dropItemNaturally(loc, stored);
+        // Drop stored items ONCE (prefer live shared inventory when viewers are open)
+        StorageHolder activeHolder = openStorages.remove(hitboxId);
+        if (activeHolder != null) {
+            activeHolder.removed = true;
+            ItemStack[] liveContents = activeHolder.inventory.getContents();
+            activeHolder.inventory.clear();
+            pdc.remove(storageKey);
+            if (activeHolder.inventory.getViewers() != null) {
+                for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(activeHolder.inventory.getViewers())) {
+                    if (viewer != null) {
+                        viewer.closeInventory();
+                    }
+                }
+            }
+            if (liveContents != null) {
+                for (ItemStack stored : liveContents) {
+                    if (stored != null && !stored.isEmpty()) {
+                        loc.getWorld().dropItemNaturally(loc, stored);
+                    }
+                }
+            }
+        } else {
+            String storageB64 = pdc.get(storageKey, PersistentDataType.STRING);
+            pdc.remove(storageKey);
+            if (storageB64 != null && !storageB64.isBlank()) {
+                for (ItemStack stored : deserializeItems(storageB64)) {
+                    if (stored != null && !stored.isEmpty()) {
+                        loc.getWorld().dropItemNaturally(loc, stored);
+                    }
                 }
             }
         }
@@ -494,6 +563,27 @@ public final class FurnitureManager implements Listener {
             }
         }
         return true;
+    }
+
+    public void flushAndCloseAllStorages() {
+        List<StorageHolder> holders = new ArrayList<>(openStorages.values());
+        openStorages.clear();
+        for (StorageHolder holder : holders) {
+            if (holder.removed) {
+                continue;
+            }
+            Entity entity = entityLookup.apply(holder.hitboxUuid);
+            if (entity instanceof Interaction hitbox) {
+                saveStorageToPdc(hitbox, holder.inventory.getContents());
+            }
+            if (holder.inventory.getViewers() != null) {
+                for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
+                    if (viewer != null) {
+                        viewer.closeInventory();
+                    }
+                }
+            }
+        }
     }
 
     public void cleanupAllSeats() {
@@ -542,25 +632,32 @@ public final class FurnitureManager implements Listener {
 
     private void openFurnitureStorage(Player player, Interaction hitbox, FurnitureDefinition def) {
         int size = def.storageRows() * 9;
-        StorageHolder holder = new StorageHolder(hitbox.getUniqueId());
-        Inventory inv = Bukkit.createInventory(holder, size,
-            TextFormatter.format(def.id().path(), emojiSupplier.get()));
-        holder.inventory = inv;
-        String storedB64 = hitbox.getPersistentDataContainer().get(storageKey, PersistentDataType.STRING);
-        if (storedB64 != null && !storedB64.isBlank()) {
-            ItemStack[] items = deserializeItems(storedB64);
-            for (int i = 0; i < Math.min(size, items.length); i++) {
-                if (items[i] != null) {
-                    inv.setItem(i, items[i]);
+        UUID hitboxId = hitbox.getUniqueId();
+        StorageHolder holder = openStorages.compute(hitboxId, (id, existing) -> {
+            if (existing != null && !existing.removed && existing.inventory.getSize() == size) {
+                return existing;
+            }
+            StorageHolder created = new StorageHolder(id);
+            Inventory inv = inventoryCreator.create(created, size,
+                TextFormatter.format(def.id().path(), emojiSupplier.get()));
+            created.inventory = inv;
+            String storedB64 = hitbox.getPersistentDataContainer().get(storageKey, PersistentDataType.STRING);
+            if (storedB64 != null && !storedB64.isBlank()) {
+                ItemStack[] items = deserializeItems(storedB64);
+                for (int i = 0; i < Math.min(size, items.length); i++) {
+                    if (items[i] != null) {
+                        inv.setItem(i, items[i]);
+                    }
                 }
             }
-        }
-        player.openInventory(inv);
+            return created;
+        });
+        player.openInventory(holder.inventory);
     }
 
     private void saveStorageToPdc(Interaction hitbox, ItemStack[] contents) {
         try {
-            byte[] raw = ItemStack.serializeItemsAsBytes(contents);
+            byte[] raw = itemSerializer.apply(contents);
             hitbox.getPersistentDataContainer().set(
                 storageKey, PersistentDataType.STRING, Base64.getEncoder().encodeToString(raw)
             );
@@ -568,10 +665,10 @@ public final class FurnitureManager implements Listener {
         }
     }
 
-    private static ItemStack[] deserializeItems(String base64) {
+    private ItemStack[] deserializeItems(String base64) {
         try {
             byte[] raw = Base64.getDecoder().decode(base64);
-            return ItemStack.deserializeItemsFromBytes(raw);
+            return itemDeserializer.apply(raw);
         } catch (Throwable ignored) {
             return new ItemStack[0];
         }
@@ -653,6 +750,7 @@ public final class FurnitureManager implements Listener {
     private static final class StorageHolder implements InventoryHolder {
         final UUID hitboxUuid;
         Inventory inventory;
+        volatile boolean removed;
 
         StorageHolder(UUID hitboxUuid) {
             this.hitboxUuid = hitboxUuid;

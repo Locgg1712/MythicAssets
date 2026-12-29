@@ -21,7 +21,14 @@ import java.util.concurrent.Executors;
  */
 public final class HttpPackServer {
 
-    private final Map<String, byte[]> servedPacks = new ConcurrentHashMap<>();
+    public static final long DEFAULT_MAX_CACHE_BYTES = 128L * 1024L * 1024L;
+
+    private final Object cacheLock = new Object();
+    private final java.util.LinkedHashMap<String, byte[]> servedPacks = new java.util.LinkedHashMap<>(16, 0.75f, true);
+    private long cachedBytes = 0L;
+    private volatile long maxCacheBytes = DEFAULT_MAX_CACHE_BYTES;
+    private volatile String activePath;
+
     private final String bindHost;
     private final int configuredPort;
     private volatile RateLimiter rateLimiter;
@@ -33,9 +40,14 @@ public final class HttpPackServer {
     }
 
     public HttpPackServer(String bindHost, int configuredPort, RateLimiter rateLimiter) {
+        this(bindHost, configuredPort, rateLimiter, DEFAULT_MAX_CACHE_BYTES);
+    }
+
+    public HttpPackServer(String bindHost, int configuredPort, RateLimiter rateLimiter, long maxCacheBytes) {
         this.bindHost = (bindHost == null || bindHost.isBlank()) ? "0.0.0.0" : bindHost;
         this.configuredPort = configuredPort;
         this.rateLimiter = rateLimiter == null ? new RateLimiter(false, 0) : rateLimiter;
+        this.maxCacheBytes = Math.max(0L, maxCacheBytes);
     }
 
     public RateLimiter getRateLimiter() {
@@ -44,6 +56,33 @@ public final class HttpPackServer {
 
     public void setRateLimiter(RateLimiter rateLimiter) {
         this.rateLimiter = rateLimiter == null ? new RateLimiter(false, 0) : rateLimiter;
+    }
+
+    public void setMaxCacheBytes(long maxCacheBytes) {
+        synchronized (cacheLock) {
+            this.maxCacheBytes = Math.max(0L, maxCacheBytes);
+            evictIfNeededLocked();
+        }
+    }
+
+    public long getMaxCacheBytes() {
+        return maxCacheBytes;
+    }
+
+    public long getCachedBytes() {
+        synchronized (cacheLock) {
+            return cachedBytes;
+        }
+    }
+
+    public int getCachedPackCount() {
+        synchronized (cacheLock) {
+            return servedPacks.size();
+        }
+    }
+
+    public String getActivePath() {
+        return activePath;
     }
 
     public synchronized void start() throws IOException {
@@ -75,12 +114,49 @@ public final class HttpPackServer {
 
     public String registerPack(String buildId, String sha1, byte[] zipBytes) {
         String path = "/packs/" + buildId + "/" + sha1 + ".zip";
-        servedPacks.put(path, zipBytes);
+        synchronized (cacheLock) {
+            this.activePath = path;
+            byte[] prev = servedPacks.put(path, zipBytes);
+            if (prev != null) {
+                cachedBytes -= prev.length;
+            }
+            if (zipBytes != null) {
+                cachedBytes += zipBytes.length;
+            }
+            evictIfNeededLocked();
+        }
         return path;
     }
 
     public void removePack(String path) {
-        servedPacks.remove(path);
+        synchronized (cacheLock) {
+            byte[] removed = servedPacks.remove(path);
+            if (removed != null) {
+                cachedBytes -= removed.length;
+            }
+            if (path != null && path.equals(activePath)) {
+                activePath = null;
+            }
+        }
+    }
+
+    private void evictIfNeededLocked() {
+        long limit = this.maxCacheBytes;
+        if (cachedBytes <= limit) {
+            return;
+        }
+        java.util.Iterator<Map.Entry<String, byte[]>> it = servedPacks.entrySet().iterator();
+        while (cachedBytes > limit && it.hasNext()) {
+            Map.Entry<String, byte[]> entry = it.next();
+            if (entry.getKey().equals(activePath)) {
+                // Active build must never be evicted even if larger than maxCacheBytes
+                continue;
+            }
+            if (entry.getValue() != null) {
+                cachedBytes -= entry.getValue().length;
+            }
+            it.remove();
+        }
     }
 
     public boolean selfCheckReachable(String url, Duration timeout) {
@@ -118,7 +194,10 @@ public final class HttpPackServer {
         }
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
-        byte[] data = servedPacks.get(path);
+        byte[] data;
+        synchronized (cacheLock) {
+            data = servedPacks.get(path);
+        }
         if (data == null || (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method))) {
             exchange.sendResponseHeaders(data == null ? 404 : 405, -1);
             exchange.close();

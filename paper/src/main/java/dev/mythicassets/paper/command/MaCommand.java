@@ -540,6 +540,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + " | Proxy Managed: " + plugin.getDeliveryManager().isProxyManaged()
             + "\n  HTTP Server: " + (plugin.getHttpServer().isRunning() ? "RUNNING (port " + plugin.getHttpServer().getPort() + ")" : "OFF")
             + " | RateLimit Blocked: " + plugin.getHttpServer().getRateLimiter().blockedCount()
+            + " | Cache: " + plugin.getHttpServer().getCachedPackCount() + " pack(s), "
+            + String.format(Locale.ROOT, "%.2f", plugin.getHttpServer().getCachedBytes() / (1024.0 * 1024.0)) + "/"
+            + String.format(Locale.ROOT, "%.0f", plugin.getHttpServer().getMaxCacheBytes() / (1024.0 * 1024.0)) + " MB"
             + "\n  Pack URL: " + (plugin.getDeliveryManager().getActiveUrl() == null ? "none" : plugin.getDeliveryManager().getActiveUrl())
             + "\n  Pack-Locked Players: " + plugin.getDeliveryManager().getPackLockService().lockedCount()
             + "\n  Client Statuses: " + counts
@@ -554,27 +557,31 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length < 2 || !"itemsadder".equalsIgnoreCase(args[1])) {
-            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply]");
+            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite]");
             return true;
         }
-        Path iaRoot;
-        boolean apply;
-        if (args.length == 2) {
-            iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
-            apply = false;
-        } else if ("--apply".equalsIgnoreCase(args[2])) {
-            iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
-            apply = true;
-        } else {
-            iaRoot = Path.of(args[2]);
-            apply = args.length >= 4 && "--apply".equalsIgnoreCase(args[3]);
+        Path iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
+        boolean apply = false;
+        boolean overwrite = false;
+        for (int i = 2; i < args.length; i++) {
+            String token = args[i];
+            if ("--apply".equalsIgnoreCase(token)) {
+                apply = true;
+            } else if ("--overwrite".equalsIgnoreCase(token)) {
+                overwrite = true;
+            } else {
+                iaRoot = Path.of(token);
+            }
         }
+        Path resolvedIaRoot = iaRoot;
+        boolean doApply = apply;
+        boolean doOverwrite = overwrite;
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
-                ItemsAdderImporter.ImportReport report = apply
-                    ? ItemsAdderImporter.importAll(iaRoot, plugin.getPacksDir())
-                    : ItemsAdderImporter.preview(iaRoot);
+                ItemsAdderImporter.ImportReport report = doApply
+                    ? ItemsAdderImporter.apply(resolvedIaRoot, plugin.getPacksDir(), doOverwrite)
+                    : ItemsAdderImporter.preview(resolvedIaRoot, plugin.getPacksDir());
                 if (!plugin.isEpochActive(gen)) {
                     return;
                 }
@@ -647,11 +654,8 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && "import".equals(sub)) {
             return List.of("itemsadder");
         }
-        if (args.length == 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
-            return Arrays.asList("--apply");
-        }
-        if (args.length == 4 && "import".equals(sub)) {
-            return Arrays.asList("--apply");
+        if (args.length >= 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
+            return Arrays.asList("--apply", "--overwrite");
         }
         return List.of();
     }
