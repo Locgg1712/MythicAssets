@@ -32,6 +32,7 @@ import dev.mythicassets.paper.hud.ExtendedEmojiListener;
 import dev.mythicassets.paper.hud.HudManager;
 import dev.mythicassets.paper.item.ItemAutoUpdater;
 import dev.mythicassets.paper.item.PaperItemFactory;
+import dev.mythicassets.paper.migration.ItemsAdderRuntimeMigrator;
 import dev.mythicassets.paper.recipe.RecipeChoiceCompat;
 import dev.mythicassets.paper.recipe.RecipeManager;
 import dev.mythicassets.paper.world.CustomBlockManager;
@@ -80,6 +81,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private CustomBlockManager customBlockManager;
     private ExtendedLootListener extendedLootListener;
     private FurnitureManager furnitureManager;
+    private ItemsAdderRuntimeMigrator runtimeMigrator;
     private AssetBrowserGui browserGui;
     private HttpPackServer httpServer;
     private PackDeliveryManager deliveryManager;
@@ -120,6 +122,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.extendedLootListener = new ExtendedLootListener(this, itemFactory, customBlockManager, mythicMobsHook, this::getActiveSnapshot, this::getEmojiReplacer);
         applyBlockToolConfig();
         this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
+        this.runtimeMigrator = new ItemsAdderRuntimeMigrator(itemFactory, itemsAdderBridge, customBlockManager, furnitureManager, this::getEmojiReplacer);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
 
         boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
@@ -589,6 +592,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public FurnitureManager getFurnitureManager() {
         return furnitureManager;
+    }
+
+    public ItemsAdderRuntimeMigrator getRuntimeMigrator() {
+        return runtimeMigrator;
     }
 
     public AssetRegistrySnapshot getActiveSnapshot() {

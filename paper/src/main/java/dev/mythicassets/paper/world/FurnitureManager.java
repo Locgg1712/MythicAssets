@@ -248,6 +248,71 @@ public final class FurnitureManager implements Listener {
         }
     }
 
+    /**
+     * Programmatically spawns a configured custom furniture piece at {@code baseLoc}.
+     * Used by {@code ItemsAdderRuntimeMigrator} and API callers.
+     */
+    public boolean placeFurniture(Location baseLoc, AssetId furnitureId, float yaw) {
+        if (baseLoc == null || baseLoc.getWorld() == null || furnitureId == null) {
+            return false;
+        }
+        AssetRegistrySnapshot snapshot = snapshotSupplier.get();
+        if (snapshot == null) {
+            return false;
+        }
+        FurnitureDefinition def = snapshot.furniture().get(furnitureId.asString());
+        if (def == null) {
+            return false;
+        }
+        ItemStack displayItem = itemFactory.createItem(snapshot, emojiSupplier.get(), def.itemId(), 1).orElse(null);
+        if (displayItem == null) {
+            return false;
+        }
+        World world = baseLoc.getWorld();
+        Block targetBlock = baseLoc.getBlock();
+        Location spawnBase = targetBlock.getLocation().add(0.5, 0.0, 0.5);
+        spawnBase.setYaw(yaw);
+        spawnBase.setPitch(0f);
+
+        Location displayLoc = spawnBase.clone().add(0.0, 0.5 + def.offsetY(), 0.0);
+        ItemDisplay display = world.spawn(displayLoc, ItemDisplay.class, entity -> {
+            applyDisplayDefinition(entity, displayItem, def);
+            entity.setPersistent(true);
+        });
+
+        StringBuilder barrierCoords = new StringBuilder();
+        if (def.solid()) {
+            for (Block b : computeSolidFootprint(targetBlock, def)) {
+                b.setType(Material.BARRIER, false);
+                if (!barrierCoords.isEmpty()) {
+                    barrierCoords.append(';');
+                }
+                barrierCoords.append(b.getX()).append(',').append(b.getY()).append(',').append(b.getZ());
+            }
+        } else if (def.lightLevel() > 0) {
+            targetBlock.setType(Material.LIGHT, false);
+            if (targetBlock.getBlockData() instanceof Light lightData) {
+                lightData.setLevel(Math.clamp(def.lightLevel(), 0, 15));
+                targetBlock.setBlockData(lightData, false);
+            }
+        }
+
+        String barrierStr = barrierCoords.toString();
+        world.spawn(spawnBase, Interaction.class, hitbox -> {
+            hitbox.setInteractionWidth((float) def.hitboxWidth());
+            hitbox.setInteractionHeight((float) def.hitboxHeight());
+            hitbox.setResponsive(true);
+            hitbox.setPersistent(true);
+            PersistentDataContainer pdc = hitbox.getPersistentDataContainer();
+            pdc.set(furnitureIdKey, PersistentDataType.STRING, def.id().asString());
+            pdc.set(displayUuidKey, PersistentDataType.STRING, display.getUniqueId().toString());
+            if (!barrierStr.isEmpty()) {
+                pdc.set(barriersKey, PersistentDataType.STRING, barrierStr);
+            }
+        });
+        return true;
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
         if (BukkitFakeEventHook.isDispatchingFakeEvent()) {

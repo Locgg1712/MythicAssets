@@ -1,18 +1,22 @@
 package dev.mythicassets.paper.command;
 
 import dev.mythicassets.core.importer.ItemsAdderImporter;
+import dev.mythicassets.core.migration.MigrationReport;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.HudDefinition;
 import dev.mythicassets.core.model.ItemDefinition;
 import dev.mythicassets.core.model.ValidationResult;
+import dev.mythicassets.core.storage.BuildDiffCalculator;
 import dev.mythicassets.core.storage.BuildStore;
+import dev.mythicassets.core.validator.PackConflictScanner;
 import dev.mythicassets.core.zip.DeterministicPackBuilder;
 import dev.mythicassets.paper.MythicAssetsPlugin;
 import dev.mythicassets.paper.item.PaperItemFactory;
 import dev.mythicassets.paper.item.TextFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.SoundCategory;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -32,15 +36,15 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Full {@code /ma} command suite covering validation, async single-flight builds,
- * atomic apply/rollback, safe give, inspect, GUI browser, emojis, HUDs, sounds,
- * repair, status diagnostics, and ItemsAdder migration.
+ * Full {@code /ma} command suite covering validation, conflict scanning, async single-flight
+ * builds, build diffs, atomic apply/rollback (with preview), safe give, inspect, GUI browser,
+ * emojis, HUDs, sounds, repair, status diagnostics, and ItemsAdder static + runtime migration.
  */
 public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
-        "validate", "build", "apply", "rollback", "reload", "list", "give", "inspect",
-        "rename", "item", "furniture", "gui", "emoji", "hud", "playsound", "repair", "status", "import"
+        "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
+        "rename", "item", "furniture", "gui", "emoji", "hud", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
@@ -63,7 +67,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         String sub = args[0].toLowerCase(Locale.ROOT);
         return switch (sub) {
             case "validate" -> handleValidate(sender);
+            case "conflicts" -> handleConflicts(sender);
             case "build" -> handleBuild(sender);
+            case "diff" -> handleDiff(sender, args);
             case "apply" -> handleApply(sender, args);
             case "rollback" -> handleRollback(sender);
             case "reload" -> handleReload(sender);
@@ -80,6 +86,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "repair" -> handleRepair(sender, args);
             case "status" -> handleStatus(sender);
             case "import" -> handleImport(sender, args);
+            case "migrate" -> handleMigrate(sender, args);
             default -> {
                 sender.sendMessage("Lệnh con không hợp lệ: " + sub);
                 yield true;
@@ -105,6 +112,24 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("[MythicAssets] Phát hiện " + result.errors().size() + " lỗi:\n" + result.formatReport());
                 }
             });
+        });
+        return true;
+    }
+
+    private boolean handleConflicts(CommandSender sender) {
+        if (!checkPerm(sender, "mythicassets.validate")) {
+            return true;
+        }
+        sender.sendMessage("[MythicAssets] Đang quét xung đột pack...");
+        long gen = plugin.getLifecycleEpoch();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            ValidationResult result = plugin.createBuilder().validate(plugin.getPacksDir(), plugin.getImportsDir());
+            if (!plugin.isEpochActive(gen)) {
+                return;
+            }
+            PackConflictScanner.ConflictReport report = PackConflictScanner.categorize(result);
+            String summary = report.formatSummary();
+            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(summary));
         });
         return true;
     }
@@ -159,17 +184,68 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleDiff(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Cú pháp: /ma diff <buildB> hoặc /ma diff <buildA> <buildB>");
+            return true;
+        }
+        BuildStore store = plugin.getBuildStore();
+        try {
+            BuildStore.StoredBuild from;
+            BuildStore.StoredBuild to;
+            if (args.length >= 3) {
+                from = store.loadBuild(args[1]).orElseThrow(() ->
+                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[1]));
+                to = store.loadBuild(args[2]).orElseThrow(() ->
+                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[2]));
+            } else {
+                String activeId = plugin.activeBuildId().orElse(null);
+                from = activeId == null ? null : store.loadBuild(activeId).orElse(null);
+                to = store.loadBuild(args[1]).orElseThrow(() ->
+                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + args[1]));
+            }
+            BuildDiffCalculator.BuildDiff diff = BuildDiffCalculator.diff(from, to);
+            sender.sendMessage(diff.formatSummary());
+        } catch (Exception ex) {
+            sender.sendMessage("[MythicAssets] Không thể tính diff: " + ex.getMessage());
+        }
+        return true;
+    }
+
     private boolean handleApply(CommandSender sender, String[] args) {
         if (!checkPerm(sender, "mythicassets.admin")) {
             return true;
         }
         if (args.length < 2) {
-            sender.sendMessage("Cú pháp: /ma apply <buildId>");
+            sender.sendMessage("Cú pháp: /ma apply <buildId> [--preview]");
             return true;
         }
         String buildId = args[1];
+        boolean preview = false;
+        for (int i = 2; i < args.length; i++) {
+            if ("--preview".equalsIgnoreCase(args[i])) {
+                preview = true;
+            }
+        }
+        BuildStore store = plugin.getBuildStore();
+        if (preview) {
+            try {
+                String activeId = plugin.activeBuildId().orElse(null);
+                BuildStore.StoredBuild active = activeId == null ? null : store.loadBuild(activeId).orElse(null);
+                BuildStore.StoredBuild candidate = store.loadBuild(buildId).orElseThrow(() ->
+                    new IllegalArgumentException("Không tìm thấy hoặc build bị hỏng: " + buildId));
+                BuildDiffCalculator.BuildDiff diff = BuildDiffCalculator.diff(active, candidate);
+                sender.sendMessage("[MythicAssets] Preview (chưa kích hoạt):\n" + diff.formatSummary());
+            } catch (Exception ex) {
+                sender.sendMessage("[MythicAssets] Không thể preview build: " + ex.getMessage());
+            }
+            return true;
+        }
         try {
-            BuildStore.StoredBuild applied = plugin.getBuildStore().apply(buildId);
+            BuildStore.StoredBuild applied = store.apply(buildId);
             plugin.activateBuildOnMainThread(applied);
             sender.sendMessage("[MythicAssets] Đã kích hoạt build " + applied.buildId()
                 + " (items=" + applied.snapshot().items().size()
@@ -601,6 +677,74 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleMigrate(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        if (args.length < 3 || !"itemsadder".equalsIgnoreCase(args[1])) {
+            sender.sendMessage("Cú pháp: /ma migrate itemsadder <inventory|world|all> [target] [--apply]");
+            return true;
+        }
+        String scope = args[2].toLowerCase(Locale.ROOT);
+        boolean apply = false;
+        String targetArg = null;
+        for (int i = 3; i < args.length; i++) {
+            String token = args[i];
+            if ("--apply".equalsIgnoreCase(token)) {
+                apply = true;
+            } else if (targetArg == null) {
+                targetArg = token;
+            }
+        }
+        boolean dryRun = !apply;
+        AssetRegistrySnapshot snapshot = plugin.getActiveSnapshot();
+        var migrator = plugin.getRuntimeMigrator();
+        if (migrator == null) {
+            sender.sendMessage("[MythicAssets] Runtime migrator chưa sẵn sàng.");
+            return true;
+        }
+        MigrationReport report;
+        switch (scope) {
+            case "inventory" -> {
+                if (targetArg != null) {
+                    Player target = Bukkit.getPlayerExact(targetArg);
+                    if (target == null) {
+                        sender.sendMessage("[MythicAssets] Không tìm thấy người chơi online: " + targetArg);
+                        return true;
+                    }
+                    MigrationReport.Builder rb = MigrationReport.builder(dryRun);
+                    if (!plugin.getItemsAdderBridge().isAvailable()) {
+                        rb.addNote("ItemsAdder không khả dụng — không thể quét inventory runtime.");
+                    } else {
+                        migrator.migrateInventory(
+                            target.getInventory(), snapshot,
+                            new dev.mythicassets.core.migration.ItemsAdderIdMapper(snapshot, Map.of()),
+                            dryRun, rb
+                        );
+                    }
+                    report = rb.build();
+                } else {
+                    report = migrator.migrateOnlinePlayers(snapshot, Map.of(), dryRun);
+                }
+            }
+            case "world" -> {
+                World world = targetArg != null
+                    ? Bukkit.getWorld(targetArg)
+                    : (sender instanceof Player p ? p.getWorld() : (Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0)));
+                report = migrator.migrateWorldLoadedChunks(world, snapshot, Map.of(), dryRun);
+            }
+            case "all" -> report = migrator.migrateAll(snapshot, Map.of(), dryRun);
+            default -> {
+                sender.sendMessage("Cú pháp: /ma migrate itemsadder <inventory|world|all> [target] [--apply]");
+                return true;
+            }
+        }
+        String summary = report.formatSummary();
+        plugin.getLogger().info("[MythicAssets] " + summary.replace('\n', ' '));
+        sender.sendMessage(summary);
+        return true;
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
@@ -610,6 +754,13 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         String sub = args[0].toLowerCase(Locale.ROOT);
         if (args.length == 2 && "apply".equals(sub)) {
             return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(args[1])).toList();
+        }
+        if (args.length == 3 && "apply".equals(sub)) {
+            return List.of("--preview").stream().filter(s -> s.startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
+        }
+        if ((args.length == 2 || args.length == 3) && "diff".equals(sub)) {
+            String prefix = args[args.length - 1];
+            return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 2 && "list".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
@@ -656,6 +807,24 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length >= 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
             return Arrays.asList("--apply", "--overwrite");
+        }
+        if (args.length == 2 && "migrate".equals(sub)) {
+            return List.of("itemsadder");
+        }
+        if (args.length == 3 && "migrate".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            return List.of("inventory", "world", "all").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length >= 4 && "migrate".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
+            List<String> suggestions = new ArrayList<>();
+            if (args.length == 4 && "inventory".equalsIgnoreCase(args[2])) {
+                Bukkit.getOnlinePlayers().forEach(p -> suggestions.add(p.getName()));
+            } else if (args.length == 4 && "world".equalsIgnoreCase(args[2])) {
+                Bukkit.getWorlds().forEach(w -> suggestions.add(w.getName()));
+            }
+            suggestions.add("--apply");
+            String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);
+            return suggestions.stream().filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
         }
         return List.of();
     }

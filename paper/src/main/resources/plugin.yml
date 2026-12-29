@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|build|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|playsound|repair|status|import>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|emoji|hud|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
@@ -28,10 +28,10 @@ permissions:
     description: Allows accessing the base /ma command (subcommands check their own permissions)
     default: true
   mythicassets.admin:
-    description: Allows administrative MythicAssets operations (apply, rollback, repair, status, import)
+    description: Allows administrative MythicAssets operations (diff, apply, rollback, repair, status, import, migrate)
     default: op
   mythicassets.validate:
-    description: Allows running /ma validate
+    description: Allows running /ma validate and /ma conflicts
     default: op
   mythicassets.build:
     description: Allows running /ma build
