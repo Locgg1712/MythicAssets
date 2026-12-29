@@ -93,6 +93,7 @@ public final class UpgradeReadinessAnalyzer {
             summarizeSection(diff, "bosses", "boss", ready, needsPreview, true);
             summarizeSection(diff, "pets", "pet", ready, needsPreview, true);
             summarizeSection(diff, "mounts", "mount", ready, needsPreview, true);
+            summarizeSection(diff, "models", "model", ready, needsPreview, true);
 
             blocking.addAll(diff.breakingWarnings());
         }
@@ -101,6 +102,15 @@ public final class UpgradeReadinessAnalyzer {
             for (BossDefinition boss : newSnap.bosses().values()) {
                 if (boss.attacks().isEmpty() && boss.fallbackMobType() != null) {
                     blocking.add("Boss '" + boss.id() + "' thiếu đòn đánh có telegraph khi dùng fallback mob.");
+                }
+            }
+            for (dev.mythicassets.core.model.BbModelDefinition model : newSnap.models().values()) {
+                if (!model.unsupportedWarnings().isEmpty()) {
+                    needsPreview.add("Model '" + model.id() + "' có " + model.unsupportedWarnings().size()
+                        + " thành phần chưa hỗ trợ cần kiểm tra: " + model.unsupportedWarnings().get(0));
+                }
+                if (!model.animationNames().isEmpty() && !model.hasAnimation(model.defaultAnimation())) {
+                    blocking.add("Model '" + model.id() + "' thiếu hoạt ảnh mặc định '" + model.defaultAnimation() + "'.");
                 }
             }
         }

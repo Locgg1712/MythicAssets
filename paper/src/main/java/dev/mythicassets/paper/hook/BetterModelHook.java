@@ -36,6 +36,7 @@ public final class BetterModelHook {
     }
 
     private final Backend backend;
+    private volatile Backend fallbackBackend;
 
     public BetterModelHook() {
         this(new ReflectionBackend(() -> {
@@ -55,57 +56,87 @@ public final class BetterModelHook {
         this.backend = backend == null ? new ReflectionBackend(() -> false) : backend;
     }
 
+    public void setFallbackBackend(Backend fallbackBackend) {
+        this.fallbackBackend = fallbackBackend;
+    }
+
     public boolean isAvailable() {
         return backend.isAvailable();
     }
 
+    public boolean hasAnyBackendAvailable() {
+        return backend.isAvailable() || (fallbackBackend != null && fallbackBackend.isAvailable());
+    }
+
     public boolean hasModel(String modelId) {
-        if (modelId == null || modelId.isBlank() || !isAvailable()) {
+        if (modelId == null || modelId.isBlank()) {
             return false;
         }
-        return backend.hasModel(modelId.trim());
+        String trimmed = modelId.trim();
+        if (backend.isAvailable() && backend.hasModel(trimmed)) {
+            return true;
+        }
+        return fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.hasModel(trimmed);
     }
 
     public boolean attachModel(Entity entity, String modelId) {
-        if (entity == null || modelId == null || modelId.isBlank() || !isAvailable()) {
+        if (entity == null || modelId == null || modelId.isBlank()) {
             return false;
         }
-        return backend.attachModel(entity, modelId.trim());
+        String trimmed = modelId.trim();
+        if (backend.isAvailable() && backend.attachModel(entity, trimmed)) {
+            return true;
+        }
+        return fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.attachModel(entity, trimmed);
     }
 
     public boolean detachModel(Entity entity) {
-        if (entity == null || !isAvailable()) {
+        if (entity == null) {
             return false;
         }
-        return backend.detachModel(entity);
+        boolean detached = backend.isAvailable() && backend.detachModel(entity);
+        boolean fbDetached = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.detachModel(entity);
+        return detached || fbDetached;
     }
 
     public boolean playEntityAnimation(Entity entity, String animation) {
-        if (entity == null || animation == null || animation.isBlank() || !isAvailable()) {
+        if (entity == null || animation == null || animation.isBlank()) {
             return false;
         }
-        return backend.playEntityAnimation(entity, animation.trim());
+        String trimmed = animation.trim();
+        if (backend.isAvailable() && backend.playEntityAnimation(entity, trimmed)) {
+            return true;
+        }
+        return fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.playEntityAnimation(entity, trimmed);
     }
 
     public boolean stopEntityAnimation(Entity entity) {
-        if (entity == null || !isAvailable()) {
+        if (entity == null) {
             return false;
         }
-        return backend.stopEntityAnimation(entity);
+        boolean stopped = backend.isAvailable() && backend.stopEntityAnimation(entity);
+        boolean fbStopped = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.stopEntityAnimation(entity);
+        return stopped || fbStopped;
     }
 
     public boolean playPlayerEmote(Player player, String animation, boolean loop) {
-        if (player == null || animation == null || animation.isBlank() || !isAvailable()) {
+        if (player == null || animation == null || animation.isBlank()) {
             return false;
         }
-        return backend.playPlayerEmote(player, animation.trim(), loop);
+        String trimmed = animation.trim();
+        if (backend.isAvailable() && backend.playPlayerEmote(player, trimmed, loop)) {
+            return true;
+        }
+        return fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.playPlayerEmote(player, trimmed, loop);
     }
 
     public boolean stopPlayerEmote(Player player) {
-        if (player == null || !isAvailable()) {
+        if (player == null) {
             return false;
         }
-        return backend.stopPlayerEmote(player);
+        boolean stopped = backend.isAvailable() && backend.stopPlayerEmote(player);
+        boolean fbStopped = fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.stopPlayerEmote(player);
+        return stopped || fbStopped;
     }
 
     private static final class ReflectionBackend implements Backend {

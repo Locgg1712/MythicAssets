@@ -61,7 +61,10 @@ public final class PackLoader {
         "schema", "namespace", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
         "loots", "overlays", "effects", "bosses", "emotes", "cosmetics",
-        "pets", "mounts"
+        "pets", "mounts", "models"
+    );
+    private static final Set<String> MODEL_KEYS = Set.of(
+        "file", "source", "renderer", "scale", "anchors", "default_animation"
     );
     private static final Set<String> PET_KEYS = Set.of(
         "display_name", "name", "better_model", "fallback_entity_type", "variants",
@@ -194,6 +197,7 @@ public final class PackLoader {
         Map<String, String> seenCosmeticIds = new LinkedHashMap<>();
         Map<String, String> seenPetIds = new LinkedHashMap<>();
         Map<String, String> seenMountIds = new LinkedHashMap<>();
+        Map<String, String> seenModelIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -205,7 +209,7 @@ public final class PackLoader {
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
                 seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds,
-                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds
+                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds, seenModelIds
             );
             if (def != null) {
                 packs.add(def);
@@ -233,7 +237,8 @@ public final class PackLoader {
         Map<String, String> seenEmoteIds,
         Map<String, String> seenCosmeticIds,
         Map<String, String> seenPetIds,
-        Map<String, String> seenMountIds
+        Map<String, String> seenMountIds,
+        Map<String, String> seenModelIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -298,10 +303,12 @@ public final class PackLoader {
         Map<AssetId, CosmeticDefinition> cosmetics = parseCosmetics(namespace, source, root.get("cosmetics"), issues, seenCosmeticIds);
         Map<AssetId, PetDefinition> pets = parsePets(namespace, source, root.get("pets"), issues, seenPetIds);
         Map<AssetId, MountDefinition> mounts = parseMounts(namespace, source, root.get("mounts"), issues, seenMountIds);
+        Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> models =
+            parseModels(packDir, namespace, source, root.get("models"), issues, seenModelIds);
 
         return new PackDefinition(
             schema, namespace, packDir, items, fonts, huds, sounds, equipment,
-            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts
+            blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models
         );
     }
 
@@ -1704,6 +1711,94 @@ public final class PackLoader {
                 asStringList(entry.get("disabled_worlds")),
                 asBoolean(entry.get("allow_in_arena"), false),
                 source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> parseModels(
+        Path packDir, String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, dev.mythicassets.core.model.BbModelDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, "models", "Mục models phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "models." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field, "Model phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, MODEL_KEYS, source, field, issues);
+            String filePath = asString(entry.get("file"));
+            if (filePath == null || filePath.isBlank()) {
+                filePath = asString(entry.get("source"));
+            }
+            if (filePath == null || filePath.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".file", "Model thiếu đường dẫn file .bbmodel."));
+                continue;
+            }
+            Path resolved = resolveSafe(packDir, filePath.trim());
+            if (resolved == null || !Files.isRegularFile(resolved)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".file", "Không tìm thấy file .bbmodel: " + filePath));
+                continue;
+            }
+            dev.mythicassets.core.model.BbModelDefinition.RendererMode renderer;
+            try {
+                renderer = dev.mythicassets.core.model.BbModelDefinition.RendererMode.parse(asString(entry.get("renderer")));
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".renderer",
+                    "Renderer không hợp lệ (hỗ trợ AUTO|BETTERMODEL|STANDALONE): " + entry.get("renderer")));
+                continue;
+            }
+            double scale = asDouble(entry.get("scale"), 1.0);
+            if (!Double.isFinite(scale) || scale <= 0.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field + ".scale", "Scale của model phải > 0."));
+                continue;
+            }
+            Map<String, String> anchors = new LinkedHashMap<>();
+            if (entry.get("anchors") instanceof Map<?, ?> anchorMap) {
+                for (Map.Entry<?, ?> ae : anchorMap.entrySet()) {
+                    if (ae.getKey() != null && ae.getValue() != null) {
+                        anchors.put(String.valueOf(ae.getKey()).trim(), String.valueOf(ae.getValue()).trim());
+                    }
+                }
+            }
+            String defaultAnim = asString(entry.get("default_animation"));
+            String bbJson;
+            try {
+                bbJson = Files.readString(resolved, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IOException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_IO_ERROR, source, field + ".file", "Không thể đọc file .bbmodel: " + ex.getMessage()));
+                continue;
+            }
+            dev.mythicassets.core.bbmodel.BbModelParser.ParseResult parsed =
+                dev.mythicassets.core.bbmodel.BbModelParser.parse(bbJson, packDir, filePath.trim());
+            if (!parsed.isOk()) {
+                for (String err : parsed.errors()) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_BBMODEL_INVALID, source, field, err));
+                }
+                continue;
+            }
+            dev.mythicassets.core.bbmodel.BbModelDocument doc = parsed.document();
+            for (String warn : doc.unsupportedFeatures()) {
+                issues.add(ValidationIssue.warning(ErrorCodes.E_BBMODEL_INVALID, source, field, warn));
+            }
+            List<String> animNames = new ArrayList<>(doc.animations().keySet());
+            out.put(id, new dev.mythicassets.core.model.BbModelDefinition(
+                id, filePath.trim(), renderer, scale, anchors, defaultAnim,
+                doc.allBoneNames(), animNames, doc.unsupportedFeatures(), source
             ));
         }
         return out;

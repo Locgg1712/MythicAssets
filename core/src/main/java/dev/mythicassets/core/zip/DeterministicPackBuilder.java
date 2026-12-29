@@ -145,6 +145,7 @@ public final class DeterministicPackBuilder {
         Map<String, CosmeticDefinition> allCosmetics = new TreeMap<>();
         Map<String, PetDefinition> allPets = new TreeMap<>();
         Map<String, MountDefinition> allMounts = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.BbModelDefinition> allModels = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
@@ -334,6 +335,43 @@ public final class DeterministicPackBuilder {
             for (MountDefinition mount : pack.mounts().values()) {
                 allMounts.put(mount.id().asString(), mount);
             }
+            for (dev.mythicassets.core.model.BbModelDefinition model : pack.models().values()) {
+                allModels.put(model.id().asString(), model);
+                Path bbPath = PackLoader.resolveSafe(packDir, model.sourcePath());
+                if (bbPath == null || !Files.isRegularFile(bbPath)) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_BBMODEL_INVALID, model.sourceFile(),
+                        "models." + model.id().path() + ".file",
+                        "Không tìm thấy file .bbmodel: " + model.sourcePath()
+                    ));
+                    continue;
+                }
+                try {
+                    String bbJson = Files.readString(bbPath, StandardCharsets.UTF_8);
+                    dev.mythicassets.core.bbmodel.BbModelParser.ParseResult parsed =
+                        dev.mythicassets.core.bbmodel.BbModelParser.parse(bbJson, packDir, model.sourcePath());
+                    if (!parsed.isOk()) {
+                        for (String err : parsed.errors()) {
+                            issues.add(ValidationIssue.error(
+                                ErrorCodes.E_BBMODEL_INVALID, model.sourceFile(),
+                                "models." + model.id().path(), err
+                            ));
+                        }
+                        continue;
+                    }
+                    dev.mythicassets.core.bbmodel.BbModelCompiler.CompileOutput compiled =
+                        dev.mythicassets.core.bbmodel.BbModelCompiler.compile(model.id(), parsed.document(), model.scale());
+                    for (Map.Entry<String, byte[]> ce : compiled.files().entrySet()) {
+                        putEntry(files, fileSources, lowerCasePaths, ce.getKey(), ce.getValue(),
+                            packLabel + ":" + model.sourcePath(), issues);
+                    }
+                } catch (IOException ex) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_IO_ERROR, model.sourceFile(),
+                        "models." + model.id().path(), "Không thể đọc .bbmodel: " + ex.getMessage()
+                    ));
+                }
+            }
             for (PackOverlaySpec ov : pack.overlays()) {
                 allOverlays.add(ov);
                 Path ovDir = PackLoader.resolveSafe(packDir, "overlays/" + ov.directory());
@@ -498,7 +536,8 @@ public final class DeterministicPackBuilder {
             allEmotes,
             allCosmetics,
             allPets,
-            allMounts
+            allMounts,
+            allModels
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }

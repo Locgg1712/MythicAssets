@@ -157,7 +157,7 @@ public final class MountManager implements Listener {
         dismount(rider, null);
 
         boolean bmReady = def.betterModelId() != null && betterModelHook != null
-            && betterModelHook.isAvailable() && betterModelHook.hasModel(def.betterModelId());
+            && betterModelHook.hasAnyBackendAvailable() && betterModelHook.hasModel(def.betterModelId());
         if (!bmReady && def.fallbackEntityType() == null) {
             return new ActionResult(false, "Thiếu model '" + def.betterModelId() + "' trong BetterModel (chưa có entity thay thế).");
         }

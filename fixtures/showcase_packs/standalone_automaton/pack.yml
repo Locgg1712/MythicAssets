@@ -1,0 +1,70 @@
+schema: 1
+namespace: standalone_automaton
+
+items:
+  automaton_core:
+    material: NETHER_STAR
+    name: "<aqua>Lõi Người Máy Độc Lập"
+    lore:
+      - "<gray>Dùng để thử nghiệm engine Blockbench độc lập."
+    texture: item/automaton_core
+    glow: true
+    category: standalone
+
+models:
+  guardian_golem:
+    file: models/bb/guardian_golem.bbmodel
+    renderer: STANDALONE
+    scale: 1.0
+    default_animation: idle
+    anchors:
+      hand: arm_right
+      eyes: head
+
+effects:
+  automaton_pulse:
+    type: RING
+    particle: DUST
+    color: "#38BDF8"
+    radius: 2.0
+    duration_ticks: 16
+    points: 18
+    audience: ALL
+    view_distance: 32.0
+    reduced:
+      particle_multiplier: 0.4
+      max_points: 8
+      disable_flash: true
+
+bosses:
+  guardian_golem_boss:
+    display_name: "<aqua>Người Máy Hộ Vệ"
+    better_model: standalone_automaton:guardian_golem
+    fallback_mob_type: IRON_GOLEM
+    require_better_model: false
+    require_mythic_mobs: false
+    attacks:
+      - id: slam
+        shape: CIRCLE
+        radius: 3.0
+        telegraph_ticks: 20
+        damage: 6.0
+        telegraph_effect: standalone_automaton:automaton_pulse
+        strike_effect: standalone_automaton:automaton_pulse
+        animation: attack
+
+pets:
+  mini_golem:
+    display_name: "<aqua>Người Máy Nhỏ"
+    better_model: standalone_automaton:guardian_golem
+    fallback_entity_type: ALLAY
+    variants:
+      - cobalt
+      - bronze
+    shoulder_perch: false
+    follow_distance: 3.0
+    teleport_distance: 16.0
+    summon_effect: standalone_automaton:automaton_pulse
+    unlock_hint: "Thử nghiệm gói standalone_automaton"
+    disabled_worlds: []
+    hide_in_arena: true

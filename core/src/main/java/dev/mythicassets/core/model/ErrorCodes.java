@@ -30,6 +30,7 @@ public final class ErrorCodes {
     public static final String E_COSMETIC_INVALID = "E_COSMETIC_INVALID";
     public static final String E_PET_INVALID = "E_PET_INVALID";
     public static final String E_MOUNT_INVALID = "E_MOUNT_INVALID";
+    public static final String E_BBMODEL_INVALID = "E_BBMODEL_INVALID";
     public static final String E_SCHEMA_INVALID = "E_SCHEMA_INVALID";
     public static final String E_SOURCE_CHANGED = "E_SOURCE_CHANGED";
     public static final String E_IO_ERROR = "E_IO_ERROR";

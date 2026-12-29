@@ -203,7 +203,7 @@ public final class BossEncounterManager implements Listener {
         boolean mmRequired = boss.requireMythicMobs() && boss.mythicMobId() != null;
         boolean bmRequired = boss.requireBetterModel() && boss.betterModelId() != null;
         boolean mmOk = !mmRequired || (mythicMobsHook.isAvailable() && mythicMobsHook.hasMobType(boss.mythicMobId()));
-        boolean bmOk = !bmRequired || (betterModelHook.isAvailable() && betterModelHook.hasModel(boss.betterModelId()));
+        boolean bmOk = !bmRequired || (betterModelHook.hasAnyBackendAvailable() && betterModelHook.hasModel(boss.betterModelId()));
 
         if (mmOk && bmOk) {
             return new ReadinessResult(ReadinessStatus.READY, "Đầy đủ BetterModel và MythicMobs.");
@@ -216,7 +216,7 @@ public final class BossEncounterManager implements Listener {
                 : "plugin MythicMobs");
         }
         if (!bmOk) {
-            missing.add(betterModelHook.isAvailable()
+            missing.add(betterModelHook.hasAnyBackendAvailable()
                 ? "BetterModel model '" + boss.betterModelId() + "'"
                 : "plugin BetterModel");
         }
