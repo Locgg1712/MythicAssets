@@ -56,7 +56,10 @@ class PluginMetadataTest {
                 "mythicassets.emoji.sign",
                 "mythicassets.emoji.anvil",
                 "mythicassets.emoji.book",
-                "mythicassets.hud"
+                "mythicassets.hud",
+                "mythicassets.model",
+                "mythicassets.stats",
+                "mythicassets.perf"
             )) {
                 Map<String, Object> node = assertInstanceOf(Map.class, permissions.get(perm));
                 assertEquals("op", node.get("default"), "Permission must default to op: " + perm);
