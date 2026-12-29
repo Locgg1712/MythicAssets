@@ -32,7 +32,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      - name: Run contracts, full checks, coverage and mutation testing
+        if: matrix.paper_api == '26.3.build.278-stable'
+        run: |
+          ./gradlew clean quickCheck check jacocoTestReport mutationTest -PpaperApiVersion=${{ matrix.paper_api }} --no-daemon
+          python3 tools/refactor_guard.py report | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
       - name: Build, test, and verify plugin JAR (${{ matrix.paper_api }})
+        if: matrix.paper_api != '26.3.build.278-stable'
         run: ./gradlew clean check -PpaperApiVersion=${{ matrix.paper_api }} --no-daemon
 
       - name: Upload test reports even on failure
@@ -42,6 +50,8 @@ jobs:
           name: test-reports-${{ matrix.paper_api }}
           path: |
             */build/reports/tests/
+            */build/reports/jacoco/
+            */build/reports/pit/
             */build/test-results/**/TEST-*.xml
           retention-days: 14
 
