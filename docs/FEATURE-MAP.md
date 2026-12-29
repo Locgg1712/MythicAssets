@@ -101,3 +101,7 @@
 | BetterModel & MythicMobs soft hooks | BetterModel API, MythicBukkit | `paper/hook/BetterModelHook` + `paper/hook/MythicMobsHook` | ✅ v0.8.0 (reflection-only) |
 | Emote & Cosmetics Wardrobe (giữ trang bị thật, tạm ẩn đấu trường) | IA Emotes/Cosmetics | `core/wardrobe/PlayerWardrobeStore` + `paper/wardrobe/WardrobeManager` | ✅ v0.9.0 (headless-verified) |
 | Public API & Sample Addon | `ServicesManager` | `paper/api/MythicAssetsApi` + `examples/sample-addon/` | ✅ v0.9.0 |
+| Wardrobe Loadouts & ID Remapping | `docs/KE-HOACH-CAI-TIEN.md` §10 | `PlayerWardrobeStore` + `WardrobeManager` (`/ma wardrobe loadout\|remap`) | ✅ v0.10.0 (headless-verified) |
+| Custom Pets (`Void Raven`) | `docs/KE-HOACH-CAI-TIEN.md` §11 | `PetCollectionStore` + `PetManager` (`/ma pet`) | ✅ v0.10.0 (headless-verified) |
+| Custom Mounts (`Duskfang`, safe dismount) | `docs/KE-HOACH-CAI-TIEN.md` §12 | `MountOwnershipStore` + `SafeDismountPlanner` + `MountManager` (`/ma mount`) | ✅ v0.10.0 (headless-verified) |
+| Author Tools & Upgrade Review | `docs/KE-HOACH-CAI-TIEN.md` §14 | `PackScaffolder` + `UpgradeReadinessAnalyzer` (`/ma author`) | ✅ v0.10.0 |

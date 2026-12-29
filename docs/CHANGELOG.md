@@ -5,6 +5,16 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-29 — v0.10.0 (Wardrobe Loadouts/Remap, Pets, Mounts, Author Tools & Runbook)
+
+- [feat] (wardrobe): thêm `WardrobeLoadout` (`saveLoadout`, `applyLoadout`, `deleteLoadout`, `getLoadout`) và `remapCosmeticId`/`remapEmoteId` trong `PlayerWardrobeStore` & `WardrobeManager`, lệnh `/ma wardrobe loadout <save|apply|delete>` và `/ma wardrobe remap <emote|cosmetic> <oldId> <newId>`
+- [feat] (pets): thêm `PetDefinition`, `ErrorCodes.E_PET_INVALID`, `PetCollectionStore` (`data/pets.json`, giữ quyền/tên/biến thể khi đổi pack), `PetManager` (1 pet/chủ, không cản lối, ẩn khi chủ tàng hình, chế độ `FOLLOW`/`WAIT`/`SHOULDER`, tự thu hồi khi vào vùng cấm/đấu trường, không sót entity khi quit/shutdown), mẫu `pets.void_raven` trên `shadowmancer_full`, lệnh `/ma pet`
+- [feat] (mounts): thêm `MountDefinition`, `ErrorCodes.E_MOUNT_INVALID`, `MountOwnershipStore` (`data/mounts.json`), `SafeDismountPlanner` (kiểm tra khoảng trống, tìm điểm xuống an toàn tránh dung nham/vực/tường đặc, kiểm tra trần độ cao), `MountManager` (tự xuống an toàn khi vào vùng cấm/vượt trần, dọn sạch ghế khi thoát/chết/shutdown), mẫu `mounts.duskfang`, lệnh `/ma mount`
+- [feat] (author): thêm `PackScaffolder` (`EFFECT`/`BOSS`/`WARDROBE`/`COMPANION` build được ngay với `DeterministicPackBuilder`), `UpgradeReadinessAnalyzer` (4 nhóm *Có thể áp dụng*, *Cần xem thử*, *Đang chặn phát hành*, *Chưa xác nhận*), lệnh `/ma author <scaffold|review>`
+- [feat] (api,diff): mở rộng `MythicAssetsApi` bằng các `default` method `listPetIds`, `listMountIds`, `hasUnlockedPet`, `hasUnlockedMount`; cập nhật `SampleAddonPlugin`, `PackLoader`, `DeterministicPackBuilder`, `BuildDiffCalculator` và `AssetRegistrySnapshot` cho `pets`/`mounts`
+- [docs] (ops): thêm [runbook nâng cấp & phục hồi](runbook-upgrade-recovery.md) tách biệt khôi phục resource pack (`/ma rollback`) và phục hồi dữ liệu world/`data/*.json`
+- [test] (core,paper): thêm `CompanionsAndAuthorToolsCoreTest` và `CompanionsAndAuthorPaperTest`; mở rộng `ShadowmancerFullFixtureTest`
+
 ## 2026-12-29 — v0.9.0 (Shadowmancer Boss 0.8.0, Emotes/Wardrobe, Expanded API & Sample Addon 0.9.0)
 
 ### 0.8.0 — Boss & nghi lễ Shadowmancer

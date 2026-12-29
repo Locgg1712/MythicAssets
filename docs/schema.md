@@ -31,6 +31,8 @@ Supported top-level sections:
   - `rewards`: `{ items: [{ item, amount }], unlock_emotes, unlock_cosmetics, once_per_encounter, once_per_player_forever, participation_radius, min_damage }`.
 - `emotes` — Player emote definitions (`display_name`, `better_model_animation`, `duration_ticks`, `loop`, `cooldown_ms`, `preview_effect`, `sound`, `unlock_hint`, `disabled_worlds`, `allow_in_combat`). Preview effects are validated against `effects:` (`E_EMOTE_INVALID`).
 - `cosmetics` — Wardrobe cosmetic definitions (`display_name`, `slot: HEAD|BACK|WEAPON_SKIN|AURA`, `item`, `unlock_hint`, `hide_in_arena`, `disabled_worlds`, `transferable`). Item references are validated against `items:` (`E_COSMETIC_INVALID`).
+- `pets` — Decorative companion pet definitions (`display_name`, `better_model`, `fallback_entity_type`, `variants`, `shoulder_perch`, `follow_distance`, `teleport_distance`, `summon_effect`, `sound`, `unlock_hint`, `disabled_worlds`, `hide_in_arena`). Summon effects are validated against `effects:` (`E_PET_INVALID`).
+- `mounts` — Ground mount definitions (`display_name`, `better_model`, `fallback_entity_type`, `speed`, `jump_strength`, `clearance_width`, `clearance_height`, `max_height_y`, `summon_effect`, `sound`, `unlock_hint`, `enabled_worlds`, `disabled_worlds`, `allow_in_arena`). Summon effects are validated against `effects:` (`E_MOUNT_INVALID`).
 - `overlays` — First-party versioned resource pack overlays (`directory`, `min_format`, `max_format`). Emitted into `pack.mcmeta` `"overlays.entries"` only when declared (external imported ZIP overlays remain rejected by `SafeZipReader`).
 
 ## Plugin Config (`config.yml`)
