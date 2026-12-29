@@ -267,10 +267,7 @@ public final class RecipeManager implements Listener {
             } catch (IllegalArgumentException ex) {
                 return null;
             }
-            return RecipeChoice.predicateChoice(
-                item -> item != null && expectedId.equals(itemFactory.identify(item).orElse(null)),
-                stack
-            );
+            return RecipeChoiceCompat.customItemChoice(expectedId, stack, itemFactory);
         }
         return new RecipeChoice.MaterialChoice(stack.getType());
     }

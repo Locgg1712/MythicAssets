@@ -25,9 +25,17 @@ subprojects {
         mavenCentral()
     }
 
+    val paperApiVer = rootProject.providers.gradleProperty("paperApiVersion").orElse("26.3.build.278-stable").get()
+    val explicitRelease = rootProject.providers.gradleProperty("javaRelease").orNull?.toIntOrNull()
+    val targetRelease = if (project.name == "core") {
+        21
+    } else {
+        explicitRelease ?: if (paperApiVer.startsWith("1.21.")) 21 else 25
+    }
+
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
-        options.release.set(25)
+        options.release.set(targetRelease)
     }
 
     tasks.withType<Test>().configureEach {

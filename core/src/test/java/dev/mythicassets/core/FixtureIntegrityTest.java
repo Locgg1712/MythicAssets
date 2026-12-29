@@ -30,7 +30,7 @@ class FixtureIntegrityTest {
     void shadowmancerFixtureIsValidYamlAndPng() throws IOException {
         Path fixtureRoot = Path.of("..", "fixtures", "packs", "shadowmancer");
         Path packYml = fixtureRoot.resolve("pack.yml");
-        Path orbPng = fixtureRoot.resolve("textures", "item", "orb.png");
+        Path orbPng = fixtureRoot.resolve("textures").resolve("item").resolve("orb.png");
 
         assertTrue(Files.isRegularFile(packYml), "Missing fixture pack.yml: " + packYml.toAbsolutePath());
         assertTrue(Files.isRegularFile(orbPng), "Missing fixture orb.png: " + orbPng.toAbsolutePath());

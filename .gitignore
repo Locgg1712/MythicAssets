@@ -9,3 +9,6 @@ build/
 local-libs/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+
+# Decompiled reference sources (never commit)
+reference/

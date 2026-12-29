@@ -64,6 +64,14 @@ class C01_OfflineBuildContractTest {
             String modelJsonStr = new String(zf.getInputStream(zf.getEntry("assets/shadowmancer/models/item/orb.json")).readAllBytes(), StandardCharsets.UTF_8);
             JsonObject modelJson = JsonParser.parseString(modelJsonStr).getAsJsonObject();
             assertEquals("shadowmancer:item/orb", modelJson.getAsJsonObject("textures").get("layer0").getAsString());
+
+            String mcmetaStr = new String(zf.getInputStream(zf.getEntry("pack.mcmeta")).readAllBytes(), StandardCharsets.UTF_8);
+            JsonObject packMeta = JsonParser.parseString(mcmetaStr).getAsJsonObject().getAsJsonObject("pack");
+            assertEquals(46, packMeta.get("pack_format").getAsInt());
+            assertEquals(46, packMeta.get("min_format").getAsInt());
+            assertEquals(104, packMeta.get("max_format").getAsInt());
+            assertEquals(46, packMeta.getAsJsonArray("supported_formats").get(0).getAsInt());
+            assertEquals(104, packMeta.getAsJsonArray("supported_formats").get(1).getAsInt());
         }
     }
 }

@@ -3,7 +3,10 @@ package dev.mythicassets.core.zip;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.mythicassets.core.MinecraftPackFormats;
 import dev.mythicassets.core.PackFormatConfig;
 import dev.mythicassets.core.emoji.FontJsonGenerator;
 import dev.mythicassets.core.loader.MaterialCatalog;
@@ -58,7 +61,8 @@ import java.util.zip.ZipOutputStream;
 public final class DeterministicPackBuilder {
 
     public static final String TOOL_VERSION = "0.1.0";
-    private static final int DEFAULT_FALLBACK_PACK_FORMAT = 64;
+    private static final int DEFAULT_FALLBACK_MIN_FORMAT = MinecraftPackFormats.FORMAT_1_21_4;
+    private static final int DEFAULT_FALLBACK_MAX_FORMAT = MinecraftPackFormats.FORMAT_26_4;
     private static final LocalDateTime FIXED_ZIP_TIME = LocalDateTime.of(2000, 1, 1, 0, 0, 0);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -280,6 +284,10 @@ public final class DeterministicPackBuilder {
             }
         }
 
+        int minFormat = formatConfig.resolvedMinFormat().orElse(DEFAULT_FALLBACK_MIN_FORMAT);
+        int maxFormat = Math.max(minFormat, formatConfig.resolvedMaxFormat().orElse(DEFAULT_FALLBACK_MAX_FORMAT));
+        MinecraftPackFormats.FormatRange targetRange = new MinecraftPackFormats.FormatRange(minFormat, maxFormat);
+
         // Merge external ZIPs (e.g., BetterModel exports)
         if (importsDir != null && Files.isDirectory(importsDir)) {
             List<Path> zipFiles = listSortedZips(importsDir, issues);
@@ -293,7 +301,8 @@ public final class DeterministicPackBuilder {
                 for (Map.Entry<String, byte[]> entry : new TreeMap<>(read.entries()).entrySet()) {
                     String path = entry.getKey();
                     if ("pack.mcmeta".equals(path)) {
-                        // Validated inside SafeZipReader; single pack.mcmeta is generated below.
+                        // Validated inside SafeZipReader; warn on format drift and emit single root pack.mcmeta below.
+                        checkImportedPackFormatDrift(zipLabel, entry.getValue(), targetRange, issues);
                         continue;
                     }
                     String soundsNs = extractSoundsJsonNamespace(path);
@@ -335,9 +344,9 @@ public final class DeterministicPackBuilder {
         issues.addAll(ModelValidator.validate(files, fileSources, availableTextureKeys));
 
         // Emit single root pack.mcmeta
-        int packFormat = formatConfig.resolvedPackFormat().orElse(DEFAULT_FALLBACK_PACK_FORMAT);
         putEntry(files, fileSources, lowerCasePaths, "pack.mcmeta",
-            jsonBytes(createPackMcmeta(packFormat)), "generated:pack.mcmeta", issues);
+            jsonBytes(createPackMcmeta(minFormat, maxFormat, formatConfig.description())),
+            "generated:pack.mcmeta", issues);
 
         // Verify inputs did not change mid-build
         Map<String, String> fingerprintAfter = snapshotInputFingerprints(packsDir, importsDir, new ArrayList<>());
@@ -367,7 +376,9 @@ public final class DeterministicPackBuilder {
             TOOL_VERSION,
             buildId,
             formatConfig.targetClientVersion(),
-            packFormat,
+            maxFormat,
+            minFormat,
+            maxFormat,
             sha256,
             sha1,
             zipBytes.length,
@@ -390,13 +401,73 @@ public final class DeterministicPackBuilder {
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
     }
 
-    private static JsonObject createPackMcmeta(int packFormat) {
+    /**
+     * Generates a Minecraft-spec-compliant {@code pack.mcmeta}:
+     * <ul>
+     *   <li>Modern-only ({@code min >= 65}, e.g. 26.1–26.4.1): emits {@code min_format}/{@code max_format} only (no {@code supported_formats}/{@code pack_format}).</li>
+     *   <li>Dual-era ({@code min < 65 <= max}, e.g. 1.21.4–26.4.1): emits {@code pack_format}, {@code supported_formats}, {@code min_format}, and {@code max_format}.</li>
+     *   <li>Legacy-only ({@code max < 65}): emits {@code pack_format} and optional {@code supported_formats} only.</li>
+     * </ul>
+     */
+    public static JsonObject createPackMcmeta(int minFormat, int maxFormat, String description) {
+        if (minFormat <= 0 || maxFormat < minFormat) {
+            throw new IllegalArgumentException("Invalid pack format range: " + minFormat + ".." + maxFormat);
+        }
         JsonObject root = new JsonObject();
         JsonObject pack = new JsonObject();
-        pack.addProperty("pack_format", packFormat);
-        pack.addProperty("description", "MythicAssets Resource Pack");
+        pack.addProperty("description", (description == null || description.isBlank())
+            ? PackFormatConfig.DEFAULT_DESCRIPTION : description);
+
+        int threshold = MinecraftPackFormats.MODERN_FORMAT_THRESHOLD;
+        if (maxFormat < threshold) {
+            pack.addProperty("pack_format", maxFormat);
+            if (minFormat < maxFormat) {
+                JsonArray supported = new JsonArray();
+                supported.add(minFormat);
+                supported.add(maxFormat);
+                pack.add("supported_formats", supported);
+            }
+        } else if (minFormat >= threshold) {
+            pack.addProperty("min_format", minFormat);
+            pack.addProperty("max_format", maxFormat);
+        } else {
+            pack.addProperty("pack_format", minFormat);
+            JsonArray supported = new JsonArray();
+            supported.add(minFormat);
+            supported.add(maxFormat);
+            pack.add("supported_formats", supported);
+            pack.addProperty("min_format", minFormat);
+            pack.addProperty("max_format", maxFormat);
+        }
         root.add("pack", pack);
         return root;
+    }
+
+    private static void checkImportedPackFormatDrift(
+        String zipLabel,
+        byte[] mcmetaBytes,
+        MinecraftPackFormats.FormatRange targetRange,
+        List<ValidationIssue> issues
+    ) {
+        try {
+            JsonElement parsed = JsonParser.parseString(new String(mcmetaBytes, StandardCharsets.UTF_8));
+            if (!parsed.isJsonObject()) {
+                return;
+            }
+            MinecraftPackFormats.parsePackMcmetaFormats(parsed.getAsJsonObject()).ifPresent(imported -> {
+                if (!imported.overlaps(targetRange)) {
+                    issues.add(ValidationIssue.warning(
+                        ErrorCodes.W_PACK_FORMAT_DRIFT,
+                        zipLabel,
+                        "pack.mcmeta",
+                        "Pack nguồn " + zipLabel + " khai báo format " + imported.minFormat() + ".." + imported.maxFormat()
+                            + ", không giao với đích " + targetRange.minFormat() + ".." + targetRange.maxFormat() + "."
+                    ));
+                }
+            });
+        } catch (Exception ignored) {
+            // Malformed pack.mcmeta is already reported as E_ZIP_UNSAFE by SafeZipReader.
+        }
     }
 
     private static JsonObject createItemDefinitionJson(AssetId modelId) {

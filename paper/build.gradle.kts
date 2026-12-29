@@ -1,6 +1,6 @@
 import java.util.zip.ZipFile
 
-val paperApiVersion = providers.gradleProperty("paperApiVersion").orElse("26.3.build.277-stable").get()
+val paperApiVersion = providers.gradleProperty("paperApiVersion").orElse("26.3.build.278-stable").get()
 
 val localLibsPath = providers.gradleProperty("localLibsDir").orNull
     ?: System.getenv("MYTHICASSETS_LOCAL_LIBS")
@@ -92,7 +92,7 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
             "dev/mythicassets/core/zip/DeterministicPackBuilder.class",
             "org/yaml/snakeyaml/Yaml.class"
         )
-        val forbiddenPrefixes = listOf("io/papermc/", "org/bukkit/", "dev/lone/", "com/google/gson/")
+        val forbiddenPrefixes = listOf("io/papermc/", "org/bukkit/", "dev/lone/", "itemsadder/", "com/google/gson/")
 
         ZipFile(jarFile).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toSet()

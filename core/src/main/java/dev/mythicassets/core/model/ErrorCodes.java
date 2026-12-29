@@ -27,6 +27,7 @@ public final class ErrorCodes {
     public static final String E_SCHEMA_INVALID = "E_SCHEMA_INVALID";
     public static final String E_SOURCE_CHANGED = "E_SOURCE_CHANGED";
     public static final String E_IO_ERROR = "E_IO_ERROR";
+    public static final String W_PACK_FORMAT_DRIFT = "W_PACK_FORMAT_DRIFT";
 
     private ErrorCodes() {
     }

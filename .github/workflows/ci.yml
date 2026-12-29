@@ -10,6 +10,15 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        paper_api:
+          - '1.21.4-R0.1-SNAPSHOT'
+          - '26.1.2.build.74-stable'
+          - '26.2.build.135-stable'
+          - '26.3.build.278-stable'
+          - '26.4.1.build.93-beta'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -23,14 +32,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Build, test, and verify plugin JAR
-        run: ./gradlew clean check --no-daemon
+      - name: Build, test, and verify plugin JAR (${{ matrix.paper_api }})
+        run: ./gradlew clean check -PpaperApiVersion=${{ matrix.paper_api }} --no-daemon
 
       - name: Upload test reports even on failure
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: test-reports
+          name: test-reports-${{ matrix.paper_api }}
           path: |
             */build/reports/tests/
             */build/test-results/**/TEST-*.xml
@@ -41,7 +50,7 @@ jobs:
           JAR=$(ls paper/build/libs/MythicAssets-*.jar | head -n 1)
           test -f "$JAR"
           echo "Checking $JAR"
-          FORBIDDEN=$(unzip -Z1 "$JAR" | grep -cE '^(io/papermc/|org/bukkit/|dev/lone/|com/google/gson/)' || true)
+          FORBIDDEN=$(unzip -Z1 "$JAR" | grep -cE '^(io/papermc/|org/bukkit/|dev/lone/|itemsadder/|com/google/gson/)' || true)
           echo "Forbidden shaded entries: $FORBIDDEN"
           test "$FORBIDDEN" -eq 0
           unzip -p "$JAR" plugin.yml | grep -q "name: MythicAssets"

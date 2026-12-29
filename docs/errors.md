@@ -25,3 +25,4 @@
 | `E_OVERLAY_UNSUPPORTED` | Imported ZIP `pack.mcmeta` uses unsupported `overlays`. |
 | `E_SOURCE_CHANGED` | Input files changed during build; build aborted safely. |
 | `E_IO_ERROR` | Filesystem read/write failure during build or validation. |
+| `W_PACK_FORMAT_DRIFT` | Warning emitted when an imported ZIP declares a `pack.mcmeta` format range that does not overlap the target range. |
