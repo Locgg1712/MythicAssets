@@ -6,6 +6,8 @@ import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.FurnitureDefinition;
 import dev.mythicassets.paper.api.event.FurnitureBreakEvent;
 import dev.mythicassets.paper.api.event.FurniturePlaceEvent;
+import dev.mythicassets.paper.hook.BukkitFakeEventHook;
+import dev.mythicassets.paper.hook.ProtectionService;
 import dev.mythicassets.paper.item.PaperItemFactory;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
@@ -47,13 +49,15 @@ import java.util.function.Supplier;
 /**
  * Display-backed custom furniture manager using {@link ItemDisplay} + {@link Interaction}
  * hitbox entities with 8-way rotation, optional seating with occupied guard, solid barrier,
- * light block, orphan seat cleanup, cancellable API events, and restart persistence.
+ * light block, orphan seat cleanup, region protection checks, cancellable API events,
+ * and restart persistence.
  */
 public final class FurnitureManager implements Listener {
 
     private final PaperItemFactory itemFactory;
     private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
     private final Supplier<EmojiReplacer> emojiSupplier;
+    private final ProtectionService protectionService;
 
     private final NamespacedKey furnitureIdKey;
     private final NamespacedKey displayUuidKey;
@@ -68,9 +72,20 @@ public final class FurnitureManager implements Listener {
         Supplier<AssetRegistrySnapshot> snapshotSupplier,
         Supplier<EmojiReplacer> emojiSupplier
     ) {
+        this(plugin, itemFactory, snapshotSupplier, emojiSupplier, ProtectionService.allowAll());
+    }
+
+    public FurnitureManager(
+        Plugin plugin,
+        PaperItemFactory itemFactory,
+        Supplier<AssetRegistrySnapshot> snapshotSupplier,
+        Supplier<EmojiReplacer> emojiSupplier,
+        ProtectionService protectionService
+    ) {
         this.itemFactory = itemFactory;
         this.snapshotSupplier = snapshotSupplier;
         this.emojiSupplier = emojiSupplier;
+        this.protectionService = protectionService == null ? ProtectionService.allowAll() : protectionService;
         this.furnitureIdKey = new NamespacedKey(plugin, "furniture_id");
         this.displayUuidKey = new NamespacedKey(plugin, "furniture_display_uuid");
         this.seatMarkerKey = new NamespacedKey(plugin, "furniture_seat");
@@ -78,6 +93,9 @@ public final class FurnitureManager implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onPlace(PlayerInteractEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
@@ -101,6 +119,9 @@ public final class FurnitureManager implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (!protectionService.canPlaceOrNotify(player, targetBlock.getLocation())) {
+            return;
+        }
         float yaw = def.rotatable() ? Math.round((player.getLocation().getYaw() + 180f) / 45f) * 45f : 0f;
         Location baseLoc = targetBlock.getLocation().add(0.5, 0.0, 0.5);
         baseLoc.setYaw(yaw);
@@ -160,6 +181,9 @@ public final class FurnitureManager implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         if (event.getHand() != EquipmentSlot.HAND || !(event.getRightClicked() instanceof Interaction hitbox)) {
             return;
         }
@@ -176,6 +200,10 @@ public final class FurnitureManager implements Listener {
             return;
         }
         event.setCancelled(true);
+        Player player = event.getPlayer();
+        if (!protectionService.canInteractOrNotify(player, hitbox.getLocation())) {
+            return;
+        }
         UUID hitboxId = hitbox.getUniqueId();
         UUID existingSeatId = activeSeatByFurniture.get(hitboxId);
         if (existingSeatId != null) {
@@ -190,7 +218,6 @@ public final class FurnitureManager implements Listener {
             seatToFurniture.remove(existingSeatId);
         }
 
-        Player player = event.getPlayer();
         removePlayerSeat(player.getUniqueId());
 
         Location seatLoc = hitbox.getLocation().clone().add(0.0, 0.35, 0.0);
@@ -210,6 +237,9 @@ public final class FurnitureManager implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onDamageFurniture(EntityDamageByEntityEvent event) {
+        if (BukkitFakeEventHook.isDispatchingFakeEvent()) {
+            return;
+        }
         if (!(event.getEntity() instanceof Interaction hitbox)) {
             return;
         }
@@ -219,6 +249,9 @@ public final class FurnitureManager implements Listener {
         }
         event.setCancelled(true);
         if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        if (!protectionService.canBreakOrNotify(player, hitbox.getLocation())) {
             return;
         }
         AssetId parsedId;
