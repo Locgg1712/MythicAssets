@@ -4,6 +4,44 @@ Standalone **Paper 26.1–26.4.1** (+ **1.21.4–1.21.11** backwards compatibili
 
 > Clean-room original implementation (`:core` targets Java 21 bytecode; `:paper` targets Java 25 on Paper 26.x and Java 21 on Paper 1.21.4+). Zero hard dependencies on ItemsAdder, MythicMobs, BetterModel, or MythicExpansion.
 
+## Releases & Libraries
+
+Download pre-built plugin and library JARs from **[GitHub Releases](https://github.com/Locgg1712/MythicAssets/releases)**:
+
+| Artifact | Purpose | Java Bytecode |
+|---|---|---|
+| `MythicAssets-<ver>-paper-26.x.jar` | Server plugin for **Paper 26.1.2 – 26.4.1** | Java 25 |
+| `MythicAssets-<ver>-paper-1.21.4+.jar` | Server plugin for **Paper 1.21.4 – 1.21.11** | Java 21 |
+| `mythicassets-api-<ver>.jar` | Lightweight `compileOnly` API (`MythicAssetsApi`, events, core models, `FontReplacer`, `SpaceFont`) | Java 21 |
+| `mythicassets-core-<ver>.jar` | Pure Java 21 asset engine (YAML loader, `DeterministicPackBuilder`, `MinecraftPackFormats`, `ItemsAdderImporter`, `BlockLootCalculator`) | Java 21 |
+| `SHA256SUMS.txt` | SHA-256 checksums for all release JARs | — |
+
+### Using the Library in Another Plugin
+
+Publish locally to `~/.m2/repository`:
+
+```bash
+./gradlew publishToMavenLocal -PpaperApiVersion=1.21.4-R0.1-SNAPSHOT --no-daemon
+```
+
+Then declare in your `build.gradle.kts`:
+
+```kotlin
+repositories {
+    mavenLocal()
+}
+
+dependencies {
+    compileOnly("dev.mythicassets:mythicassets-api:0.3.0")
+    // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
+    implementation("dev.mythicassets:mythicassets-core:0.3.0")
+}
+```
+
+Or drop `mythicassets-api-0.3.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-0.3.0.jar"))`.
+
+> Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
+
 ## Feature Matrix (ItemsAdder Parity)
 
 | Feature | MythicAssets |

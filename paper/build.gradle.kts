@@ -1,4 +1,11 @@
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.bundling.Jar
 import java.util.zip.ZipFile
+
+plugins {
+    `maven-publish`
+}
 
 val paperApiVersion = providers.gradleProperty("paperApiVersion").orElse("26.3.build.278-stable").get()
 
@@ -57,6 +64,61 @@ tasks.jar {
     }
 }
 
+val coreMainOutput = project(":core").extensions.getByType<SourceSetContainer>().named("main").map { it.output }
+val paperMainOutput = extensions.getByType<SourceSetContainer>().named("main").map { it.output }
+
+val apiJar = tasks.register<Jar>("apiJar") {
+    group = "build"
+    description = "Builds a lightweight compileOnly API library JAR (MythicAssetsApi, events, and core models)."
+    archiveBaseName.set("mythicassets-api")
+    dependsOn(tasks.named("compileJava"), project(":core").tasks.named("compileJava"))
+    from(paperMainOutput) {
+        include("dev/mythicassets/paper/api/**")
+    }
+    from(coreMainOutput) {
+        include(
+            "dev/mythicassets/core/model/**",
+            "dev/mythicassets/core/emoji/FontReplacer.class",
+            "dev/mythicassets/core/emoji/SpaceFont.class"
+        )
+    }
+}
+
+val verifyApiJar = tasks.register("verifyApiJar") {
+    group = "verification"
+    description = "Verifies mythicassets-api JAR contains public API/model classes and zero forbidden shaded dependencies."
+    dependsOn(apiJar)
+    doLast {
+        val jarFile = apiJar.get().archiveFile.get().asFile
+        if (!jarFile.isFile) {
+            throw GradleException("API JAR not found: ${jarFile.absolutePath}")
+        }
+        val requiredEntries = listOf(
+            "dev/mythicassets/paper/api/MythicAssetsApi.class",
+            "dev/mythicassets/core/model/AssetId.class",
+            "dev/mythicassets/core/emoji/FontReplacer.class",
+            "dev/mythicassets/core/emoji/SpaceFont.class"
+        )
+        val forbiddenPrefixes = listOf(
+            "io/papermc/", "org/bukkit/", "dev/lone/", "itemsadder/",
+            "com/google/gson/", "org/yaml/snakeyaml/"
+        )
+
+        ZipFile(jarFile).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toSet()
+            val missing = requiredEntries.filterNot { it in names }
+            if (missing.isNotEmpty()) {
+                throw GradleException("API JAR missing required entries: $missing")
+            }
+            val forbidden = names.filter { name -> forbiddenPrefixes.any { name.startsWith(it) } }
+            if (forbidden.isNotEmpty()) {
+                throw GradleException("API JAR contains forbidden shaded entries (${forbidden.size}): ${forbidden.take(10)}")
+            }
+            println("Verified API JAR: ${jarFile.name} (${names.size} entries, 0 forbidden shaded entries)")
+        }
+    }
+}
+
 tasks.register("printLocalClasspath") {
     group = "verification"
     description = "Prints optional local JARs resolved onto compileClasspath and testCompileClasspath."
@@ -110,5 +172,14 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
 }
 
 tasks.named("check") {
-    dependsOn(verifyPluginJar)
+    dependsOn(verifyPluginJar, verifyApiJar)
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("mavenApi") {
+            artifact(apiJar)
+            artifactId = "mythicassets-api"
+        }
+    }
 }
