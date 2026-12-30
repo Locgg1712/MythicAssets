@@ -40,6 +40,8 @@ public final class TickMetricsTracker {
     private final double softBudgetMs;
     private final double hardBudgetMs;
     private volatile String serverMsptSource = "unavailable";
+    private volatile boolean serverMsptAvgOnly = false;
+    private double lastServerAvgOnlyMs = -1.0;
     private final java.util.Map<java.util.UUID, java.util.Map<String, Integer>> ownerResources = new java.util.HashMap<>();
 
     public TickMetricsTracker() {
@@ -68,6 +70,18 @@ public final class TickMetricsTracker {
         return serverSampleCount;
     }
 
+    public synchronized boolean isServerMsptAvgOnly() {
+        return serverMsptAvgOnly && serverSampleCount == 0 && lastServerAvgOnlyMs >= 0.0;
+    }
+
+    public synchronized void recordServerAvgOnlyMs(double avgMs) {
+        if (!Double.isFinite(avgMs) || avgMs < 0.0) {
+            return;
+        }
+        this.serverMsptAvgOnly = true;
+        this.lastServerAvgOnlyMs = avgMs;
+    }
+
     public synchronized void recordNanos(long durationNanos) {
         long clamped = Math.max(0L, durationNanos);
         samplesNanos[writeIndex] = clamped;
@@ -79,6 +93,7 @@ public final class TickMetricsTracker {
 
     public synchronized void recordServerMsptNanos(long durationNanos) {
         long clamped = Math.max(0L, durationNanos);
+        this.serverMsptAvgOnly = false;
         serverMsptNanos[serverWriteIndex] = clamped;
         serverWriteIndex = (serverWriteIndex + 1) % serverMsptNanos.length;
         if (serverSampleCount < serverMsptNanos.length) {
@@ -87,14 +102,17 @@ public final class TickMetricsTracker {
     }
 
     public synchronized double serverAvgMs() {
-        if (serverSampleCount == 0) {
-            return 0.0;
+        if (serverSampleCount > 0) {
+            long sum = 0L;
+            for (int i = 0; i < serverSampleCount; i++) {
+                sum += serverMsptNanos[i];
+            }
+            return (sum / (double) serverSampleCount) / 1_000_000.0;
         }
-        long sum = 0L;
-        for (int i = 0; i < serverSampleCount; i++) {
-            sum += serverMsptNanos[i];
+        if (serverMsptAvgOnly && lastServerAvgOnlyMs >= 0.0) {
+            return lastServerAvgOnlyMs;
         }
-        return (sum / (double) serverSampleCount) / 1_000_000.0;
+        return 0.0;
     }
 
     public synchronized double serverP95Ms() {
@@ -167,6 +185,8 @@ public final class TickMetricsTracker {
         sampleCount = 0;
         serverWriteIndex = 0;
         serverSampleCount = 0;
+        serverMsptAvgOnly = false;
+        lastServerAvgOnlyMs = -1.0;
         particlesRendered = 0L;
         decorativeFramesShed = 0L;
         ownerResources.clear();
@@ -198,10 +218,16 @@ public final class TickMetricsTracker {
 
     public String formatSummary(int activeEffects, int activeBosses, int activePets, int activeMounts) {
         PerfSnapshot s = snapshot();
-        String msptPart = serverSampleCount() == 0
-            ? "serverMspt=chưa có dữ liệu (" + serverMsptSource + ")"
-            : String.format(Locale.ROOT, "serverMspt(avg=%.2fms p95=%.2fms p99=%.2fms n=%d src=%s)",
+        String msptPart;
+        if (serverSampleCount() > 0) {
+            msptPart = String.format(Locale.ROOT, "serverMspt(avg=%.2fms p95=%.2fms p99=%.2fms n=%d src=%s)",
                 serverAvgMs(), serverP95Ms(), serverP99Ms(), serverSampleCount(), serverMsptSource);
+        } else if (isServerMsptAvgOnly()) {
+            msptPart = String.format(Locale.ROOT, "serverMspt(avg=%.2fms avg-only src=%s)",
+                serverAvgMs(), serverMsptSource);
+        } else {
+            msptPart = "serverMspt=chưa có dữ liệu (" + serverMsptSource + ")";
+        }
         return String.format(
             Locale.ROOT,
             "[MythicAssets] Perf (%d mẫu) | avg=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms | LOD=%s | %s | particles=%d shed=%d | active(effects=%d bosses=%d pets=%d mounts=%d)",

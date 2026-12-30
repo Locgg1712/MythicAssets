@@ -108,20 +108,44 @@ public final class DataMigrationDryRunner {
                 FormatCompatibilityMatrix.DATA_FORMAT_VERSION,
                 "Thư mục dữ liệu trống — sẵn sàng khởi tạo định dạng hiện hành.");
         }
-        int detectedVersion;
+        ParsedMeta parsedMeta;
         try {
-            detectedVersion = parseMetaVersion(metaPath);
+            parsedMeta = parseAndValidateMeta(metaPath);
         } catch (Exception ex) {
             return new BootCompatibilityCheck(false, false, true, false, -1,
                 "Metadata " + META_FILE + " bị hỏng hoặc sai định dạng: " + ex.getMessage()
                     + ". Đã khóa ghi để bảo vệ dữ liệu — hãy kiểm tra hoặc khôi phục từ bản sao lưu.");
         }
-        var decision = FormatCompatibilityMatrix.evaluateDataVersion(detectedVersion);
-        if (!decision.canWrite()) {
-            boolean tooNew = decision.mode() == FormatCompatibilityMatrix.AccessMode.REFUSE_WRITE_TOO_NEW;
-            return new BootCompatibilityCheck(false, tooNew, !tooNew, false, detectedVersion, decision.message());
+        if (parsedMeta.blockedTooNew() || parsedMeta.invalid()) {
+            return new BootCompatibilityCheck(false, parsedMeta.blockedTooNew(), parsedMeta.invalid(),
+                false, parsedMeta.effectiveVersion(), parsedMeta.detail());
         }
-        return new BootCompatibilityCheck(true, false, false, decision.needsUpgrade(), detectedVersion, decision.message());
+        var decision = FormatCompatibilityMatrix.evaluateDataVersion(parsedMeta.effectiveVersion());
+        return new BootCompatibilityCheck(true, false, false, decision.needsUpgrade(),
+            parsedMeta.effectiveVersion(), parsedMeta.detail());
+    }
+
+    /**
+     * Read-only validation of all existing store JSON files before unlocking writes.
+     * Missing or blank files are treated as valid empty stores; never mutates disk.
+     */
+    public static List<String> validateStoresReadOnly(Path dataDir) {
+        if (dataDir == null || !Files.isDirectory(dataDir)) {
+            return List.of();
+        }
+        List<String> errors = new ArrayList<>();
+        for (String storeName : STORE_FILES) {
+            Path file = dataDir.resolve(storeName);
+            if (!Files.isRegularFile(file)) {
+                continue;
+            }
+            try {
+                loadAndCountRecords(storeName, file);
+            } catch (Exception ex) {
+                errors.add(storeName + ": " + ex.getMessage());
+            }
+        }
+        return List.copyOf(errors);
     }
 
     public static MigrationPlanReport dryRun(Path dataDir) throws IOException {
@@ -147,13 +171,20 @@ public final class DataMigrationDryRunner {
         int detectedVersion = 1;
         Path metaPath = dataDir.resolve(META_FILE);
         if (Files.isRegularFile(metaPath)) {
+            ParsedMeta parsedMeta;
             try {
-                detectedVersion = parseMetaVersion(metaPath);
+                parsedMeta = parseAndValidateMeta(metaPath);
             } catch (Exception ex) {
                 String msg = META_FILE + " bị hỏng hoặc sai định dạng: " + ex.getMessage();
                 return new MigrationPlanReport(false, false, -1, FormatCompatibilityMatrix.DATA_FORMAT_VERSION,
                     counts, toCreate, toBackup, cleanedTemps, List.of(msg), msg);
             }
+            if (parsedMeta.blockedTooNew() || parsedMeta.invalid()) {
+                return new MigrationPlanReport(false, parsedMeta.blockedTooNew(),
+                    parsedMeta.effectiveVersion(), FormatCompatibilityMatrix.DATA_FORMAT_VERSION,
+                    counts, toCreate, toBackup, cleanedTemps, List.of(parsedMeta.detail()), parsedMeta.detail());
+            }
+            detectedVersion = parsedMeta.effectiveVersion();
         }
         var decision = FormatCompatibilityMatrix.evaluateDataVersion(detectedVersion);
         if (!decision.canWrite()) {
@@ -238,7 +269,10 @@ public final class DataMigrationDryRunner {
             "Đã chuẩn hóa dữ liệu lên format v" + FormatCompatibilityMatrix.DATA_FORMAT_VERSION + " (" + counts.size() + " kho).");
     }
 
-    private static int parseMetaVersion(Path metaPath) throws IOException {
+    private record ParsedMeta(int effectiveVersion, boolean blockedTooNew, boolean invalid, String detail) {
+    }
+
+    private static ParsedMeta parseAndValidateMeta(Path metaPath) throws IOException {
         String raw = Files.readString(metaPath, StandardCharsets.UTF_8);
         if (raw.isBlank()) {
             throw new IOException("tệp trống");
@@ -248,11 +282,68 @@ public final class DataMigrationDryRunner {
             throw new IOException("gốc JSON phải là object");
         }
         JsonObject obj = parsed.getAsJsonObject();
-        if (!obj.has("formatVersion") || !obj.get("formatVersion").isJsonPrimitive()
-            || !obj.get("formatVersion").getAsJsonPrimitive().isNumber()) {
-            throw new IOException("thiếu hoặc sai kiểu trường 'formatVersion'");
+        int rootVer = parseStrictInt(obj.get("formatVersion"), "formatVersion");
+        var rootDecision = FormatCompatibilityMatrix.evaluateDataVersion(rootVer);
+
+        if (obj.has("stores") && !obj.get("stores").isJsonNull()) {
+            if (!obj.get("stores").isJsonObject()) {
+                throw new IOException("trường 'stores' phải là JSON object");
+            }
+            JsonObject stores = obj.getAsJsonObject("stores");
+            for (Map.Entry<String, JsonElement> entry : stores.entrySet()) {
+                String storeName = entry.getKey();
+                JsonElement storeEl = entry.getValue();
+                if (!storeEl.isJsonObject()) {
+                    throw new IOException("stores." + storeName + " phải là JSON object");
+                }
+                JsonObject storeObj = storeEl.getAsJsonObject();
+                if (storeObj.has("formatVersion") && !storeObj.get("formatVersion").isJsonNull()) {
+                    int storeVer = parseStrictInt(storeObj.get("formatVersion"), "stores." + storeName + ".formatVersion");
+                    var storeDecision = FormatCompatibilityMatrix.evaluateDataVersion(storeVer);
+                    if (storeDecision.mode() == FormatCompatibilityMatrix.AccessMode.REFUSE_WRITE_TOO_NEW) {
+                        return new ParsedMeta(storeVer, true, false,
+                            "Kho '" + storeName + "' có formatVersion v" + storeVer
+                                + " mới hơn plugin (v" + FormatCompatibilityMatrix.DATA_FORMAT_VERSION
+                                + "). Đã khóa ghi để bảo vệ dữ liệu.");
+                    }
+                    if (storeDecision.mode() == FormatCompatibilityMatrix.AccessMode.INVALID) {
+                        return new ParsedMeta(storeVer, false, true,
+                            "Kho '" + storeName + "' có formatVersion không hợp lệ (" + storeVer + ").");
+                    }
+                    if (storeVer > rootVer) {
+                        return new ParsedMeta(storeVer, false, true,
+                            "Metadata mâu thuẫn: kho '" + storeName + "' có formatVersion v" + storeVer
+                                + " > formatVersion gốc v" + rootVer + ".");
+                    }
+                }
+            }
         }
-        return obj.get("formatVersion").getAsInt();
+
+        if (!rootDecision.canWrite()) {
+            boolean tooNew = rootDecision.mode() == FormatCompatibilityMatrix.AccessMode.REFUSE_WRITE_TOO_NEW;
+            return new ParsedMeta(rootVer, tooNew, !tooNew, rootDecision.message());
+        }
+        return new ParsedMeta(rootVer, false, false, rootDecision.message());
+    }
+
+    private static int parseStrictInt(JsonElement el, String fieldName) throws IOException {
+        if (el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IOException("thiếu hoặc sai kiểu trường '" + fieldName + "' (yêu cầu số nguyên)");
+        }
+        String raw = el.getAsJsonPrimitive().getAsString().trim();
+        if (!raw.matches("-?\\d+")) {
+            throw new IOException("trường '" + fieldName + "' không phải số nguyên chính xác: " + raw);
+        }
+        long val;
+        try {
+            val = Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            throw new IOException("trường '" + fieldName + "' vượt phạm vi số nguyên: " + raw);
+        }
+        if (val < Integer.MIN_VALUE || val > Integer.MAX_VALUE) {
+            throw new IOException("trường '" + fieldName + "' vượt phạm vi int: " + raw);
+        }
+        return (int) val;
     }
 
     private static int loadAndCountRecords(String storeName, Path file) throws IOException {

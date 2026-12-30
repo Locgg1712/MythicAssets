@@ -163,8 +163,9 @@ class V201RegressionCoreTest {
                   textures: [item/coin.png]
             """);
 
+        var rollbackPreview = ItemsAdderImporter.preview(ia, packs);
         var failed = dev.mythicassets.core.importer.ItemsAdderImporterRollbackAccess.runWithFailOnNthMove(
-            ia, packs, new ItemsAdderImporter.ImportOptions(true, false, Map.of(), true), 3
+            ia, packs, new ItemsAdderImporter.ImportOptions(true, false, Map.of(), true, rollbackPreview.planFingerprint()), 3
         );
         assertFalse(failed.applied());
         assertEquals(existingYml, Files.readString(existing.resolve("pack.yml")), "First namespace must roll back cleanly");

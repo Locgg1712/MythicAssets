@@ -190,7 +190,7 @@ class V31FixesAndHardeningCoreTest {
     void a03SchemaVersionUnifiedWithLoaderAndClearRemediation(@TempDir Path tmp) throws IOException {
         assertEquals(MythicAssetsCore.SCHEMA_VERSION, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
         assertEquals(1, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
-        assertEquals("3.1.0", FormatCompatibilityMatrix.PLUGIN_VERSION);
+        assertEquals("3.1.1", FormatCompatibilityMatrix.PLUGIN_VERSION);
         assertEquals("3.1", FormatCompatibilityMatrix.API_VERSION);
 
         PackLoader loader = new PackLoader(DefaultMaterialCatalog.INSTANCE);
@@ -503,4 +503,195 @@ class V31FixesAndHardeningCoreTest {
         assertTrue(summary.contains("paper.getTickTimes"));
         assertFalse(summary.contains("chưa có dữ liệu"));
     }
+
+    @Test
+    void v311MetaRejectsFractionalAndPerStoreFutureVersion(@TempDir Path tmp) throws IOException {
+        Path fracDir = tmp.resolve("frac");
+        writeFile(fracDir.resolve(DataMigrationDryRunner.META_FILE), "{\"formatVersion\":3.5}");
+        var fracCheck = DataMigrationDryRunner.inspectReadOnly(fracDir);
+        assertFalse(fracCheck.canWrite());
+        assertTrue(fracCheck.corruptMeta());
+        assertFalse(DataMigrationDryRunner.apply(fracDir).applied());
+
+        Path futureStoreDir = tmp.resolve("future_store");
+        writeFile(futureStoreDir.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"formatVersion\":4}}}");
+        var futureStoreCheck = DataMigrationDryRunner.inspectReadOnly(futureStoreDir);
+        assertFalse(futureStoreCheck.canWrite());
+        assertTrue(futureStoreCheck.blockedTooNew());
+        var futureStoreApply = DataMigrationDryRunner.apply(futureStoreDir);
+        assertFalse(futureStoreApply.applied());
+        assertTrue(futureStoreApply.blockedTooNew());
+
+        Path fracStoreDir = tmp.resolve("frac_store");
+        writeFile(fracStoreDir.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"formatVersion\":3.5}}}");
+        assertFalse(DataMigrationDryRunner.inspectReadOnly(fracStoreDir).canWrite());
+        assertTrue(DataMigrationDryRunner.inspectReadOnly(fracStoreDir).corruptMeta());
+
+        Path inconsistentDir = tmp.resolve("inconsistent");
+        writeFile(inconsistentDir.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":2,\"stores\":{\"player-stats.json\":{\"formatVersion\":3}}}");
+        var incCheck = DataMigrationDryRunner.inspectReadOnly(inconsistentDir);
+        assertFalse(incCheck.canWrite());
+        assertTrue(incCheck.corruptMeta());
+
+        Path badStoresType = tmp.resolve("bad_stores_type");
+        writeFile(badStoresType.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":3,\"stores\":\"not-an-object\"}");
+        assertFalse(DataMigrationDryRunner.inspectReadOnly(badStoresType).canWrite());
+
+        Path badStoreEntry = tmp.resolve("bad_store_entry");
+        writeFile(badStoreEntry.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":123}}");
+        assertFalse(DataMigrationDryRunner.inspectReadOnly(badStoreEntry).canWrite());
+
+        // validateStoresReadOnly: clean vs corrupt
+        Path storesDir = tmp.resolve("stores_check");
+        writeFile(storesDir.resolve("player-stats.json"), "{}");
+        assertTrue(DataMigrationDryRunner.validateStoresReadOnly(storesDir).isEmpty());
+        writeFile(storesDir.resolve("player-stats.json"), "{broken");
+        assertFalse(DataMigrationDryRunner.validateStoresReadOnly(storesDir).isEmpty());
+    }
+
+    @Test
+    void v311ImportRequiresConfirmTokenDetectsTargetPngChangeAndProtectsTranslationsAtomically(@TempDir Path tmp) throws IOException {
+        Path root = tmp.resolve("imp_root");
+        Path ia = root.resolve("ia");
+        Path packs = root.resolve("packs");
+        Path targetYaml = packs.resolve("demo/pack.yml");
+        Path targetPng = packs.resolve("demo/textures/item/gem.png");
+        String yaml = """
+            schema: 1
+            namespace: demo
+            items:
+              gem:
+                material: DIAMOND
+                name: Gem
+                texture: item/gem
+            effects:
+              ring:
+                type: RING
+                particle: WITCH
+                radius: 2.5
+                duration_ticks: 16
+                points: 24
+                audience: ALL
+            """;
+        writeFile(targetYaml, yaml);
+        writeBytes(targetPng, PNG);
+        writeFile(ia.resolve("contents/demo/configs/demo.yml"), """
+            info:
+              namespace: demo
+            items:
+              gem:
+                name: Gem
+                graphics:
+                  texture: item/gem
+            """);
+        writeBytes(ia.resolve("contents/demo/textures/item/gem.png"), PNG);
+
+        var preview = ItemsAdderImporter.preview(ia, packs);
+        assertTrue(preview.droppedExistingIds().contains("effects:demo:ring"));
+
+        // 1. Missing token with force-partial MUST be rejected
+        var missingToken = ItemsAdderImporter.apply(
+            ia, packs, new ItemsAdderImporter.ImportOptions(true, false, Map.of(), true, "")
+        );
+        assertFalse(missingToken.applied());
+        assertTrue(Files.readString(targetYaml).contains("ring:"));
+        assertTrue(missingToken.backupDirs().isEmpty());
+
+        // 2. Target PNG modified after preview MUST invalidate token
+        byte[] altPng = PNG.clone();
+        altPng[altPng.length - 1] ^= 0x01;
+        writeBytes(targetPng, altPng);
+        var stalePng = ItemsAdderImporter.apply(
+            ia, packs, new ItemsAdderImporter.ImportOptions(true, false, Map.of(), true, preview.planFingerprint())
+        );
+        assertFalse(stalePng.applied());
+        assertTrue(Files.readString(targetYaml).contains("ring:"));
+        assertTrue(stalePng.backupDirs().isEmpty());
+
+        // 3. Fresh token with unchanged target succeeds
+        var freshPreview = ItemsAdderImporter.preview(ia, packs);
+        var validRes = ItemsAdderImporter.apply(
+            ia, packs, new ItemsAdderImporter.ImportOptions(true, false, Map.of(), true, freshPreview.planFingerprint())
+        );
+        assertTrue(validRes.applied());
+        assertTrue(validRes.backupDirs().containsKey("demo"));
+
+        // 4. translations-import overwrite guard & backup
+        Path tRoot = tmp.resolve("trans_root");
+        Path tIa = tRoot.resolve("ia");
+        Path tPacks = tRoot.resolve("packs");
+        Path tOut = tRoot.resolve("translations-import/demo/vi_vn.yml");
+        writeFile(tIa.resolve("contents/demo/configs/lang.yml"), """
+            info:
+              namespace: demo
+            dictionary:
+              vi_vn:
+                test: hello
+            """);
+        var first = ItemsAdderImporter.apply(tIa, tPacks);
+        assertTrue(first.applied());
+        assertEquals(1, first.convertedCounts().get("dictionary_written"));
+        writeFile(tOut, "local: private edit\n");
+
+        var secondBlocked = ItemsAdderImporter.apply(tIa, tPacks);
+        assertFalse(secondBlocked.applied());
+        assertTrue(Files.readString(tOut).contains("local: private edit"));
+        assertTrue(secondBlocked.backupDirs().isEmpty());
+
+        var secondOverwrite = ItemsAdderImporter.apply(tIa, tPacks, true);
+        assertTrue(secondOverwrite.applied());
+        assertTrue(secondOverwrite.backupDirs().containsKey("translations:demo"));
+        assertTrue(Files.readString(tOut).contains("test: hello"));
+
+        // 5. Ordinary file at translations-import blocks mixed import WITHOUT committing pack 'other'
+        Path txRoot = tmp.resolve("tx_root");
+        Path txIa = txRoot.resolve("ia");
+        Path txPacks = txRoot.resolve("packs");
+        writeFile(txIa.resolve("contents/demo/configs/lang.yml"), """
+            info:
+              namespace: demo
+            dictionary:
+              vi_vn:
+                test: hello
+            """);
+        writeFile(txIa.resolve("contents/other/configs/gem.yml"), """
+            info:
+              namespace: other
+            items:
+              gem:
+                name: Gem
+                graphics:
+                  texture: item/gem
+            """);
+        writeBytes(txIa.resolve("contents/other/textures/item/gem.png"), PNG);
+        writeFile(txRoot.resolve("translations-import"), "ordinary file");
+
+        var txRes = ItemsAdderImporter.apply(txIa, txPacks);
+        assertFalse(txRes.applied());
+        assertFalse(Files.exists(txPacks.resolve("other/pack.yml")));
+        assertEquals(0, txRes.convertedCounts().get("dictionary_written"));
+    }
+
+    @Test
+    void v311MsptAvgOnlyNeverFabricatesPercentiles() {
+        TickMetricsTracker tracker = new TickMetricsTracker();
+        tracker.setServerMsptSource("paper.getAverageTickTime");
+        tracker.recordServerAvgOnlyMs(14.5);
+        assertTrue(tracker.isServerMsptAvgOnly());
+        assertEquals(14.5, tracker.serverAvgMs(), 0.001);
+        assertEquals(0.0, tracker.serverP95Ms(), 0.001);
+        assertEquals(0.0, tracker.serverP99Ms(), 0.001);
+        String summary = tracker.formatSummary(0, 0, 0, 0);
+        assertTrue(summary.contains("serverMspt(avg=14.50ms avg-only src=paper.getAverageTickTime)"));
+        assertFalse(summary.contains("serverMspt(avg=14.50ms p95="));
+        tracker.reset();
+        assertFalse(tracker.isServerMsptAvgOnly());
+        assertTrue(tracker.formatSummary(0, 0, 0, 0).contains("chưa có dữ liệu"));
+    }
 }
+
