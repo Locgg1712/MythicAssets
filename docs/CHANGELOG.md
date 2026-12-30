@@ -5,6 +5,15 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-30 — v3.1.1 (Vá 4 lỗ hổng đánh giá độc lập v3.1.0 & Cải tiến MSPT I05)
+
+- [fix] (data,paper,P0,V3-02): `MythicAssetsPlugin#evaluateDataCompatibility` giữ khóa ghi trong suốt quá trình kiểm tra (`DataMigrationDryRunner.validateStoresReadOnly`) và nạp lại cả 5 kho từ đĩa; chỉ mở khóa khi cả 5 kho đọc sạch, tránh ghi đè dữ liệu vừa phục hồi (`boss_kills=41 → 42`) và giữ khóa nếu kho lỗi
+- [fix] (compat,core,P0,V3-02): `DataMigrationDryRunner` kiểm tra số nguyên chính xác (từ chối `3.5`, chuỗi, ngoài miền) cho cả cấp gốc lẫn từng mục `stores.<file>.formatVersion` (khóa ghi khi `storeVer > 3` hoặc `storeVer > rootVer`, kiểm tra kiểu `stores`)
+- [fix] (importer,P1,V3-01): `ItemsAdderImporter` bắt buộc phải có `--confirm <planToken>` khác rỗng và khớp mỗi khi thao tác ép ghi (`--force-partial`) làm mất ID; `computePlanFingerprint` băm toàn bộ tệp hiện có trong thư mục pack đích và `translations-import/<ns>/` (phát hiện thay đổi PNG đích sau preview)
+- [fix] (importer,P1,V3-08): pre-flight kiểm tra xung đột & quyền ghi của `translations-import/` (chặn ghi đè chỉnh sửa thủ công khi thiếu `--overwrite`, sao lưu vào `backupDirs` khi có `--overwrite`, chặn tệp thường cản trở thư mục mà không ném ngoại lệ), stage và commit hợp nhất cả `packs/` và `translations-import/` trong cùng giao dịch có rollback toàn phần
+- [fix] (perf,I05): `TickMetricsTracker` bổ sung chế độ `avg-only` (`recordServerAvgOnlyMs`) không bịa `p95`/`p99` khi Paper chỉ trả `getAverageTickTime()`; bộ lấy mẫu `paper.getTickTimes` ghi tối đa 20 mẫu gần nhất mỗi chu kỳ 20 tick thay vì chỉ `arr[0]`
+- [test] (core,paper): đưa toàn bộ ca kiểm thử hồi quy từ đánh giá độc lập (`ReleaseReviewTest`, `Import31`) vào `V31FixesAndHardeningCoreTest` và `V31FixesAndIntegrationPaperTest`. *(Xác minh headless JVM, JaCoCo, PIT, review ZIP, sample-addon & ma trận 5 bản Paper API; kiểm thử server/client thật `P06–P10` chưa chạy trong CI headless.)*
+
 ## 2026-12-30 — v3.1.0 (Sửa lỗi V3-01..V3-08 & Tích hợp Paper I01..I05)
 
 - [fix] (importer,V3-01): `ItemsAdderImporter` kiểm tra đủ 17 nhóm registry (`items`..`entities`), chặn ghi đè khi đích không đọc được/sai định dạng YAML, chặn mọi thao tác làm mất ID theo mặc định, bổ sung `planFingerprint` / `--confirm <planToken>`, và xác thực staging cùng toàn bộ sibling pack trước khi commit
