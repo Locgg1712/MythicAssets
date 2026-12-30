@@ -164,33 +164,34 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.mountStore = new MountOwnershipStore(root.resolve("data").resolve("mounts.json"));
         this.playerStatsStore = new dev.mythicassets.core.stats.PlayerStatsStore(root.resolve("data").resolve("player-stats.json"));
 
-        // V3-02 / I01: Check format compatibility BEFORE loading or writing any store
-        evaluateDataCompatibility(root.resolve("data"));
-
-        try {
-            rewardLedger.load();
-        } catch (IOException ex) {
-            getLogger().warning("[RewardLedger] Không thể nạp boss-rewards.json: " + ex.getMessage());
-        }
-        try {
-            wardrobeStore.load();
-        } catch (IOException ex) {
-            getLogger().warning("[WardrobeStore] Không thể nạp wardrobe.json: " + ex.getMessage());
-        }
-        try {
-            petStore.load();
-        } catch (IOException ex) {
-            getLogger().warning("[PetStore] Không thể nạp pets.json: " + ex.getMessage());
-        }
-        try {
-            mountStore.load();
-        } catch (IOException ex) {
-            getLogger().warning("[MountStore] Không thể nạp mounts.json: " + ex.getMessage());
-        }
-        try {
-            playerStatsStore.load();
-        } catch (IOException ex) {
-            getLogger().warning("[PlayerStatsStore] Không thể nạp player-stats.json: " + ex.getMessage());
+        // V3-02 / I01: Check format compatibility and load/validate all 5 stores BEFORE unlocking writes
+        var bootCompat = evaluateDataCompatibility(root.resolve("data"));
+        if (!bootCompat.canWrite()) {
+            try {
+                rewardLedger.load();
+            } catch (IOException ex) {
+                getLogger().warning("[RewardLedger] Không thể nạp boss-rewards.json: " + ex.getMessage());
+            }
+            try {
+                wardrobeStore.load();
+            } catch (IOException ex) {
+                getLogger().warning("[WardrobeStore] Không thể nạp wardrobe.json: " + ex.getMessage());
+            }
+            try {
+                petStore.load();
+            } catch (IOException ex) {
+                getLogger().warning("[PetStore] Không thể nạp pets.json: " + ex.getMessage());
+            }
+            try {
+                mountStore.load();
+            } catch (IOException ex) {
+                getLogger().warning("[MountStore] Không thể nạp mounts.json: " + ex.getMessage());
+            }
+            try {
+                playerStatsStore.load();
+            } catch (IOException ex) {
+                getLogger().warning("[PlayerStatsStore] Không thể nạp player-stats.json: " + ex.getMessage());
+            }
         }
 
         this.recipeManager = new RecipeManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
@@ -438,30 +439,75 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             + ", activeBuild=" + activeBuildId();
     }
 
-    public dev.mythicassets.core.compat.DataMigrationDryRunner.BootCompatibilityCheck evaluateDataCompatibility(Path dataDir) {
-        var check = dev.mythicassets.core.compat.DataMigrationDryRunner.inspectReadOnly(dataDir);
-        boolean locked = !check.canWrite();
-        String reason = locked ? check.reason() : "";
+    private void setAllStoresWriteLocked(boolean locked, String reason) {
         this.dataWriteLocked = locked;
-        this.dataWriteLockReason = reason;
+        this.dataWriteLockReason = reason == null ? "" : reason;
         if (rewardLedger != null) {
-            rewardLedger.setWriteLocked(locked, reason);
+            rewardLedger.setWriteLocked(locked, this.dataWriteLockReason);
         }
         if (wardrobeStore != null) {
-            wardrobeStore.setWriteLocked(locked, reason);
+            wardrobeStore.setWriteLocked(locked, this.dataWriteLockReason);
         }
         if (petStore != null) {
-            petStore.setWriteLocked(locked, reason);
+            petStore.setWriteLocked(locked, this.dataWriteLockReason);
         }
         if (mountStore != null) {
-            mountStore.setWriteLocked(locked, reason);
+            mountStore.setWriteLocked(locked, this.dataWriteLockReason);
         }
         if (playerStatsStore != null) {
-            playerStatsStore.setWriteLocked(locked, reason);
+            playerStatsStore.setWriteLocked(locked, this.dataWriteLockReason);
         }
-        if (locked && getLogger() != null) {
-            getLogger().severe("[DataCompat] Khóa ghi dữ liệu để bảo vệ kho người chơi: " + reason);
+    }
+
+    public dev.mythicassets.core.compat.DataMigrationDryRunner.BootCompatibilityCheck evaluateDataCompatibility(Path dataDir) {
+        var check = dev.mythicassets.core.compat.DataMigrationDryRunner.inspectReadOnly(dataDir);
+        if (!check.canWrite()) {
+            setAllStoresWriteLocked(true, check.reason());
+            if (getLogger() != null) {
+                getLogger().severe("[DataCompat] Khóa ghi dữ liệu để bảo vệ kho người chơi: " + check.reason());
+            }
+            return check;
         }
+        // Keep all stores locked until every store file is validated AND reloaded from disk (P0 #1)
+        setAllStoresWriteLocked(true, "Đang kiểm tra và nạp lại kho dữ liệu...");
+        java.util.List<String> storeErrors = dev.mythicassets.core.compat.DataMigrationDryRunner.validateStoresReadOnly(dataDir);
+        if (!storeErrors.isEmpty()) {
+            String reason = "Không thể mở khóa ghi vì kho dữ liệu không đọc được: " + String.join("; ", storeErrors);
+            setAllStoresWriteLocked(true, reason);
+            if (getLogger() != null) {
+                getLogger().severe("[DataCompat] " + reason);
+            }
+            return new dev.mythicassets.core.compat.DataMigrationDryRunner.BootCompatibilityCheck(
+                false, false, true, false, check.detectedVersion(), reason
+            );
+        }
+        try {
+            if (rewardLedger != null) {
+                rewardLedger.load();
+            }
+            if (wardrobeStore != null) {
+                wardrobeStore.load();
+            }
+            if (petStore != null) {
+                petStore.load();
+            }
+            if (mountStore != null) {
+                mountStore.load();
+            }
+            if (playerStatsStore != null) {
+                playerStatsStore.load();
+            }
+        } catch (Exception ex) {
+            String reason = "Lỗi nạp lại kho dữ liệu trước khi mở khóa: " + ex.getMessage();
+            setAllStoresWriteLocked(true, reason);
+            if (getLogger() != null) {
+                getLogger().severe("[DataCompat] " + reason);
+            }
+            return new dev.mythicassets.core.compat.DataMigrationDryRunner.BootCompatibilityCheck(
+                false, false, true, false, check.detectedVersion(), reason
+            );
+        }
+        setAllStoresWriteLocked(false, "");
         return check;
     }
 
@@ -509,8 +555,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             this.msptSamplerTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
                 try {
                     Object raw = m.invoke(server);
-                    if (raw instanceof long[] arr && arr.length > 0 && arr[0] > 0L) {
-                        metricsTracker.recordServerMsptNanos(arr[0]);
+                    if (raw instanceof long[] arr && arr.length > 0) {
+                        int recorded = 0;
+                        for (int i = arr.length - 1; i >= 0 && recorded < 20; i--) {
+                            if (arr[i] > 0L) {
+                                metricsTracker.recordServerMsptNanos(arr[i]);
+                                recorded++;
+                            }
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -522,7 +574,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
                 try {
                     Object raw = m.invoke(server);
                     if (raw instanceof Number n && n.doubleValue() > 0.0) {
-                        metricsTracker.recordServerMsptNanos((long) (n.doubleValue() * 1_000_000.0));
+                        metricsTracker.recordServerAvgOnlyMs(n.doubleValue());
                     }
                 } catch (Throwable ignored) {
                 }

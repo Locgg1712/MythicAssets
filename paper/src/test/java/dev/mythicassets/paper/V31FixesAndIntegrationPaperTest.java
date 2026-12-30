@@ -401,6 +401,15 @@ class V31FixesAndIntegrationPaperTest {
         assertTrue(perfAfter.get(0).contains("paper.getTickTimes"));
         assertFalse(perfAfter.get(0).contains("chưa có dữ liệu"));
 
+        // /ma perf avg-only mode never fabricates p95/p99
+        tracker.reset();
+        tracker.setServerMsptSource("paper.getAverageTickTime");
+        tracker.recordServerAvgOnlyMs(14.25);
+        List<String> perfAvgOnly = new ArrayList<>();
+        cmd.onCommand(mockSender(true, perfAvgOnly), bukkitCmd, "ma", new String[]{"perf"});
+        assertTrue(perfAvgOnly.get(0).contains("avg=14.25ms avg-only"));
+        assertFalse(perfAvgOnly.get(0).contains("serverMspt(avg=14.25ms p95="));
+
         // I02: DraftLockStore detects external YAML edit on /ma author activate
         Path fixture = Path.of("..", "fixtures", "packs", "shadowmancer_full").toAbsolutePath().normalize();
         if (!Files.isDirectory(fixture)) {
@@ -436,4 +445,68 @@ class V31FixesAndIntegrationPaperTest {
         assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"build", "--"}).contains("--clean"));
         assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"import", "itemsadder", "--"}).contains("--confirm"));
     }
+
+    @Test
+    void v311FutureStoreInsideCurrentMetaAndFractionalFormatStayLocked(@TempDir Path tmp) throws Exception {
+        for (String meta : List.of(
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"formatVersion\":4}}}",
+            "{\"formatVersion\":3.5}"
+        )) {
+            Path root = tmp.resolve(meta.contains("stores") ? "nested_v4" : "frac_v35");
+            Path data = root.resolve("data");
+            Files.createDirectories(data);
+            Files.writeString(data.resolve(DataMigrationDryRunner.META_FILE), meta, StandardCharsets.UTF_8);
+            Path statsFile = data.resolve("player-stats.json");
+            Files.writeString(statsFile, "{}", StandardCharsets.UTF_8);
+
+            MythicAssetsPlugin plugin = mockPluginWithStores(root);
+            var check = plugin.evaluateDataCompatibility(data);
+            assertFalse(check.canWrite());
+            assertTrue(plugin.isDataWriteLocked());
+            plugin.incrementPlayerStat(new UUID(0, 1), "boss_kills", 1.0);
+            assertEquals("{}", Files.readString(statsFile));
+        }
+    }
+
+    @Test
+    void v311RestoredStatsSurviveUnlockAndCorruptStoreKeepsLock(@TempDir Path tmp) throws Exception {
+        Path root = tmp.resolve("restore_unlock");
+        Path data = root.resolve("data");
+        Files.createDirectories(data);
+        Path metaFile = data.resolve(DataMigrationDryRunner.META_FILE);
+        Path statsFile = data.resolve("player-stats.json");
+        UUID uid = new UUID(0, 1);
+
+        // Start locked on v4
+        Files.writeString(metaFile, "{\"formatVersion\":4}", StandardCharsets.UTF_8);
+        Files.writeString(statsFile, "{}", StandardCharsets.UTF_8);
+        MythicAssetsPlugin plugin = mockPluginWithStores(root);
+        assertFalse(plugin.evaluateDataCompatibility(data).canWrite());
+        assertTrue(plugin.isDataWriteLocked());
+
+        // Restore player-stats.json with boss_kills=41 and revert metadata to v3
+        Files.writeString(statsFile, "{\"" + uid + "\":{\"boss_kills\":41}}", StandardCharsets.UTF_8);
+        Files.writeString(metaFile, "{\"formatVersion\":3}", StandardCharsets.UTF_8);
+        assertTrue(plugin.evaluateDataCompatibility(data).canWrite());
+        assertFalse(plugin.isDataWriteLocked());
+        assertEquals(42.0, plugin.incrementPlayerStat(uid, "boss_kills", 1.0));
+
+        // Verify persisted on disk
+        PlayerStatsStore reloaded = new PlayerStatsStore(statsFile);
+        reloaded.load();
+        assertEquals(42.0, reloaded.getStat(uid, "boss_kills"));
+
+        // Corrupt store keeps lock even when format-meta.json is valid v3
+        Path corruptRoot = tmp.resolve("corrupt_unlock");
+        Path corruptData = corruptRoot.resolve("data");
+        Files.createDirectories(corruptData);
+        Files.writeString(corruptData.resolve(DataMigrationDryRunner.META_FILE), "{\"formatVersion\":3}", StandardCharsets.UTF_8);
+        Files.writeString(corruptData.resolve("player-stats.json"), "{bad", StandardCharsets.UTF_8);
+        MythicAssetsPlugin corruptPlugin = mockPluginWithStores(corruptRoot);
+        var corruptCheck = corruptPlugin.evaluateDataCompatibility(corruptData);
+        assertFalse(corruptCheck.canWrite());
+        assertTrue(corruptPlugin.isDataWriteLocked());
+        assertEquals("{bad", Files.readString(corruptData.resolve("player-stats.json")));
+    }
 }
+
