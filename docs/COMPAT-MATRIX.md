@@ -50,12 +50,12 @@ Chỉ dùng khi bắt buộc:
 - KHÔNG support Folia (chưa test — TODO)
 - KHÔNG chạy với ProtocolLib cũ (không dùng, không xung đột)
 
-## Hợp đồng tương thích định dạng (`v3.0.0`)
+## Hợp đồng tương thích định dạng (`v3.1.0`)
 
-| Thành phần | Phiên bản | Đọc ngược | Ghi khi gặp bản mới hơn |
+| Thành phần | Phiên bản | Đọc ngược | Ghi khi gặp bản mới hơn / lỗi |
 | --- | --- | --- | --- |
-| Plugin | `3.0.0` | — | — |
-| Public API (`MythicAssetsApi`) | `3.0` | Tương thích ngược với addon `v2.x` qua `default` methods | — |
-| Pack Schema | `3` | Đọc `schema: 1..3` | Báo lỗi xác thực |
-| Player Data (`wardrobe`, `pets`, `mounts`, `player-stats`, `boss-rewards` + `format-meta.json`) | `3` | Tự nâng cấp an toàn từ `v1`/`v2` (`v0.4.1`, `v0.9.0`, `v0.11.0`, `v1.0.0`, `v2.0.0`, `v2.0.1`) kèm sao lưu `.bak` | `REFUSE_WRITE_TOO_NEW` (dừng ghi để bảo vệ dữ liệu) |
+| Plugin | `3.1.0` | — | — |
+| Public API (`MythicAssetsApi`) | `3.1` | Tương thích ngược với addon `v2.x`/`v3.0` qua `default` methods (thêm `isDataWriteLocked()`, capability `data_write`) | — |
+| Pack Schema | `1` | Chỉ nhận `schema: 1` (đồng nhất `MythicAssetsCore.SCHEMA_VERSION`, `PackLoader`, `MythicAssetsApi`, `/ma diag`) | Báo `E_SCHEMA_INVALID` kèm giá trị nhận được và cách sửa |
+| Player Data (`wardrobe`, `pets`, `mounts`, `player-stats`, `boss-rewards` + `format-meta.json`) | `3` | Tự nâng cấp an toàn từ `v1`/`v2` kèm sao lưu `.migration-backups/run-<timestamp>/` + `manifest.json` và `.bak` | Fail-closed khóa ghi từ lúc boot (`dataWriteLocked=true`, chặn cả 5 kho, CLI, API, shutdown) |
 

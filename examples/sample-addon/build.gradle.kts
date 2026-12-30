@@ -18,7 +18,7 @@ repositories {
 
 val paperApiVersion = providers.gradleProperty("paperApiVersion").orElse("26.3.build.278-stable").get()
 val apiJarPath = providers.gradleProperty("mythicAssetsApiJar")
-    .orElse("../../paper/build/libs/mythicassets-api-3.0.0.jar").get()
+    .orElse("../../paper/build/libs/mythicassets-api-3.1.0.jar").get()
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:$paperApiVersion")

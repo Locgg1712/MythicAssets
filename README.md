@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:3.0.0")
+    compileOnly("dev.mythicassets:mythicassets-api:3.1.0")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:3.0.0")
+    implementation("dev.mythicassets:mythicassets-core:3.1.0")
 }
 ```
 
-Or drop `mythicassets-api-2.0.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-2.0.0.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager` and `MythicAssetsRegistryReloadEvent`.
+Or drop `mythicassets-api-3.1.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-3.1.0.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager` and `MythicAssetsRegistryReloadEvent`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 

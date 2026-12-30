@@ -5,6 +5,18 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-30 — v3.1.0 (Sửa lỗi V3-01..V3-08 & Tích hợp Paper I01..I05)
+
+- [fix] (importer,V3-01): `ItemsAdderImporter` kiểm tra đủ 17 nhóm registry (`items`..`entities`), chặn ghi đè khi đích không đọc được/sai định dạng YAML, chặn mọi thao tác làm mất ID theo mặc định, bổ sung `planFingerprint` / `--confirm <planToken>`, và xác thực staging cùng toàn bộ sibling pack trước khi commit
+- [fix] (data,paper,V3-02,I01): kiểm tra `DataMigrationDryRunner.inspectReadOnly(dataDir)` fail-closed trước khi nạp/ghi cả 5 kho trong `onEnable()` và `reloadPluginConfig()`, khóa ghi xuyên suốt `PlayerStatsStore`, `RewardLedger`, `MountOwnershipStore`, `PetCollectionStore`, `PlayerWardrobeStore`, `WardrobeManager`, `PetManager`, `MountManager`, `BossEncounterManager`, `/ma stats`, `/ma emote favorite`, API `isDataWriteLocked()` và capability `data_write`
+- [fix] (schema,api,V3-03): đồng nhất `MythicAssetsApi.schemaVersion()` với `MythicAssetsCore.SCHEMA_VERSION` (`1`), nâng `API_VERSION` lên `"3.1"`, cải thiện thông báo `E_SCHEMA_INVALID` kèm giá trị nhận được và cách sửa
+- [fix] (author,V3-04,I02): `ThemePaletteSwapper.activateDraft` và `restoreBackup` xác thực toàn bộ cây pack ứng viên (gồm sibling packs + `importsDir`) trước khi thay thế; nối `DraftLockStore` bền vững (`draft-locks.json`, `verifyContentSha`) và `namespaceMutationLock` vào `/ma author` và `/ma import`
+- [fix] (migration,V3-05): `DataMigrationDryRunner` kiểm tra tất cả kho trước khi ghi, chỉ dọn tệp tạm do chính công cụ sở hữu (không xóa `unrelated.tmp`), và sao lưu theo từng lần chạy tại `.migration-backups/run-<timestamp>/` + `manifest.json` (giữ `.bak` tương thích ngược)
+- [fix] (catalog,V3-06): bổ sung `PackCatalogIndex.loadValidated` (bắt JSON lỗi/rỗng/ID trùng) và `PackDependencyResolver.UninstallStatus` (`SAFE`, `BLOCKED_DEPENDENTS` trực tiếp + gián tiếp, `NOT_FOUND`, `CATALOG_EMPTY_OR_UNKNOWN`, `CYCLE_DETECTED`); `/ma catalog` kiểm tra quyền trước khi đọc tệp và không báo an toàn sai
+- [fix] (cache,V3-07,I04): `PackBuildCache` giới hạn LRU theo số mục/byte, đưa `ZipSafetyLimits` vào khóa vân tay, lưu cảnh báo xác thực; `DeterministicPackBuilder` đóng dấu lại `buildId` mới trên manifest và snapshot khi trúng cache; nối `/ma build [--clean]` với cờ `build.cache.enabled: false` (mặc định tắt để benchmark)
+- [fix] (i18n,diag,perf,V3-08,I03,I05): `ItemsAdderImporter` đếm riêng `dictionary_read`/`dictionary_written`/`dictionary_skipped`, cảnh báo trùng khóa khác tệp, xuất dictionary thuần theo locale sang `translations-import/<ns>/<locale>.yml` (giữ nguyên hành vi R09a cho dictionary phẳng); nối `MessageCatalog` (VI/EN), 20-arg `SupportBundleGenerator` vào `/ma diag` & `/ma status`, và bộ lấy mẫu MSPT phản chiếu từ Paper (`paper.getTickTimes` / `paper.getAverageTickTime` / `unavailable` → `chưa có dữ liệu`)
+- [test] (core,paper): thêm `V31FixesAndHardeningCoreTest` (`A01`, `A03–A08`, `I02`, `I05`) và `V31FixesAndIntegrationPaperTest` (`A02`/`I01`, `A03`, `A06`, `I02`, `I03`, `I05`). *(Xác minh headless JVM, JaCoCo, PIT, sample-addon & ma trận 5 bản Paper API; các bài server/client thật `P01–P10`, `G01–G03` chưa chạy trong CI headless.)*
+
 ## 2026-12-30 — v3.0.0 (Format Stability Contract, Self-Hosted Pack Catalog & Full Verification)
 
 - [feat] (compat): thêm `FormatCompatibilityMatrix` tách riêng phiên bản plugin (`3.0.0`), API (`3.0`), schema (`3`) và định dạng dữ liệu (`3`), từ chối ghi khi gặp dữ liệu mới hơn (`REFUSE_WRITE_TOO_NEW`)

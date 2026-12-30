@@ -63,8 +63,10 @@ Supported top-level sections:
 
 See `fixtures/packs/shadowmancer_full/pack.yml`, `fixtures/showcase_packs/`, [docs/pack-delivery.md](pack-delivery.md), and [docs/importer.md](importer.md) for full details.
 
-## Bổ sung v2.4 – v3.0.0
+## Bổ sung v2.4 – v3.1.0
 
+- **`schema: 1`**: phiên bản pack schema duy nhất được `PackLoader`, `MythicAssetsCore.SCHEMA_VERSION` và `MythicAssetsApi.schemaVersion()` công bố/chấp nhận (`v3.1.0`, API `3.1`).
 - **`messages.language`** (`config.yml`): `"vi"` (mặc định) hoặc `"en"`, fallback về `en` rồi `[missing:<key>]`.
-- **`data/format-meta.json`** (`DataMigrationDryRunner`): sidecar JSON ghi `formatVersion` (`3`), `pluginVersion` (`"3.0.0"`), và metadata từng kho (`wardrobe.json`, `pets.json`, `mounts.json`, `player-stats.json`, `boss-rewards.json`) gồm `recordCount` và `sha256`. Nếu `formatVersion > 3`, plugin từ chối ghi (`REFUSE_WRITE_TOO_NEW`).
-- **`catalog.json`** (`PackCatalogIndex`): mảng các `CatalogEntry` (`id`, `version`, `author`, `license`, `dependencies`, `namespaces`, `requiredRenderers`, `sha256`, `previewPath`, `uninstallNotes`, `revoked`). Không cho phép tệp thực thi (`.class`, `.jar`, `.sh`, `.bat`, `.exe`, `.ps1`) trong gói nội dung.
+- **`build.cache`** (`config.yml`): `enabled: false` (mặc định tắt để benchmark), `max-entries: 8`, `max-mb: 64`.
+- **`data/format-meta.json`** (`DataMigrationDryRunner`): sidecar JSON ghi `formatVersion` (`3`), `pluginVersion` (`"3.1.0"`), và metadata từng kho (`wardrobe.json`, `pets.json`, `mounts.json`, `player-stats.json`, `boss-rewards.json`) gồm `recordCount` và `sha256`. Nếu `formatVersion > 3` hoặc metadata hỏng/thiếu `formatVersion`, plugin fail-closed khóa ghi từ lúc boot.
+- **`catalog.json`** (`PackCatalogIndex`): mảng các `CatalogEntry` (`id`, `version`, `author`, `license`, `dependencies`, `namespaces`, `requiredRenderers`, `sha256`, `previewPath`, `uninstallNotes`, `revoked`). Xác thực chặt bằng `loadValidated` (bắt JSON lỗi/rỗng/ID trùng). Không cho phép tệp thực thi (`.class`, `.jar`, `.sh`, `.bat`, `.exe`, `.ps1`) trong gói nội dung.
