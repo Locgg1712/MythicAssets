@@ -1,5 +1,7 @@
 # Roadmap
 
+Xem [kế hoạch phát triển và kiểm thử v2.0.1–v3.0](KE-HOACH-CAI-TIEN-V2-V3.md) để theo dõi các mốc sau v2.0.0.
+
 > **v0.5.0** bổ sung benchmark unique-model/texture vs shared-texture ([benchmarks.md](benchmarks.md)), engine migration runtime từ ItemsAdder (`/ma migrate itemsadder`), và công cụ quản trị diff/conflict/preview (`/ma diff`, `/ma apply <build> --preview`, `/ma conflicts`).
 > **v0.4.1** đã hoàn thành toàn bộ Sprint 8 (bảo toàn dữ liệu import, khôi phục build, kho đồ nội thất dùng chung, sửa `itemModelKey` Shadow Staff) và mục phân phối pack async/cache có giới hạn của Sprint 9.
 > Xem [đánh giá v0.4.0 và kết quả sửa lỗi](review-v0.4.0.md).
