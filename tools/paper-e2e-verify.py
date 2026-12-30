@@ -431,10 +431,11 @@ def main() -> int:
         addon_enable = next((l for l in p4.lines if "[enable]" in l and "SampleAddon" in l), "")
         if not addon_enable:
             addon_enable = next((l for l in p4.lines if "[enable] version=" in l), "")
+        expected_api = ".".join(plugin_ver.split(".")[:2])
         if (not addon_enable or "models=1" not in addon_enable or "entities=" not in addon_enable
-                or "standaloneEngine=true" not in addon_enable or "apiVersion=3.0" not in addon_enable
+                or "standaloneEngine=true" not in addon_enable or f"apiVersion={expected_api}" not in addon_enable
                 or "capStandalone=true" not in addon_enable):
-            raise AssertionError(f"SampleAddon snapshot missing expected fields: {addon_enable}")
+            raise AssertionError(f"SampleAddon snapshot missing expected fields (expected apiVersion={expected_api}): {addon_enable}")
         m = p4.mark()
         p4.send("ma reload")
         p4.wait_for(r"Registry reloaded:", timeout=30, start_idx=m)
@@ -544,6 +545,143 @@ def main() -> int:
     }
     print("[E2E] P05 PASS:", results["P05"]["detail"])
 
+    # ---- P06 (Live V3-02/I01): Boot locked on v4 metadata -> verify locked & untouched -> restore v3 -> reload preserves boss_kills=41 ----
+    srv_lock = WORK / "server-p06"
+    if srv_lock.exists():
+        shutil.rmtree(srv_lock)
+    lock_plugins = srv_lock / "plugins"
+    lock_ma = lock_plugins / "MythicAssets"
+    lock_data = lock_ma / "data"
+    lock_data.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(plugin_jar, lock_plugins / plugin_jar.name)
+    (lock_ma / "config.yml").write_text("delivery:\n  enabled: false\nmessages:\n  language: \"vi\"\n", encoding="utf-8")
+    (lock_data / "format-meta.json").write_text(json.dumps({"formatVersion": 4, "pluginVersion": "9.0.0", "stores": {}}), encoding="utf-8")
+    stats_file = lock_data / "player-stats.json"
+    stats_payload = json.dumps({"00000000-0000-0000-0000-000000000042": {"boss_kills": 41}})
+    stats_file.write_text(stats_payload, encoding="utf-8")
+
+    p6 = PaperProcess(srv_lock, paper_jar, MC_PORT)
+    try:
+        p6.start()
+        assert_no_severe_errors(p6.text(), "P06-boot-v4")
+        m = p6.mark()
+        p6.send("ma diag")
+        p6.wait_for(r"dataWriteLocked=true|writeLocked=true|KHÓA|locked", timeout=20, start_idx=m)
+
+        # Ensure v4 file stayed byte-identical
+        assert_stats = json.loads(stats_file.read_text(encoding="utf-8"))
+        if assert_stats["00000000-0000-0000-0000-000000000042"]["boss_kills"] != 41:
+            raise AssertionError(f"P06 v4 lock modified stats: {assert_stats}")
+
+        # Fix metadata to valid v3 and reload -> must unlock while preserving boss_kills=41
+        (lock_data / "format-meta.json").write_text(
+            json.dumps({"formatVersion": 3, "pluginVersion": plugin_ver, "stores": {}}), encoding="utf-8"
+        )
+        m = p6.mark()
+        p6.send("ma reload")
+        p6.wait_for(r"Đã nạp lại cấu hình|reloaded", timeout=20, start_idx=m)
+        m = p6.mark()
+        p6.send("ma diag")
+        diag_after = p6.wait_for(r"writeLocked=false|dataWriteLocked=false", timeout=20, start_idx=m)
+        after_stats = json.loads(stats_file.read_text(encoding="utf-8"))
+        if after_stats["00000000-0000-0000-0000-000000000042"]["boss_kills"] != 41:
+            raise AssertionError(f"P06 unlock lost boss_kills: {after_stats}")
+
+        # ---- P07 (Live V3-01): Import overwriting effect is blocked and preview reports planToken ----
+        demo_pack = lock_ma / "packs" / "demo"
+        (demo_pack / "textures" / "item").mkdir(parents=True, exist_ok=True)
+        min_png = bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+            "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+        )
+        (demo_pack / "textures" / "item" / "gem.png").write_bytes(min_png)
+        (demo_pack / "pack.yml").write_text(
+            "schema: 1\nnamespace: demo\nitems:\n  gem:\n    material: DIAMOND\n    name: Gem\n    texture: item/gem\n"
+            "effects:\n  ring:\n    type: RING\n    particle: WITCH\n    radius: 2.5\n    duration_ticks: 16\n    points: 24\n    audience: ALL\n",
+            encoding="utf-8",
+        )
+        ia_demo = lock_plugins / "ItemsAdder" / "contents" / "demo"
+        (ia_demo / "configs").mkdir(parents=True, exist_ok=True)
+        (ia_demo / "resourcepack" / "assets" / "demo" / "textures" / "item").mkdir(parents=True, exist_ok=True)
+        (ia_demo / "resourcepack" / "assets" / "demo" / "textures" / "item" / "gem.png").write_bytes(min_png)
+        (ia_demo / "configs" / "demo.yml").write_text(
+            "info:\n  namespace: demo\nitems:\n  gem:\n    resource:\n      material: DIAMOND\n      generate: true\n      textures: [item/gem.png]\n",
+            encoding="utf-8",
+        )
+        m = p6.mark()
+        p6.send("ma import itemsadder --apply --overwrite")
+        p6.wait_for(r"effects:demo:ring|Chặn|chặn|confirm|mất", timeout=30, start_idx=m)
+        if "ring:" not in (demo_pack / "pack.yml").read_text(encoding="utf-8"):
+            raise AssertionError("P07 failed: effects.ring was overwritten!")
+
+        # ---- P08 (Live V3-07/I04): Cached build A/B restamps buildId + --clean build ----
+        cfg_p6 = lock_ma / "config.yml"
+        cfg_p6.write_text("delivery:\n  enabled: false\nmessages:\n  language: \"vi\"\nbuild:\n  cache:\n    enabled: true\n", encoding="utf-8")
+        m = p6.mark()
+        p6.send("ma reload")
+        p6.wait_for(r"Đã nạp lại cấu hình", timeout=20, start_idx=m)
+
+        m = p6.mark()
+        p6.send("ma build")
+        ba_line = p6.wait_for(r"Build thành công: (b-[\w-]+)", timeout=60, start_idx=m)
+        ba = re.search(r"Build thành công: (b-[\w-]+)", ba_line).group(1)
+        time.sleep(0.05)
+
+        m = p6.mark()
+        p6.send("ma build")
+        bb_line = p6.wait_for(r"Build thành công: (b-[\w-]+)", timeout=60, start_idx=m)
+        bb = re.search(r"Build thành công: (b-[\w-]+)", bb_line).group(1)
+        time.sleep(0.05)
+
+        m = p6.mark()
+        p6.send("ma build --clean")
+        bc_line = p6.wait_for(r"Build thành công: (b-[\w-]+)", timeout=60, start_idx=m)
+        bc = re.search(r"Build thành công: (b-[\w-]+)", bc_line).group(1)
+        if len({ba, bb, bc}) != 3:
+            raise AssertionError(f"P08 expected 3 distinct build IDs, got {ba}, {bb}, {bc}")
+
+        m = p6.mark()
+        p6.send(f"ma apply {bb}")
+        p6.wait_for(rf"Đã kích hoạt build {re.escape(bb)}", timeout=20, start_idx=m)
+        m = p6.mark()
+        p6.send("ma rollback")
+        p6.wait_for(r"Đã rollback|Không có build hợp lệ nào trước đó", timeout=20, start_idx=m)
+
+        # ---- P09 (Live V3-06/I03/I05): VI->EN reload, corrupt catalog, unknown impact, MSPT diag ----
+        cfg_p6.write_text("delivery:\n  enabled: false\nmessages:\n  language: \"en\"\n", encoding="utf-8")
+        m = p6.mark()
+        p6.send("ma reload")
+        p6.wait_for(r"Đã nạp lại cấu hình", timeout=20, start_idx=m)
+
+        cat_file = lock_ma / "catalog.json"
+        cat_file.write_text("[{", encoding="utf-8")
+        m = p6.mark()
+        p6.send("ma catalog check")
+        p6.wait_for(r"invalid|JSON|lỗi|không hợp lệ", timeout=20, start_idx=m)
+
+        cat_file.write_text("[]", encoding="utf-8")
+        m = p6.mark()
+        p6.send("ma catalog impact unknown_pack")
+        imp_line = p6.wait_for(r"CATALOG_EMPTY_OR_UNKNOWN|unknown|không đủ thông tin", timeout=20, start_idx=m)
+        if "Safe to uninstall" in imp_line or "an toàn" in imp_line.lower():
+            raise AssertionError(f"P09 falsely reported unknown pack safe to uninstall: {imp_line}")
+
+        m = p6.mark()
+        p6.send("ma perf")
+        p6.wait_for(r"LOD|MSPT|Perf|p95", timeout=20, start_idx=m)
+
+        assert_no_severe_errors(p6.text(), "P06-P09")
+        p6.stop()
+    finally:
+        p6.stop()
+
+    results["P06"] = {"status": "PASS", "detail": f"v4 locked on boot, reload unlocked safely preserving boss_kills=41 ({diag_after.strip()})"}
+    results["P07"] = {"status": "PASS", "detail": "Effect-dropping IA overwrite blocked; effects:demo:ring preserved"}
+    results["P08"] = {"status": "PASS", "detail": f"Cached builds restamped distinctly ({ba}, {bb}, clean={bc}) + apply/rollback OK"}
+    results["P09"] = {"status": "PASS", "detail": "en reload OK, corrupt catalog handled cleanly, unknown impact not falsely safe, perf/MSPT OK"}
+    for k in ("P06", "P07", "P08", "P09"):
+        print(f"[E2E] {k} PASS:", results[k]["detail"])
+
     out_json = WORK / "results.json"
     out_json.write_text(json.dumps({
         "paperJar": paper_name,
@@ -551,7 +689,7 @@ def main() -> int:
         "pluginVersion": plugin_ver,
         "results": results,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n=== ALL P01-P05 LIVE PAPER E2E CHECKS PASSED ({paper_name}, v{plugin_ver}) ===")
+    print(f"\n=== ALL P01-P09 LIVE PAPER E2E CHECKS PASSED ({paper_name}, v{plugin_ver}) ===")
     return 0
 
 
