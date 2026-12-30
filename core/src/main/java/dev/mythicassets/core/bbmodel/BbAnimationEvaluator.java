@@ -53,6 +53,71 @@ public final class BbAnimationEvaluator {
         }
     }
 
+    public enum AnimationPriority {
+        IDLE(0),
+        WALK(1),
+        ACTION(2),
+        HIT(3),
+        DEATH(4);
+
+        private final int rank;
+
+        AnimationPriority(int rank) {
+            this.rank = rank;
+        }
+
+        public int rank() {
+            return rank;
+        }
+
+        public boolean canOverride(AnimationPriority current) {
+            return current == null || this.rank >= current.rank;
+        }
+    }
+
+    public static double lerpAngleDegrees(double fromDeg, double toDeg, double alpha) {
+        double t = Math.max(0.0, Math.min(1.0, Double.isFinite(alpha) ? alpha : 1.0));
+        double diff = ((toDeg - fromDeg + 540.0) % 360.0) - 180.0;
+        if (diff < -180.0) {
+            diff += 360.0;
+        }
+        return fromDeg + diff * t;
+    }
+
+    public static Map<String, BonePose> blendPoses(
+        Map<String, BonePose> from,
+        Map<String, BonePose> to,
+        double alpha
+    ) {
+        if (to == null || to.isEmpty()) {
+            return Map.of();
+        }
+        if (from == null || from.isEmpty() || alpha >= 1.0) {
+            return to;
+        }
+        double t = Math.max(0.0, Math.min(1.0, Double.isFinite(alpha) ? alpha : 1.0));
+        Map<String, BonePose> out = new LinkedHashMap<>();
+        for (Map.Entry<String, BonePose> e : to.entrySet()) {
+            BonePose target = e.getValue();
+            BonePose start = from.get(e.getKey());
+            if (start == null) {
+                out.put(e.getKey(), target);
+                continue;
+            }
+            double[] st = start.translationBlocks();
+            double[] tt = target.translationBlocks();
+            double[] sr = start.rotationDegrees();
+            double[] tr = target.rotationDegrees();
+            double[] ss = start.scale();
+            double[] ts = target.scale();
+            double[] bt = {st[0] + (tt[0] - st[0]) * t, st[1] + (tt[1] - st[1]) * t, st[2] + (tt[2] - st[2]) * t};
+            double[] br = {lerpAngleDegrees(sr[0], tr[0], t), lerpAngleDegrees(sr[1], tr[1], t), lerpAngleDegrees(sr[2], tr[2], t)};
+            double[] bs = {ss[0] + (ts[0] - ss[0]) * t, ss[1] + (ts[1] - ss[1]) * t, ss[2] + (ts[2] - ss[2]) * t};
+            out.put(e.getKey(), new BonePose(e.getKey(), bt, br, bs, target.visible(), target.emissive()));
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
     private BbAnimationEvaluator() {
     }
 

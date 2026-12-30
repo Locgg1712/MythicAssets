@@ -76,14 +76,21 @@ public final class StandaloneModelEngine implements Listener {
         final Entity host;
         final CompiledModel model;
         final Map<String, DisplayHandle> bones;
+        final String baseAnimation;
         String currentAnimation;
+        BbAnimationEvaluator.AnimationPriority currentPriority = BbAnimationEvaluator.AnimationPriority.IDLE;
         double animTimeSeconds;
+        Map<String, BbAnimationEvaluator.BonePose> blendFromPoses;
+        double blendElapsedSeconds;
+        double blendDurationSeconds;
+        long tickCounter;
 
         ActiveRig(Entity host, CompiledModel model, Map<String, DisplayHandle> bones, String defaultAnim) {
             this.hostId = host.getUniqueId();
             this.host = host;
             this.model = model;
             this.bones = bones;
+            this.baseAnimation = defaultAnim;
             this.currentAnimation = defaultAnim;
             this.animTimeSeconds = 0.0;
         }
@@ -197,6 +204,15 @@ public final class StandaloneModelEngine implements Listener {
     }
 
     public boolean playAnimation(Entity host, String animationName) {
+        return playAnimation(host, animationName, BbAnimationEvaluator.AnimationPriority.ACTION, 0.0);
+    }
+
+    public boolean playAnimation(
+        Entity host,
+        String animationName,
+        BbAnimationEvaluator.AnimationPriority priority,
+        double transitionSeconds
+    ) {
         if (host == null || animationName == null || animationName.isBlank()) {
             return false;
         }
@@ -208,10 +224,31 @@ public final class StandaloneModelEngine implements Listener {
         if (!rig.model.definition().hasAnimation(trimmed)) {
             return false;
         }
+        BbAnimationEvaluator.AnimationPriority reqPriority =
+            priority == null ? BbAnimationEvaluator.AnimationPriority.ACTION : priority;
+        if (!reqPriority.canOverride(rig.currentPriority) && !trimmed.equalsIgnoreCase(rig.currentAnimation)) {
+            return false;
+        }
+        if (transitionSeconds > 0.0 && Double.isFinite(transitionSeconds)) {
+            rig.blendFromPoses = BbAnimationEvaluator.evaluatePose(
+                rig.model.document(), rig.currentAnimation, rig.animTimeSeconds
+            );
+            rig.blendElapsedSeconds = 0.0;
+            rig.blendDurationSeconds = transitionSeconds;
+        } else {
+            rig.blendFromPoses = null;
+            rig.blendDurationSeconds = 0.0;
+        }
         rig.currentAnimation = trimmed;
+        rig.currentPriority = reqPriority;
         rig.animTimeSeconds = 0.0;
         applyRigPose(rig);
         return true;
+    }
+
+    public Optional<String> getActiveAnimation(UUID hostId) {
+        ActiveRig rig = hostId == null ? null : activeRigs.get(hostId);
+        return rig == null ? Optional.empty() : Optional.ofNullable(rig.currentAnimation);
     }
 
     public boolean stopAnimation(Entity host) {
@@ -223,6 +260,9 @@ public final class StandaloneModelEngine implements Listener {
             return false;
         }
         rig.currentAnimation = null;
+        rig.currentPriority = BbAnimationEvaluator.AnimationPriority.IDLE;
+        rig.blendFromPoses = null;
+        rig.blendDurationSeconds = 0.0;
         rig.animTimeSeconds = 0.0;
         applyRigPose(rig);
         return true;
@@ -320,7 +360,28 @@ public final class StandaloneModelEngine implements Listener {
             }
             if (rig.currentAnimation != null) {
                 rig.animTimeSeconds += deltaSeconds;
+                var animDef = rig.model.document().animations().get(rig.currentAnimation);
+                if (animDef != null
+                    && animDef.loopMode() == BbModelDocument.LoopMode.ONCE
+                    && animDef.lengthSeconds() > 0.0
+                    && rig.animTimeSeconds > animDef.lengthSeconds()
+                    && rig.baseAnimation != null
+                    && !rig.baseAnimation.equalsIgnoreCase(rig.currentAnimation)) {
+                    rig.currentAnimation = rig.baseAnimation;
+                    rig.currentPriority = BbAnimationEvaluator.AnimationPriority.IDLE;
+                    rig.animTimeSeconds = 0.0;
+                    rig.blendFromPoses = null;
+                    rig.blendDurationSeconds = 0.0;
+                }
             }
+            if (rig.blendFromPoses != null && rig.blendDurationSeconds > 0.0) {
+                rig.blendElapsedSeconds += deltaSeconds;
+                if (rig.blendElapsedSeconds >= rig.blendDurationSeconds) {
+                    rig.blendFromPoses = null;
+                    rig.blendDurationSeconds = 0.0;
+                }
+            }
+            rig.tickCounter++;
             applyRigPose(rig);
         }
         for (UUID id : stale) {
@@ -399,6 +460,10 @@ public final class StandaloneModelEngine implements Listener {
         Map<String, BbAnimationEvaluator.BonePose> poses = BbAnimationEvaluator.evaluatePose(
             rig.model.document(), rig.currentAnimation, rig.animTimeSeconds
         );
+        if (rig.blendFromPoses != null && rig.blendDurationSeconds > 0.0) {
+            double alpha = Math.min(1.0, rig.blendElapsedSeconds / rig.blendDurationSeconds);
+            poses = BbAnimationEvaluator.blendPoses(rig.blendFromPoses, poses, alpha);
+        }
         Location hostLoc = rig.host.getLocation();
         double scale = rig.model.definition().scale();
         for (Map.Entry<String, DisplayHandle> entry : rig.bones.entrySet()) {

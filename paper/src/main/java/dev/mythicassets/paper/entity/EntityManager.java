@@ -97,8 +97,40 @@ public final class EntityManager implements Listener {
 
     private final Map<UUID, SpawnedEntity> spawned = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveDisguise> disguises = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastToggleByEntity = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastNpcInteractByPlayer = new ConcurrentHashMap<>();
+    private final Map<UUID, Location> mobHomes = new ConcurrentHashMap<>();
+    private volatile long propToggleDebounceMs = 50L;
+    private volatile long npcInteractCooldownMs = 250L;
+    private volatile int activeMobCap = 50;
+    private volatile double defaultMobLeashDistance = 24.0;
+    private volatile boolean persistPropStateOnUnload = false;
     private volatile TaskHandle propTickTask;
     private final java.util.concurrent.atomic.AtomicLong propTickCount = new java.util.concurrent.atomic.AtomicLong();
+
+    public void setPropToggleDebounceMs(long ms) {
+        this.propToggleDebounceMs = Math.max(0L, ms);
+    }
+
+    public void setNpcInteractCooldownMs(long ms) {
+        this.npcInteractCooldownMs = Math.max(0L, ms);
+    }
+
+    public void setActiveMobCap(int cap) {
+        this.activeMobCap = Math.max(0, cap);
+    }
+
+    public void setDefaultMobLeashDistance(double dist) {
+        this.defaultMobLeashDistance = (Double.isFinite(dist) && dist > 0.0) ? dist : 24.0;
+    }
+
+    public void setPersistPropStateOnUnload(boolean persist) {
+        this.persistPropStateOnUnload = persist;
+    }
+
+    public boolean isPersistPropStateOnUnload() {
+        return persistPropStateOnUnload;
+    }
 
     public EntityManager(
         Plugin plugin,
@@ -169,6 +201,37 @@ public final class EntityManager implements Listener {
         return (se == null || se.propState == null) ? Optional.empty() : Optional.of(se.propState.state());
     }
 
+    public int activeMobCount() {
+        return mobHomes.size();
+    }
+
+    public int tickMobLeashes() {
+        int returned = 0;
+        for (Map.Entry<UUID, Location> entry : mobHomes.entrySet()) {
+            SpawnedEntity se = spawned.get(entry.getKey());
+            Location home = entry.getValue();
+            if (se == null || home == null || home.getWorld() == null) {
+                continue;
+            }
+            Location cur = se.entity.getLocation();
+            if (cur == null || cur.getWorld() == null) {
+                continue;
+            }
+            int cx = home.getBlockX() >> 4;
+            int cz = home.getBlockZ() >> 4;
+            if (!home.getWorld().isChunkLoaded(cx, cz)) {
+                continue; // Never force-load unloaded chunks (E16)
+            }
+            boolean differentWorld = !home.getWorld().equals(cur.getWorld());
+            double maxDistSq = defaultMobLeashDistance * defaultMobLeashDistance;
+            if (differentWorld || cur.distanceSquared(home) > maxDistSq) {
+                se.entity.teleport(home);
+                returned++;
+            }
+        }
+        return returned;
+    }
+
     public ActionResult spawnEntity(Location loc, AssetId entityId) {
         if (loc == null || entityId == null) {
             return new ActionResult(false, "Thiếu vị trí hoặc ID entity.", null);
@@ -177,6 +240,9 @@ public final class EntityManager implements Listener {
         EntityDefinition def = snap == null ? null : snap.entities().get(entityId.asString());
         if (def == null) {
             return new ActionResult(false, "Không tìm thấy entity: " + entityId, null);
+        }
+        if (def.role() == EntityDefinition.EntityRole.MOB && mobHomes.size() >= activeMobCap) {
+            return new ActionResult(false, "Đã đạt giới hạn mob hoạt động (" + activeMobCap + ").", null);
         }
         Optional<Entity> opt = spawner.spawn(loc, def);
         if (opt.isEmpty()) {
@@ -189,6 +255,9 @@ public final class EntityManager implements Listener {
             ? PropStateMachine.defaultGate()
             : null;
         spawned.put(entity.getUniqueId(), new SpawnedEntity(def, entity, psm));
+        if (def.role() == EntityDefinition.EntityRole.MOB) {
+            mobHomes.put(entity.getUniqueId(), loc.clone());
+        }
         updatePropTickScheduling();
         return new ActionResult(true, "Đã triệu hồi " + def.displayName() + " (" + def.role() + ").", entity);
     }
@@ -198,6 +267,8 @@ public final class EntityManager implements Listener {
             return false;
         }
         SpawnedEntity se = spawned.remove(entityId);
+        mobHomes.remove(entityId);
+        lastToggleByEntity.remove(entityId);
         if (se == null) {
             return false;
         }
@@ -218,8 +289,14 @@ public final class EntityManager implements Listener {
             return new ActionResult(false, "Đối tượng không thuộc MythicAssets.", null);
         }
         EntityDefinition def = se.definition;
+        long now = clockMs.getAsLong();
         if (def.role() == EntityDefinition.EntityRole.DECORATIVE && se.propState != null) {
-            PropStateMachine.PropState next = se.propState.toggle(clockMs.getAsLong());
+            Long lastToggle = lastToggleByEntity.get(target.getUniqueId());
+            if (lastToggle != null && propToggleDebounceMs > 0L && (now - lastToggle) < propToggleDebounceMs) {
+                return new ActionResult(false, "Đạo cụ đang chuyển trạng thái, vui lòng chờ giây lát.", target);
+            }
+            lastToggleByEntity.put(target.getUniqueId(), now);
+            PropStateMachine.PropState next = se.propState.toggle(now);
             String anim = se.propState.currentAnimation();
             if (betterModelHook != null && anim != null) {
                 betterModelHook.playEntityAnimation(target, anim);
@@ -228,20 +305,32 @@ public final class EntityManager implements Listener {
             return new ActionResult(true, def.displayName() + " -> " + next + " (" + anim + ").", target);
         }
         if (def.role() == EntityDefinition.EntityRole.NPC) {
+            String cdKey = player.getUniqueId() + "|" + target.getUniqueId();
+            Long lastClick = lastNpcInteractByPlayer.get(cdKey);
+            if (lastClick != null && npcInteractCooldownMs > 0L && (now - lastClick) < npcInteractCooldownMs) {
+                return new ActionResult(false, "Vui lòng chờ trước khi tương tác lại NPC.", target);
+            }
+            lastNpcInteractByPlayer.put(cdKey, now);
+            boolean cancelled = false;
+            try {
+                if (Bukkit.getServer() != null) {
+                    MythicNpcInteractEvent ev = new MythicNpcInteractEvent(
+                        player, def.id(), target, def.questHookId(), def.greetingMessage()
+                    );
+                    Bukkit.getPluginManager().callEvent(ev);
+                    cancelled = ev.isCancelled();
+                }
+            } catch (Throwable ignored) {
+                // Headless unit test without Bukkit server.
+            }
+            if (cancelled) {
+                return new ActionResult(false, "Tương tác NPC đã bị addon hủy.", target);
+            }
             if (def.interactAnimation() != null && betterModelHook != null) {
                 betterModelHook.playEntityAnimation(target, def.interactAnimation());
             }
             if (def.greetingMessage() != null && !def.greetingMessage().isBlank()) {
                 player.sendMessage("[" + def.displayName() + "] " + def.greetingMessage());
-            }
-            try {
-                if (Bukkit.getServer() != null) {
-                    Bukkit.getPluginManager().callEvent(new MythicNpcInteractEvent(
-                        player, def.id(), target, def.questHookId(), def.greetingMessage()
-                    ));
-                }
-            } catch (Throwable ignored) {
-                // Headless unit test without Bukkit server.
             }
             return new ActionResult(true, "Đã tương tác NPC " + def.displayName() + ".", target);
         }

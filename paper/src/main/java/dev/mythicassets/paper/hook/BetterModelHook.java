@@ -142,11 +142,25 @@ public final class BetterModelHook {
         if (entity == null || modelId == null || modelId.isBlank()) {
             return false;
         }
+        dev.mythicassets.core.model.BbModelDefinition.RendererMode mode =
+            targetMode == null ? dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO : targetMode;
+        // Validate candidate backend BEFORE detaching current renderer (E13)
+        boolean bmCandidate = (mode == dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO
+            || mode == dev.mythicassets.core.model.BbModelDefinition.RendererMode.BETTERMODEL)
+            && backend.isAvailable() && backend.hasModel(modelId);
+        boolean saCandidate = (mode == dev.mythicassets.core.model.BbModelDefinition.RendererMode.AUTO
+            || mode == dev.mythicassets.core.model.BbModelDefinition.RendererMode.STANDALONE)
+            && fallbackBackend != null && fallbackBackend.isAvailable() && fallbackBackend.hasModel(modelId);
+        if (!bmCandidate && !saCandidate) {
+            return false;
+        }
         java.util.UUID id = entity.getUniqueId();
         OwnedBinding prev = id == null ? null : activeOwners.get(id);
-        boolean attached = attachModel(entity, modelId, targetMode);
+        boolean attached = attachModel(entity, modelId, mode);
         if (attached && prev != null && id != null) {
             previousOwners.put(id, prev);
+        } else if (!attached && prev != null && id != null) {
+            activeOwners.put(id, prev);
         }
         return attached;
     }

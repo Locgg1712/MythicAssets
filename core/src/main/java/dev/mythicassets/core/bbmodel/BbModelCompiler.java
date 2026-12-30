@@ -24,13 +24,19 @@ public final class BbModelCompiler {
 
     public record CompileOutput(
         Map<String, byte[]> files,
-        Map<String, String> boneItemModels
+        Map<String, String> boneItemModels,
+        java.util.List<String> warnings
     ) {
+        public CompileOutput(Map<String, byte[]> files, Map<String, String> boneItemModels) {
+            this(files, boneItemModels, java.util.List.of());
+        }
+
         public CompileOutput {
             files = files == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(files));
             boneItemModels = boneItemModels == null
                 ? Map.of()
                 : Collections.unmodifiableMap(new TreeMap<>(boneItemModels));
+            warnings = warnings == null ? java.util.List.of() : java.util.List.copyOf(warnings);
         }
     }
 
@@ -49,6 +55,7 @@ public final class BbModelCompiler {
         Map<String, byte[]> files = new TreeMap<>();
         Map<String, String> boneItemModels = new TreeMap<>();
         Map<String, Integer> slugCounts = new HashMap<>();
+        java.util.List<String> warnings = new java.util.ArrayList<>();
 
         String ns = modelId.namespace();
         String basePath = modelId.path();
@@ -65,9 +72,9 @@ public final class BbModelCompiler {
         }
 
         for (BbModelDocument.BbBone bone : doc.rootBones()) {
-            compileBoneRecursive(bone, ns, basePath, doc, effectiveScale, textureKeys, slugCounts, files, boneItemModels);
+            compileBoneRecursive(bone, ns, basePath, doc, effectiveScale, textureKeys, slugCounts, files, boneItemModels, warnings);
         }
-        return new CompileOutput(files, boneItemModels);
+        return new CompileOutput(files, boneItemModels, warnings);
     }
 
     private static void compileBoneRecursive(
@@ -79,7 +86,8 @@ public final class BbModelCompiler {
         Map<Integer, String> textureKeys,
         Map<String, Integer> slugCounts,
         Map<String, byte[]> files,
-        Map<String, String> boneItemModels
+        Map<String, String> boneItemModels,
+        java.util.List<String> warnings
     ) {
         if (!bone.cubeUuids().isEmpty()) {
             String boneKey = uniqueSlug(bone.name(), slugCounts);
@@ -87,7 +95,7 @@ public final class BbModelCompiler {
             String modelJsonPath = "assets/" + ns + "/models/bb/" + basePath + "/" + boneKey + ".json";
             String itemJsonPath = "assets/" + ns + "/items/bb/" + basePath + "/" + boneKey + ".json";
 
-            JsonObject modelJson = buildBoneModelJson(bone, doc, scale, textureKeys);
+            JsonObject modelJson = buildBoneModelJson(bone, doc, scale, textureKeys, warnings);
             files.put(modelJsonPath, GSON.toJson(modelJson).getBytes(StandardCharsets.UTF_8));
 
             JsonObject itemJson = new JsonObject();
@@ -100,7 +108,7 @@ public final class BbModelCompiler {
             boneItemModels.put(bone.name(), modelKey);
         }
         for (BbModelDocument.BbBone child : bone.children()) {
-            compileBoneRecursive(child, ns, basePath, doc, scale, textureKeys, slugCounts, files, boneItemModels);
+            compileBoneRecursive(child, ns, basePath, doc, scale, textureKeys, slugCounts, files, boneItemModels, warnings);
         }
     }
 
@@ -108,7 +116,8 @@ public final class BbModelCompiler {
         BbModelDocument.BbBone bone,
         BbModelDocument doc,
         double scale,
-        Map<Integer, String> textureKeys
+        Map<Integer, String> textureKeys,
+        java.util.List<String> warnings
     ) {
         JsonObject root = new JsonObject();
         JsonArray texSize = new JsonArray();
@@ -133,18 +142,20 @@ public final class BbModelCompiler {
             if (cube == null) {
                 continue;
             }
-            elements.add(buildElementJson(cube, pivot, scale, doc.resolution(), textureKeys));
+            elements.add(buildElementJson(bone.name(), cube, pivot, scale, doc.resolution(), textureKeys, warnings));
         }
         root.add("elements", elements);
         return root;
     }
 
     private static JsonObject buildElementJson(
+        String boneName,
         BbModelDocument.BbCube cube,
         double[] pivot,
         double scale,
         BbModelDocument.BbResolution resolution,
-        Map<Integer, String> textureKeys
+        Map<Integer, String> textureKeys,
+        java.util.List<String> warnings
     ) {
         JsonObject el = new JsonObject();
         double[] rawFrom = cube.from();
@@ -154,12 +165,12 @@ public final class BbModelCompiler {
         for (int i = 0; i < 3; i++) {
             double a = (rawFrom[i] - pivot[i]) * scale + 8.0;
             double b = (rawTo[i] - pivot[i]) * scale + 8.0;
-            from[i] = clampModelCoord(Math.min(a, b));
-            to[i] = clampModelCoord(Math.max(a, b));
+            from[i] = clampModelCoord(Math.min(a, b), boneName, "from[" + i + "]", warnings);
+            to[i] = clampModelCoord(Math.max(a, b), boneName, "to[" + i + "]", warnings);
         }
         el.add("from", vec3Json(from));
         el.add("to", vec3Json(to));
-        JsonObject rotationObj = buildCubeRotationJson(cube, pivot, scale);
+        JsonObject rotationObj = buildCubeRotationJson(boneName, cube, pivot, scale, warnings);
         if (rotationObj != null) {
             el.add("rotation", rotationObj);
         }
@@ -196,7 +207,13 @@ public final class BbModelCompiler {
         return seen == 1 ? base : base + "_" + seen;
     }
 
-    private static JsonObject buildCubeRotationJson(BbModelDocument.BbCube cube, double[] bonePivot, double scale) {
+    private static JsonObject buildCubeRotationJson(
+        String boneName,
+        BbModelDocument.BbCube cube,
+        double[] bonePivot,
+        double scale,
+        java.util.List<String> warnings
+    ) {
         double[] rot = cube.rotation();
         double ax = Math.abs(rot[0]);
         double ay = Math.abs(rot[1]);
@@ -204,6 +221,10 @@ public final class BbModelCompiler {
         double maxAbs = Math.max(ax, Math.max(ay, az));
         if (maxAbs < 1e-4) {
             return null;
+        }
+        int nonZeroAxes = (ax > 1e-4 ? 1 : 0) + (ay > 1e-4 ? 1 : 0) + (az > 1e-4 ? 1 : 0);
+        if (nonZeroAxes > 1 && warnings != null) {
+            warnings.add("Bone '" + boneName + "' cube rotation has multiple axes; keeping dominant axis only.");
         }
         String axis;
         double angle;
@@ -218,10 +239,13 @@ public final class BbModelCompiler {
             angle = rot[2];
         }
         double clampedAngle = round(Math.max(-45.0, Math.min(45.0, angle)));
+        if (Math.abs(angle) > 45.0 && warnings != null) {
+            warnings.add("Bone '" + boneName + "' cube rotation " + round(angle) + "° clamped to " + clampedAngle + "° (limit [-45, 45]).");
+        }
         double[] rawOrigin = cube.origin();
         double[] origin = new double[3];
         for (int i = 0; i < 3; i++) {
-            origin[i] = clampModelCoord((rawOrigin[i] - bonePivot[i]) * scale + 8.0);
+            origin[i] = clampModelCoord((rawOrigin[i] - bonePivot[i]) * scale + 8.0, boneName, "origin[" + i + "]", warnings);
         }
         JsonObject obj = new JsonObject();
         obj.add("origin", vec3Json(origin));
@@ -230,8 +254,12 @@ public final class BbModelCompiler {
         return obj;
     }
 
-    private static double clampModelCoord(double v) {
-        return round(Math.max(-16.0, Math.min(32.0, v)));
+    private static double clampModelCoord(double v, String boneName, String field, java.util.List<String> warnings) {
+        double clamped = round(Math.max(-16.0, Math.min(32.0, v)));
+        if ((v < -16.0 || v > 32.0) && warnings != null) {
+            warnings.add("Bone '" + boneName + "' " + field + "=" + round(v) + " clamped to " + clamped + " (limit [-16, 32]).");
+        }
+        return clamped;
     }
 
     private static double round(double v) {
