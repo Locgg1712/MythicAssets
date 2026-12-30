@@ -87,6 +87,16 @@ public final class EffectManager implements Listener {
         return metricsTracker;
     }
 
+    public boolean shouldRenderForViewer(boolean isCombatTelegraph, double distanceBlocks) {
+        TickMetricsTracker tracker = this.metricsTracker;
+        TickMetricsTracker.AdaptiveLod lod = tracker != null ? tracker.recommendedLod() : TickMetricsTracker.AdaptiveLod.FULL;
+        return dev.mythicassets.core.perf.PerformanceBudgetGuard.shouldEmitEffect(
+            isCombatTelegraph,
+            dev.mythicassets.core.perf.PerformanceBudgetGuard.classifyDistance(distanceBlocks),
+            lod
+        );
+    }
+
     public boolean isShakeDisabled(UUID playerId) {
         return playerId != null && Boolean.TRUE.equals(disableShake.get(playerId));
     }

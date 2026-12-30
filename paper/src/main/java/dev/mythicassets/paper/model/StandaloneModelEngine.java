@@ -389,12 +389,19 @@ public final class StandaloneModelEngine implements Listener {
         }
     }
 
+    private final dev.mythicassets.core.bbmodel.PoseCache poseCache = new dev.mythicassets.core.bbmodel.PoseCache();
+
+    public dev.mythicassets.core.bbmodel.PoseCache getPoseCache() {
+        return poseCache;
+    }
+
     public void shutdown() {
         stopTickTask();
         for (UUID id : new ArrayList<>(activeRigs.keySet())) {
             detachById(id);
         }
         models.clear();
+        poseCache.clear();
     }
 
     public dev.mythicassets.paper.hook.BetterModelHook.Backend asFallbackBackend() {
@@ -457,8 +464,12 @@ public final class StandaloneModelEngine implements Listener {
     }
 
     private void applyRigPose(ActiveRig rig) {
-        Map<String, BbAnimationEvaluator.BonePose> poses = BbAnimationEvaluator.evaluatePose(
-            rig.model.document(), rig.currentAnimation, rig.animTimeSeconds
+        int tickBucket = (int) Math.round(rig.animTimeSeconds * 20.0);
+        Map<String, BbAnimationEvaluator.BonePose> poses = poseCache.getOrEvaluate(
+            rig.model.definition().id().asString(),
+            rig.currentAnimation,
+            tickBucket,
+            () -> BbAnimationEvaluator.evaluatePose(rig.model.document(), rig.currentAnimation, rig.animTimeSeconds)
         );
         if (rig.blendFromPoses != null && rig.blendDurationSeconds > 0.0) {
             double alpha = Math.min(1.0, rig.blendElapsedSeconds / rig.blendDurationSeconds);
