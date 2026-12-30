@@ -129,6 +129,9 @@ public final class MountManager implements Listener {
     }
 
     public boolean unlockMount(UUID playerId, String mountId) {
+        if (store.isWriteLocked()) {
+            return false;
+        }
         boolean ok = store.unlockMount(playerId, mountId);
         if (ok) {
             persistQuietly();
@@ -452,6 +455,9 @@ public final class MountManager implements Listener {
     }
 
     private void persistQuietly() {
+        if (store.isWriteLocked()) {
+            return;
+        }
         try {
             store.save();
         } catch (IOException ex) {

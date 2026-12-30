@@ -117,3 +117,10 @@ pets:
 messages:
   # Default plugin message language: "vi" or "en".
   language: "vi"
+
+build:
+  cache:
+    # Experimental full-build content cache (disabled by default until benchmarked on target server).
+    enabled: false
+    max-entries: 8
+    max-mb: 64

@@ -60,13 +60,14 @@ class V24SdkAndDiagPaperTest {
     @Test
     void c43C44C45ApiVersionCapabilitiesThreadSafetyAndNpcCancel() {
         MythicAssetsApi api = minimalApi(true, false, false);
-        assertEquals("3.0", api.apiVersion());
-        assertEquals(3, api.schemaVersion());
+        assertEquals("3.1", api.apiVersion());
+        assertEquals(1, api.schemaVersion());
         assertEquals(3, api.dataFormatVersion());
 
         assertTrue(api.hasCapability("standalone_models"));
         assertTrue(api.hasCapability("pack_catalog"));
         assertTrue(api.hasCapability("i18n"));
+        assertTrue(api.hasCapability("data_write"));
         assertFalse(api.hasCapability("bettermodel"));
         assertFalse(api.hasCapability("mythicmobs"));
         assertFalse(api.hasCapability("unknown_cap"));
@@ -74,6 +75,7 @@ class V24SdkAndDiagPaperTest {
 
         assertFalse(api.isMainThreadRequired("find"));
         assertFalse(api.isMainThreadRequired("listItemIds"));
+        assertFalse(api.isMainThreadRequired("isDataWriteLocked"));
         assertTrue(api.isMainThreadRequired("placeCustomBlock"));
         assertTrue(api.isMainThreadRequired(null));
 
@@ -92,8 +94,8 @@ class V24SdkAndDiagPaperTest {
         PackDeliveryManager delivery = new PackDeliveryManager(null, "", false, false, "pack");
         when(plugin.getActiveSnapshot()).thenReturn(AssetRegistrySnapshot.empty());
         when(plugin.getDeliveryManager()).thenReturn(delivery);
-        when(plugin.apiVersion()).thenReturn("3.0");
-        when(plugin.schemaVersion()).thenReturn(3);
+        when(plugin.apiVersion()).thenReturn("3.1");
+        when(plugin.schemaVersion()).thenReturn(1);
         when(plugin.dataFormatVersion()).thenReturn(3);
         when(plugin.activeBuildId()).thenReturn(Optional.of("b-test"));
         when(plugin.hasCapability("standalone_models")).thenReturn(true);
@@ -132,5 +134,6 @@ class V24SdkAndDiagPaperTest {
         assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "impact", "core_lib"}));
         assertTrue(adminOut.stream().anyMatch(s -> s.contains("Danh mục pack")));
         assertTrue(adminOut.stream().anyMatch(s -> s.contains("Catalog hợp lệ")));
+        assertTrue(adminOut.stream().anyMatch(s -> s.contains("CATALOG_EMPTY_OR_UNKNOWN")));
     }
 }

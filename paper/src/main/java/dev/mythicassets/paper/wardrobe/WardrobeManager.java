@@ -187,6 +187,9 @@ public final class WardrobeManager implements Listener {
     }
 
     public boolean unlockEmote(UUID playerId, String emoteId, String reason) {
+        if (store.isWriteLocked()) {
+            return false;
+        }
         boolean unlocked = store.unlockEmote(playerId, emoteId, reason);
         if (unlocked) {
             persistQuietly();
@@ -195,6 +198,9 @@ public final class WardrobeManager implements Listener {
     }
 
     public boolean unlockCosmetic(UUID playerId, String cosmeticId, String reason) {
+        if (store.isWriteLocked()) {
+            return false;
+        }
         boolean unlocked = store.unlockCosmetic(playerId, cosmeticId, reason);
         if (unlocked) {
             persistQuietly();
@@ -267,7 +273,7 @@ public final class WardrobeManager implements Listener {
         if (!preview && def.cooldownMs() > 0L) {
             emoteCooldownUntilMs.put(cdKey, now + def.cooldownMs());
         }
-        if (!preview && statsStore != null) {
+        if (!preview && statsStore != null && !statsStore.isWriteLocked()) {
             statsStore.incrementStat(uid, "emote_uses", 1.0);
             try {
                 statsStore.save();
@@ -514,7 +520,7 @@ public final class WardrobeManager implements Listener {
                 emoteCooldownUntilMs.put(inviter.getUniqueId() + "|" + def.id().asString(), now + def.cooldownMs());
                 emoteCooldownUntilMs.put(target.getUniqueId() + "|" + def.id().asString(), now + def.cooldownMs());
             }
-            if (statsStore != null) {
+            if (statsStore != null && !statsStore.isWriteLocked()) {
                 statsStore.incrementStat(inviter.getUniqueId(), "emote_uses", 1.0);
                 statsStore.incrementStat(target.getUniqueId(), "emote_uses", 1.0);
                 try {
@@ -631,6 +637,9 @@ public final class WardrobeManager implements Listener {
         if (player == null || cosmeticId == null) {
             return new ActionResult(false, "Thiếu thông tin cosmetic.");
         }
+        if (store.isWriteLocked()) {
+            return new ActionResult(false, "Dữ liệu đang bị khóa ghi: " + store.getWriteLockReason());
+        }
         AssetRegistrySnapshot snap = snapshotSupplier.get();
         CosmeticDefinition def = snap == null ? null : snap.cosmetics().get(cosmeticId.asString());
         if (def == null) {
@@ -737,6 +746,9 @@ public final class WardrobeManager implements Listener {
     public ActionResult unequipSlot(Player player, CosmeticDefinition.CosmeticSlot slot) {
         if (player == null || slot == null) {
             return new ActionResult(false, "Thiếu vị trí cosmetic.");
+        }
+        if (store.isWriteLocked()) {
+            return new ActionResult(false, "Dữ liệu đang bị khóa ghi: " + store.getWriteLockReason());
         }
         UUID uid = player.getUniqueId();
         Optional<String> removed = store.unequipSlot(uid, slot);
@@ -1034,6 +1046,9 @@ public final class WardrobeManager implements Listener {
     }
 
     private void persistQuietly() {
+        if (store.isWriteLocked()) {
+            return;
+        }
         try {
             store.save();
         } catch (IOException ex) {

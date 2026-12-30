@@ -169,15 +169,19 @@ public interface MythicAssetsApi {
     }
 
     default String apiVersion() {
-        return "3.0";
+        return dev.mythicassets.core.compat.FormatCompatibilityMatrix.API_VERSION;
     }
 
     default int schemaVersion() {
-        return 3;
+        return dev.mythicassets.core.MythicAssetsCore.SCHEMA_VERSION;
     }
 
     default int dataFormatVersion() {
-        return 3;
+        return dev.mythicassets.core.compat.FormatCompatibilityMatrix.DATA_FORMAT_VERSION;
+    }
+
+    default boolean isDataWriteLocked() {
+        return false;
     }
 
     default boolean hasCapability(String capability) {
@@ -188,6 +192,7 @@ public interface MythicAssetsApi {
             case "standalone_models" -> isStandaloneModelEngineAvailable();
             case "bettermodel" -> isBetterModelAvailable();
             case "mythicmobs" -> isMythicMobsAvailable();
+            case "data_write" -> !isDataWriteLocked();
             case "entities", "effects", "wardrobe", "pack_catalog", "i18n" -> true;
             default -> false;
         };
@@ -200,7 +205,7 @@ public interface MythicAssetsApi {
         return switch (operation.trim().toLowerCase(java.util.Locale.ROOT)) {
             case "find", "list", "listitemids", "listmodelids", "listentityids", "replaceemojis",
                  "findfontglyph", "registryversion", "activebuildid", "hascapability",
-                 "apiversion", "schemaversion", "dataformatversion" -> false;
+                 "apiversion", "schemaversion", "dataformatversion", "isdatawritelocked" -> false;
             default -> true;
         };
     }

@@ -206,7 +206,7 @@ public final class PetManager implements Listener {
 
     private void awardPetBond(Player owner, double delta) {
         dev.mythicassets.core.stats.PlayerStatsStore ss = statsStore;
-        if (owner == null || ss == null || delta <= 0.0) {
+        if (owner == null || ss == null || ss.isWriteLocked() || delta <= 0.0) {
             return;
         }
         double before = ss.getStat(owner.getUniqueId(), "pet_bond");
@@ -237,6 +237,9 @@ public final class PetManager implements Listener {
     }
 
     public boolean unlockPet(UUID ownerId, String petId) {
+        if (store.isWriteLocked()) {
+            return false;
+        }
         AssetRegistrySnapshot snap = snapshotSupplier.get();
         PetDefinition def = snap == null ? null : snap.pets().get(petId.toLowerCase(Locale.ROOT));
         String defaultVar = def != null ? def.defaultVariant() : "default";
@@ -501,6 +504,9 @@ public final class PetManager implements Listener {
     }
 
     private void persistQuietly() {
+        if (store.isWriteLocked()) {
+            return;
+        }
         try {
             store.save();
         } catch (IOException ex) {

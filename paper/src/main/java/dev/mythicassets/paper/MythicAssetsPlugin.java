@@ -116,6 +116,16 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private volatile String activeBuildId;
     private volatile Set<String> cachedMaterialNames = Set.of();
 
+    private volatile boolean dataWriteLocked = false;
+    private volatile String dataWriteLockReason = "";
+    private volatile dev.mythicassets.core.i18n.MessageCatalog messageCatalog =
+        new dev.mythicassets.core.i18n.MessageCatalog("vi");
+    private dev.mythicassets.core.author.DraftLockStore draftLockStore;
+    private volatile dev.mythicassets.core.zip.PackBuildCache packBuildCache;
+    private volatile boolean buildCacheEnabled = false;
+    private final Object namespaceMutationLock = new Object();
+    private org.bukkit.scheduler.BukkitTask msptSamplerTask;
+
     @Override
     public void onEnable() {
         lifecycleEpoch.incrementAndGet();
@@ -128,6 +138,17 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.buildsDir = root.resolve("builds");
         ensureDataDirectories();
         snapshotPaperMaterials();
+        applyLanguageConfig();
+        applyBuildCacheConfig();
+
+        this.draftLockStore = new dev.mythicassets.core.author.DraftLockStore(
+            root.resolve("draft-locks.json"), System::currentTimeMillis
+        );
+        try {
+            draftLockStore.load();
+        } catch (IOException ex) {
+            getLogger().warning("[DraftLockStore] Không thể nạp draft-locks.json: " + ex.getMessage());
+        }
 
         this.buildStore = new BuildStore(buildsDir, msg -> getLogger().warning("[BuildStore] " + msg));
         this.itemFactory = new PaperItemFactory(itemIdKey, getName().toLowerCase());
@@ -142,6 +163,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.petStore = new PetCollectionStore(root.resolve("data").resolve("pets.json"));
         this.mountStore = new MountOwnershipStore(root.resolve("data").resolve("mounts.json"));
         this.playerStatsStore = new dev.mythicassets.core.stats.PlayerStatsStore(root.resolve("data").resolve("player-stats.json"));
+
+        // V3-02 / I01: Check format compatibility BEFORE loading or writing any store
+        evaluateDataCompatibility(root.resolve("data"));
+
         try {
             rewardLedger.load();
         } catch (IOException ex) {
@@ -201,18 +226,17 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             this, itemFactory, customBlockManager, effectManager, betterModelHook, mythicMobsHook,
             rewardLedger, this::getActiveSnapshot, this::getEmojiReplacer,
             grant -> {
+                if (isDataWriteLocked()) {
+                    getLogger().warning("[BossReward] Bỏ qua cấp thưởng vì dữ liệu đang bị khóa ghi: " + dataWriteLockReason);
+                    return;
+                }
                 for (String emoteId : grant.unlockedEmotes()) {
                     wardrobeManager.unlockEmote(grant.playerId(), emoteId, "boss:" + grant.boss().id());
                 }
                 for (String cosId : grant.unlockedCosmetics()) {
                     wardrobeManager.unlockCosmetic(grant.playerId(), cosId, "boss:" + grant.boss().id());
                 }
-                playerStatsStore.incrementStat(grant.playerId(), "boss_kills", 1.0);
-                try {
-                    playerStatsStore.save();
-                } catch (IOException ex) {
-                    getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
-                }
+                incrementPlayerStat(grant.playerId(), "boss_kills", 1.0);
                 Player p = Bukkit.getPlayer(grant.playerId());
                 if (p != null) {
                     p.sendMessage("[MythicAssets] Đã mở khóa phần thưởng từ " + grant.boss().displayName()
@@ -281,6 +305,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         // Restore last good active build on startup (P03)
         buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
         hudManager.start();
+        startMsptSampler();
 
         String serverMc = PaperRuntimeCompat.detectServerMinecraftVersion();
         PaperRuntimeCompat.SupportTier supportTier = PaperRuntimeCompat.classifyVersion(serverMc);
@@ -306,6 +331,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", key=" + itemIdKey.asString()
             + ", activeBuild=" + (activeBuildId == null ? "none" : activeBuildId)
+            + ", dataWriteLocked=" + dataWriteLocked
+            + ", language=" + messageCatalog.language()
+            + ", buildCache=" + (buildCacheEnabled ? "enabled" : "disabled")
+            + ", msptSource=" + metricsTracker.serverMsptSource()
             + ", itemsAdderBridge=" + itemsAdderBridge.isAvailable() + ")");
     }
 
@@ -313,6 +342,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     public void onDisable() {
         // Invalidate epoch so in-flight async builds never apply after disable (P04)
         lifecycleEpoch.incrementAndGet();
+        if (msptSamplerTask != null) {
+            msptSamplerTask.cancel();
+            msptSamplerTask = null;
+        }
         if (bossEncounterManager != null) {
             bossEncounterManager.cancelAll();
         }
@@ -358,6 +391,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public String reloadPluginConfig() {
         reloadConfig();
+        applyLanguageConfig();
+        applyBuildCacheConfig();
+        evaluateDataCompatibility(getDataFolder().toPath().resolve("data"));
         boolean allowInVanilla = getConfig().getBoolean("crafting.allow-custom-items-in-vanilla-recipes", false);
         recipeManager.setAllowCustomInVanilla(allowInVanilla);
         applyItemUpdaterConfig();
@@ -396,7 +432,104 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             + ", protectionHooks=" + protectionService.activeHookNames()
             + ", delivery=" + deliveryManager.getDeliveryModeLabel()
             + ", http=" + httpState
+            + ", dataWriteLocked=" + dataWriteLocked
+            + ", language=" + messageCatalog.language()
+            + ", buildCache=" + (buildCacheEnabled ? "enabled" : "disabled")
             + ", activeBuild=" + activeBuildId();
+    }
+
+    public dev.mythicassets.core.compat.DataMigrationDryRunner.BootCompatibilityCheck evaluateDataCompatibility(Path dataDir) {
+        var check = dev.mythicassets.core.compat.DataMigrationDryRunner.inspectReadOnly(dataDir);
+        boolean locked = !check.canWrite();
+        String reason = locked ? check.reason() : "";
+        this.dataWriteLocked = locked;
+        this.dataWriteLockReason = reason;
+        if (rewardLedger != null) {
+            rewardLedger.setWriteLocked(locked, reason);
+        }
+        if (wardrobeStore != null) {
+            wardrobeStore.setWriteLocked(locked, reason);
+        }
+        if (petStore != null) {
+            petStore.setWriteLocked(locked, reason);
+        }
+        if (mountStore != null) {
+            mountStore.setWriteLocked(locked, reason);
+        }
+        if (playerStatsStore != null) {
+            playerStatsStore.setWriteLocked(locked, reason);
+        }
+        if (locked && getLogger() != null) {
+            getLogger().severe("[DataCompat] Khóa ghi dữ liệu để bảo vệ kho người chơi: " + reason);
+        }
+        return check;
+    }
+
+    private void applyLanguageConfig() {
+        String lang = getConfig().getString("messages.language", "vi");
+        this.messageCatalog = new dev.mythicassets.core.i18n.MessageCatalog(lang);
+    }
+
+    private void applyBuildCacheConfig() {
+        boolean enabled = getConfig().getBoolean("build.cache.enabled", false);
+        int maxEntries = Math.max(1, getConfig().getInt("build.cache.max-entries", 8));
+        long maxBytes = Math.max(1L, getConfig().getLong("build.cache.max-mb", 64L)) * 1024L * 1024L;
+        this.buildCacheEnabled = enabled;
+        this.packBuildCache = enabled ? new dev.mythicassets.core.zip.PackBuildCache(maxEntries, maxBytes) : null;
+    }
+
+    private void startMsptSampler() {
+        if (metricsTracker == null) {
+            return;
+        }
+        if (msptSamplerTask != null) {
+            msptSamplerTask.cancel();
+            msptSamplerTask = null;
+        }
+        org.bukkit.Server server = Bukkit.getServer();
+        if (server == null) {
+            metricsTracker.setServerMsptSource("unavailable");
+            return;
+        }
+        java.lang.reflect.Method tickTimesMethod = null;
+        java.lang.reflect.Method avgTickMethod = null;
+        try {
+            tickTimesMethod = server.getClass().getMethod("getTickTimes");
+        } catch (NoSuchMethodException ignored) {
+        }
+        if (tickTimesMethod == null) {
+            try {
+                avgTickMethod = server.getClass().getMethod("getAverageTickTime");
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        if (tickTimesMethod != null) {
+            final java.lang.reflect.Method m = tickTimesMethod;
+            metricsTracker.setServerMsptSource("paper.getTickTimes");
+            this.msptSamplerTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+                try {
+                    Object raw = m.invoke(server);
+                    if (raw instanceof long[] arr && arr.length > 0 && arr[0] > 0L) {
+                        metricsTracker.recordServerMsptNanos(arr[0]);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, 20L, 20L);
+        } else if (avgTickMethod != null) {
+            final java.lang.reflect.Method m = avgTickMethod;
+            metricsTracker.setServerMsptSource("paper.getAverageTickTime");
+            this.msptSamplerTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+                try {
+                    Object raw = m.invoke(server);
+                    if (raw instanceof Number n && n.doubleValue() > 0.0) {
+                        metricsTracker.recordServerMsptNanos((long) (n.doubleValue() * 1_000_000.0));
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, 20L, 20L);
+        } else {
+            metricsTracker.setServerMsptSource("unavailable");
+        }
     }
 
     private void applyItemUpdaterConfig() {
@@ -808,20 +941,27 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     @Override
     public void setPlayerStat(java.util.UUID playerId, String key, double value) {
-        if (playerStatsStore != null) {
-            playerStatsStore.setStat(playerId, key, value);
-            try {
-                playerStatsStore.save();
-            } catch (IOException ex) {
-                getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
+        if (isDataWriteLocked() || playerStatsStore == null || playerStatsStore.isWriteLocked()) {
+            if (getLogger() != null) {
+                getLogger().warning("[PlayerStatsStore] Từ chối ghi stat vì dữ liệu đang bị khóa ghi: " + dataWriteLockReason);
             }
+            return;
+        }
+        playerStatsStore.setStat(playerId, key, value);
+        try {
+            playerStatsStore.save();
+        } catch (IOException ex) {
+            getLogger().warning("[PlayerStatsStore] Không thể lưu player-stats.json: " + ex.getMessage());
         }
     }
 
     @Override
     public double incrementPlayerStat(java.util.UUID playerId, String key, double delta) {
-        if (playerStatsStore == null) {
-            return 0.0;
+        if (isDataWriteLocked() || playerStatsStore == null || playerStatsStore.isWriteLocked()) {
+            if (getLogger() != null) {
+                getLogger().warning("[PlayerStatsStore] Từ chối tăng stat vì dữ liệu đang bị khóa ghi: " + dataWriteLockReason);
+            }
+            return getPlayerStat(playerId, key);
         }
         double next = playerStatsStore.incrementStat(playerId, key, delta);
         try {
@@ -990,6 +1130,35 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return itemsAdderBridge;
     }
 
+    @Override
+    public boolean isDataWriteLocked() {
+        return dataWriteLocked;
+    }
+
+    public String getDataWriteLockReason() {
+        return dataWriteLockReason;
+    }
+
+    public dev.mythicassets.core.i18n.MessageCatalog getMessageCatalog() {
+        return messageCatalog;
+    }
+
+    public dev.mythicassets.core.author.DraftLockStore getDraftLockStore() {
+        return draftLockStore;
+    }
+
+    public dev.mythicassets.core.zip.PackBuildCache getPackBuildCache() {
+        return packBuildCache;
+    }
+
+    public boolean isBuildCacheEnabled() {
+        return buildCacheEnabled;
+    }
+
+    public Object getNamespaceMutationLock() {
+        return namespaceMutationLock;
+    }
+
     public long getLifecycleEpoch() {
         return lifecycleEpoch.get();
     }
@@ -1007,6 +1176,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             case "standalone_models" -> standaloneModelEngine != null;
             case "bettermodel" -> betterModelHook != null && betterModelHook.isAvailable();
             case "mythicmobs" -> mythicMobsHook != null && mythicMobsHook.isAvailable();
+            case "data_write" -> !isDataWriteLocked();
+            case "i18n" -> messageCatalog != null;
+            case "pack_catalog" -> true;
             default -> MythicAssetsApi.super.hasCapability(capability);
         };
     }

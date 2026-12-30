@@ -70,7 +70,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return switch (sub) {
             case "validate" -> handleValidate(sender);
             case "conflicts" -> handleConflicts(sender);
-            case "build" -> handleBuild(sender);
+            case "build" -> handleBuild(sender, args);
             case "diff" -> handleDiff(sender, args);
             case "apply" -> handleApply(sender, args);
             case "rollback" -> handleRollback(sender);
@@ -149,9 +149,15 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
-    private boolean handleBuild(CommandSender sender) {
+    private boolean handleBuild(CommandSender sender, String[] args) {
         if (!checkPerm(sender, "mythicassets.build")) {
             return true;
+        }
+        boolean clean = false;
+        for (int i = 1; i < args.length; i++) {
+            if ("--clean".equalsIgnoreCase(args[i])) {
+                clean = true;
+            }
         }
         BuildStore store = plugin.getBuildStore();
         if (!store.tryLockBuild()) {
@@ -159,12 +165,15 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         String buildId = store.nextBuildId();
-        sender.sendMessage("[MythicAssets] Bắt đầu build " + buildId + "...");
+        boolean useCache = !clean && plugin.isBuildCacheEnabled() && plugin.getPackBuildCache() != null;
+        sender.sendMessage("[MythicAssets] Bắt đầu build " + buildId + (useCache ? " (cache)..." : " (clean)..."));
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
-                DeterministicPackBuilder.BuildResult result = plugin.createBuilder()
-                    .build(plugin.getPacksDir(), plugin.getImportsDir(), buildId);
+                DeterministicPackBuilder builder = plugin.createBuilder();
+                DeterministicPackBuilder.BuildResult result = useCache
+                    ? builder.build(plugin.getPacksDir(), plugin.getImportsDir(), buildId, plugin.getPackBuildCache())
+                    : builder.build(plugin.getPacksDir(), plugin.getImportsDir(), buildId);
                 if (!plugin.isEpochActive(gen)) {
                     return;
                 }
@@ -788,6 +797,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("[MythicAssets] Emote yêu thích: " + mgr.getStore().getProfile(p.getUniqueId()).favoriteEmotes());
                     return true;
                 }
+                if (plugin.isDataWriteLocked() || mgr.getStore().isWriteLocked()) {
+                    sender.sendMessage("[MythicAssets] " + msg("compat.write_locked", mgr.getStore().getWriteLockReason()));
+                    return true;
+                }
                 String emId = args[2].toLowerCase(Locale.ROOT);
                 boolean added = mgr.getStore().addFavoriteEmote(p.getUniqueId(), emId);
                 if (added) {
@@ -1088,9 +1101,23 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             }
             Path srcDir = plugin.getPacksDir().resolve(args[2]);
             Path dstRoot = (targetNs != null && !targetNs.isBlank()) ? plugin.getPacksDir() : plugin.getDraftsDir();
+            Path dstDir = dstRoot.resolve(args[3]);
             var res = dev.mythicassets.core.author.ThemePaletteSwapper.recolorPack(
-                srcDir, dstRoot.resolve(args[3]), colorMap, overwrite, targetNs
+                srcDir, dstDir, colorMap, overwrite, targetNs
             );
+            if (res.success() && targetNs == null && plugin.getDraftLockStore() != null) {
+                try {
+                    Path draftYaml = dstDir.resolve("pack.yml");
+                    String content = java.nio.file.Files.isRegularFile(draftYaml)
+                        ? java.nio.file.Files.readString(draftYaml, java.nio.charset.StandardCharsets.UTF_8) : "";
+                    var lockStore = plugin.getDraftLockStore();
+                    long curRev = lockStore.getDraft(args[3]).map(dev.mythicassets.core.author.DraftLockStore.DraftRecord::revision).orElse(0L);
+                    lockStore.saveDraft(args[3], sender.getName(), curRev, content);
+                    lockStore.save();
+                } catch (Exception ex) {
+                    sender.sendMessage("[MythicAssets] Cảnh báo lưu draft lock: " + ex.getMessage());
+                }
+            }
             String hint = res.success() && targetNs == null
                 ? " Dùng /ma author activate " + args[3] + " " + args[2] + " để kích hoạt."
                 : "";
@@ -1099,14 +1126,35 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if ("activate".equals(action)) {
             if (args.length < 4) {
-                sender.sendMessage("Cú pháp: /ma author activate <draftName> <targetPack>");
+                sender.sendMessage("Cú pháp: /ma author activate <draftName> <targetPack> [--force]");
                 return true;
             }
-            var res = dev.mythicassets.core.author.ThemePaletteSwapper.activateDraft(
-                plugin.getDraftsDir().resolve(args[2]),
-                plugin.getPacksDir().resolve(args[3]),
-                plugin.getBackupsDir()
-            );
+            boolean force = args.length >= 5 && "--force".equalsIgnoreCase(args[4]);
+            Path draftDir = plugin.getDraftsDir().resolve(args[2]);
+            if (!force && plugin.getDraftLockStore() != null) {
+                Path draftYaml = draftDir.resolve("pack.yml");
+                if (java.nio.file.Files.isRegularFile(draftYaml)) {
+                    try {
+                        String disk = java.nio.file.Files.readString(draftYaml, java.nio.charset.StandardCharsets.UTF_8);
+                        if (!plugin.getDraftLockStore().verifyContentSha(args[2], disk)) {
+                            var rec = plugin.getDraftLockStore().getDraft(args[2]).orElse(null);
+                            sender.sendMessage("[MythicAssets] " + msg("author.draft_conflict",
+                                args[2], rec == null ? "?" : rec.revision(), "external-edit"));
+                            return true;
+                        }
+                    } catch (java.io.IOException ignored) {
+                    }
+                }
+            }
+            dev.mythicassets.core.author.ThemePaletteSwapper.RecolorResult res;
+            synchronized (mutationLock()) {
+                res = dev.mythicassets.core.author.ThemePaletteSwapper.activateDraft(
+                    draftDir,
+                    plugin.getPacksDir().resolve(args[3]),
+                    plugin.getBackupsDir(),
+                    plugin.getImportsDir()
+                );
+            }
             sender.sendMessage("[MythicAssets] " + res.message());
             return true;
         }
@@ -1115,10 +1163,14 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("Cú pháp: /ma author restore <backupName> <targetPack>");
                 return true;
             }
-            var res = dev.mythicassets.core.author.ThemePaletteSwapper.restoreBackup(
-                plugin.getBackupsDir().resolve(args[2]),
-                plugin.getPacksDir().resolve(args[3])
-            );
+            dev.mythicassets.core.author.ThemePaletteSwapper.RecolorResult res;
+            synchronized (mutationLock()) {
+                res = dev.mythicassets.core.author.ThemePaletteSwapper.restoreBackup(
+                    plugin.getBackupsDir().resolve(args[2]),
+                    plugin.getPacksDir().resolve(args[3]),
+                    plugin.getImportsDir()
+                );
+            }
             sender.sendMessage("[MythicAssets] " + res.message());
             return true;
         }
@@ -1367,6 +1419,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                         + dev.mythicassets.core.stats.PlayerStatsStore.formatStatValue(val));
                 }
                 case "set" -> {
+                    if (plugin.isDataWriteLocked() || store.isWriteLocked()) {
+                        sender.sendMessage("[MythicAssets] " + msg("compat.write_locked", store.getWriteLockReason()));
+                        return true;
+                    }
                     if (args.length < 5) {
                         sender.sendMessage("Cú pháp: /ma stats <player> set <key> <value>");
                         return true;
@@ -1378,6 +1434,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                         + dev.mythicassets.core.stats.PlayerStatsStore.formatStatValue(val));
                 }
                 case "add" -> {
+                    if (plugin.isDataWriteLocked() || store.isWriteLocked()) {
+                        sender.sendMessage("[MythicAssets] " + msg("compat.write_locked", store.getWriteLockReason()));
+                        return true;
+                    }
                     if (args.length < 5) {
                         sender.sendMessage("Cú pháp: /ma stats <player> add <key> <delta>");
                         return true;
@@ -1389,6 +1449,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                         + dev.mythicassets.core.stats.PlayerStatsStore.formatStatValue(next));
                 }
                 case "reset" -> {
+                    if (plugin.isDataWriteLocked() || store.isWriteLocked()) {
+                        sender.sendMessage("[MythicAssets] " + msg("compat.write_locked", store.getWriteLockReason()));
+                        return true;
+                    }
                     store.resetPlayer(target.getUniqueId());
                     store.save();
                     sender.sendMessage("[MythicAssets] Đã đặt lại chỉ số của " + target.getName() + ".");
@@ -1487,6 +1551,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + "\n  BetterModel Hook: " + (plugin.getBetterModelHook().isAvailable() ? "AVAILABLE" : "inactive")
             + "\n  Standalone Model Engine: " + (plugin.isStandaloneModelEngineAvailable() ? "AVAILABLE" : "idle")
             + " | Tracked Stats Players: " + (plugin.getPlayerStatsStore() == null ? 0 : plugin.getPlayerStatsStore().trackedPlayerCount())
+            + "\n  Data Write Lock: " + (plugin.isDataWriteLocked() ? "LOCKED (" + plugin.getDataWriteLockReason() + ")" : "UNLOCKED")
+            + "\n  Language: " + (plugin.getMessageCatalog() == null ? "vi" : plugin.getMessageCatalog().language())
+            + " | Build Cache: " + (plugin.isBuildCacheEnabled() && plugin.getPackBuildCache() != null
+                ? plugin.getPackBuildCache().formatSummary() : "disabled")
+            + " | MSPT Source: " + (plugin.getMetricsTracker() == null ? "unavailable" : plugin.getMetricsTracker().serverMsptSource())
             + "\n  ItemsAdder Bridge: " + (plugin.getItemsAdderBridge().isAvailable() ? "AVAILABLE" : "inactive"));
         return true;
     }
@@ -1496,7 +1565,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length < 2 || !"itemsadder".equalsIgnoreCase(args[1])) {
-            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite] [--strict] [--force-partial]");
+            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite] [--strict] [--force-partial] [--confirm <planToken>]");
             return true;
         }
         Path iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
@@ -1504,6 +1573,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         boolean overwrite = false;
         boolean strict = false;
         boolean forcePartial = false;
+        String confirmToken = "";
         for (int i = 2; i < args.length; i++) {
             String token = args[i];
             if ("--apply".equalsIgnoreCase(token)) {
@@ -1514,6 +1584,8 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 strict = true;
             } else if ("--force-partial".equalsIgnoreCase(token)) {
                 forcePartial = true;
+            } else if ("--confirm".equalsIgnoreCase(token) && i + 1 < args.length) {
+                confirmToken = args[++i];
             } else {
                 iaRoot = Path.of(token);
             }
@@ -1521,14 +1593,19 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         Path resolvedIaRoot = iaRoot;
         boolean doApply = apply;
         ItemsAdderImporter.ImportOptions options = new ItemsAdderImporter.ImportOptions(
-            overwrite, strict, plugin.getMigrationAliases(), forcePartial
+            overwrite, strict, plugin.getMigrationAliases(), forcePartial, confirmToken
         );
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
-                ItemsAdderImporter.ImportReport report = doApply
-                    ? ItemsAdderImporter.apply(resolvedIaRoot, plugin.getPacksDir(), options)
-                    : ItemsAdderImporter.preview(resolvedIaRoot, plugin.getPacksDir(), options);
+                ItemsAdderImporter.ImportReport report;
+                if (doApply) {
+                    synchronized (mutationLock()) {
+                        report = ItemsAdderImporter.apply(resolvedIaRoot, plugin.getPacksDir(), options);
+                    }
+                } else {
+                    report = ItemsAdderImporter.preview(resolvedIaRoot, plugin.getPacksDir(), options);
+                }
                 if (!plugin.isEpochActive(gen)) {
                     return;
                 }
@@ -1671,6 +1748,13 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         String deliveryMode = plugin.getDeliveryManager() == null ? "off" : plugin.getDeliveryManager().getDeliveryModeLabel();
         String deliveryUrl = plugin.getDeliveryManager() == null ? "" : String.valueOf(plugin.getDeliveryManager().getActiveUrl());
         String version = plugin.getPluginMeta() == null ? "unknown" : plugin.getPluginMeta().getVersion();
+        String lang = plugin.getMessageCatalog() == null ? "vi" : plugin.getMessageCatalog().language();
+        String cacheSummary = plugin.isBuildCacheEnabled() && plugin.getPackBuildCache() != null
+            ? plugin.getPackBuildCache().formatSummary()
+            : "disabled";
+        String msptSource = plugin.getMetricsTracker() == null
+            ? "unavailable"
+            : plugin.getMetricsTracker().serverMsptSource();
         String report = dev.mythicassets.core.diag.SupportBundleGenerator.generateReport(
             new dev.mythicassets.core.diag.SupportBundleGenerator.DiagSnapshot(
                 version,
@@ -1687,7 +1771,12 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 snap == null ? 0 : snap.models().size(),
                 snap == null ? 0 : snap.entities().size(),
                 List.of(),
-                onlineNames
+                onlineNames,
+                plugin.isDataWriteLocked(),
+                plugin.getDataWriteLockReason() == null ? "" : plugin.getDataWriteLockReason(),
+                lang,
+                cacheSummary,
+                msptSource
             )
         );
         if (args.length >= 2 && "bundle".equalsIgnoreCase(args[1]) && plugin.getDataFolder() != null) {
@@ -1695,7 +1784,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 Path out = plugin.getDataFolder().toPath().resolve("diag-bundle.txt");
                 java.nio.file.Files.createDirectories(out.getParent());
                 java.nio.file.Files.writeString(out, report, java.nio.charset.StandardCharsets.UTF_8);
-                sender.sendMessage("[MythicAssets] Đã xuất báo cáo chẩn đoán (đã ẩn thông tin nhạy cảm): " + out.getFileName());
+                sender.sendMessage("[MythicAssets] " + msg("diag.saved", out.getFileName()));
             } catch (java.io.IOException ex) {
                 sender.sendMessage("[MythicAssets] Không thể ghi diag-bundle.txt: " + ex.getMessage());
             }
@@ -1709,20 +1798,20 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "list";
-        List<dev.mythicassets.core.catalog.PackCatalogIndex.CatalogEntry> entries;
-        try {
-            Path catalogFile = plugin.getDataFolder() == null ? null : plugin.getDataFolder().toPath().resolve("catalog.json");
-            entries = dev.mythicassets.core.catalog.PackCatalogIndex.load(catalogFile);
-        } catch (java.io.IOException ex) {
-            sender.sendMessage("[MythicAssets] Lỗi đọc catalog.json: " + ex.getMessage());
+        Path catalogFile = plugin.getDataFolder() == null ? null : plugin.getDataFolder().toPath().resolve("catalog.json");
+        var loaded = dev.mythicassets.core.catalog.PackCatalogIndex.loadValidated(catalogFile);
+        if (!loaded.ok()) {
+            String fileLabel = catalogFile == null ? "catalog.json" : catalogFile.getFileName().toString();
+            sender.sendMessage("[MythicAssets] " + msg("catalog.invalid", fileLabel + " — " + String.join("; ", loaded.errors())));
             return true;
         }
+        List<dev.mythicassets.core.catalog.PackCatalogIndex.CatalogEntry> entries = loaded.entries();
         return switch (action) {
             case "list" -> {
                 if (entries.isEmpty()) {
-                    sender.sendMessage("[MythicAssets] Danh mục pack hiện chưa có gói nào (catalog.json trống hoặc chưa tạo).");
+                    sender.sendMessage("[MythicAssets] " + msg("catalog.empty"));
                 } else {
-                    StringBuilder sb = new StringBuilder("[MythicAssets] Danh mục pack (" + entries.size() + " gói):");
+                    StringBuilder sb = new StringBuilder("[MythicAssets] " + msg("catalog.header", entries.size()));
                     for (var e : entries) {
                         sb.append("\n- ").append(e.id()).append("@").append(e.version())
                             .append(" ns=").append(e.namespaces())
@@ -1758,7 +1847,15 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     yield true;
                 }
                 var impact = dev.mythicassets.core.catalog.PackDependencyResolver.analyzeUninstall(entries, args[2]);
-                sender.sendMessage("[MythicAssets] " + impact.message() + " | namespaces=" + impact.affectedNamespaces());
+                String text = switch (impact.status()) {
+                    case SAFE -> msg("catalog.impact.ok", args[2]);
+                    case BLOCKED_DEPENDENTS -> msg("catalog.impact.blocked", args[2],
+                        "direct=" + impact.directDependents() + ", transitive=" + impact.transitiveDependents());
+                    case CATALOG_EMPTY_OR_UNKNOWN -> msg("catalog.unknown", args[2]);
+                    case NOT_FOUND -> msg("catalog.not_found", args[2]);
+                    case CYCLE_DETECTED -> impact.message();
+                };
+                sender.sendMessage("[MythicAssets] " + text + " | status=" + impact.status() + " | namespaces=" + impact.affectedNamespaces());
                 yield true;
             }
             default -> {
@@ -1982,11 +2079,14 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && "playsound".equals(sub)) {
             return new ArrayList<>(plugin.getActiveSnapshot().sounds().keySet());
         }
+        if (args.length == 2 && "build".equals(sub)) {
+            return List.of("--clean").stream().filter(s -> s.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        }
         if (args.length == 2 && "import".equals(sub)) {
             return List.of("itemsadder");
         }
         if (args.length >= 3 && "import".equals(sub) && "itemsadder".equalsIgnoreCase(args[1])) {
-            return Arrays.asList("--apply", "--overwrite", "--strict");
+            return Arrays.asList("--apply", "--overwrite", "--strict", "--force-partial", "--confirm");
         }
         if (args.length == 2 && "migrate".equals(sub)) {
             return List.of("itemsadder");
@@ -2009,9 +2109,22 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return List.of();
     }
 
-    private static boolean checkPerm(CommandSender sender, String perm) {
+    private String msg(String key, Object... args) {
+        dev.mythicassets.core.i18n.MessageCatalog cat = plugin == null ? null : plugin.getMessageCatalog();
+        if (cat == null) {
+            cat = new dev.mythicassets.core.i18n.MessageCatalog("vi");
+        }
+        return cat.format(key, args);
+    }
+
+    private Object mutationLock() {
+        Object lock = plugin == null ? null : plugin.getNamespaceMutationLock();
+        return lock != null ? lock : this;
+    }
+
+    private boolean checkPerm(CommandSender sender, String perm) {
         if (!sender.hasPermission(perm)) {
-            sender.sendMessage("[MythicAssets] Bạn không có quyền: " + perm);
+            sender.sendMessage("[MythicAssets] " + msg("error.no_permission", perm));
             return false;
         }
         return true;

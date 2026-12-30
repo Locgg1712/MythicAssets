@@ -681,6 +681,12 @@ public final class BossEncounterManager implements Listener {
         if (cdMs > 0L) {
             altarCooldownUntilMs.put(altarKey, now + cdMs);
         }
+        if (rewardLedger != null && rewardLedger.isWriteLocked()) {
+            if (plugin != null && plugin.getLogger() != null) {
+                plugin.getLogger().warning("[BossEncounterManager] Bỏ qua phát thưởng vì boss-rewards.json đang bị khóa ghi: " + rewardLedger.getWriteLockReason());
+            }
+            return List.of();
+        }
         List<UUID> rewarded = ae.sm.resolveEligibleRewardPlayers(rewardLedger, now);
         persistLedgerQuietly();
 
@@ -885,6 +891,9 @@ public final class BossEncounterManager implements Listener {
     }
 
     private void persistLedgerQuietly() {
+        if (rewardLedger == null || rewardLedger.isWriteLocked()) {
+            return;
+        }
         try {
             rewardLedger.save();
         } catch (IOException ex) {
