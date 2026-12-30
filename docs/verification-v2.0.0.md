@@ -1,5 +1,7 @@
 # Báo cáo xác minh MythicAssets v2.0.0
 
+Xem [các vấn đề đã tái hiện và ca cần kiểm tra trong game](issues-v2.0.0.md).
+
 **Ngày kiểm chứng:** 2026-12-29  
 **Phiên bản:** `2.0.0` (mốc cuối cùng của [`KE-HOACH-CAI-TIEN.md`](KE-HOACH-CAI-TIEN.md))  
 **Môi trường server sống:** `paper-26.3-278.jar` (headless trên Ubuntu 24.04, Java 25)  
