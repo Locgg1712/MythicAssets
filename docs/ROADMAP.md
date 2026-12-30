@@ -1,5 +1,7 @@
 # Roadmap
 
+[Kế hoạch v3.1](KE-HOACH-CAI-TIEN-V3.1.md) tổng hợp tám vấn đề của v3.0.0, thứ tự sửa, kiểm thử tích hợp và điều kiện phát hành.
+
 Xem [kế hoạch phát triển và kiểm thử v2.0.1–v3.0](KE-HOACH-CAI-TIEN-V2-V3.md) để theo dõi các mốc sau v2.0.0.
 
 > **v0.5.0** bổ sung benchmark unique-model/texture vs shared-texture ([benchmarks.md](benchmarks.md)), engine migration runtime từ ItemsAdder (`/ma migrate itemsadder`), và công cụ quản trị diff/conflict/preview (`/ma diff`, `/ma apply <build> --preview`, `/ma conflicts`).
