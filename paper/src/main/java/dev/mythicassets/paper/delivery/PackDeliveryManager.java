@@ -314,12 +314,51 @@ public final class PackDeliveryManager implements Listener {
     }
 
     public boolean isPackUnavailableFor(UUID playerId) {
-        PlayerResourcePackStatusEvent.Status status = playerId == null ? null : statuses.get(playerId);
-        return status == PlayerResourcePackStatusEvent.Status.DECLINED
-            || status == PlayerResourcePackStatusEvent.Status.FAILED_DOWNLOAD
-            || status == PlayerResourcePackStatusEvent.Status.INVALID_URL
-            || status == PlayerResourcePackStatusEvent.Status.FAILED_RELOAD
-            || status == PlayerResourcePackStatusEvent.Status.DISCARDED;
+        return classifyStatus(playerId == null ? null : statuses.get(playerId)) != PackFailureCategory.NONE;
+    }
+
+    public enum PackFailureCategory {
+        NONE,
+        DECLINED,
+        DOWNLOAD_FAILED,
+        APPLY_FAILED
+    }
+
+    public static PackFailureCategory classifyStatus(PlayerResourcePackStatusEvent.Status status) {
+        if (status == null) {
+            return PackFailureCategory.NONE;
+        }
+        return switch (status) {
+            case DECLINED -> PackFailureCategory.DECLINED;
+            case FAILED_DOWNLOAD, INVALID_URL -> PackFailureCategory.DOWNLOAD_FAILED;
+            case FAILED_RELOAD, DISCARDED -> PackFailureCategory.APPLY_FAILED;
+            default -> PackFailureCategory.NONE;
+        };
+    }
+
+    public static String sanitizeUrlForLog(String url) {
+        if (url == null || url.isBlank()) {
+            return "";
+        }
+        String sanitized = url;
+        int schemeEnd = sanitized.indexOf("://");
+        if (schemeEnd >= 0) {
+            int authStart = schemeEnd + 3;
+            int pathStart = sanitized.indexOf('/', authStart);
+            int atIdx = sanitized.indexOf('@', authStart);
+            if (atIdx >= authStart && (pathStart < 0 || atIdx < pathStart)) {
+                sanitized = sanitized.substring(0, authStart) + "<redacted>@" + sanitized.substring(atIdx + 1);
+            }
+        }
+        int fragIdx = sanitized.indexOf('#');
+        if (fragIdx >= 0) {
+            sanitized = sanitized.substring(0, fragIdx);
+        }
+        int queryIdx = sanitized.indexOf('?');
+        if (queryIdx >= 0) {
+            sanitized = sanitized.substring(0, queryIdx) + "?<redacted>";
+        }
+        return sanitized;
     }
 
     private volatile boolean proxyManaged = false;

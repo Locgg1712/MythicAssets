@@ -30,12 +30,16 @@ public final class TickMetricsTracker {
     }
 
     private final long[] samplesNanos;
+    private final long[] serverMsptNanos;
     private int writeIndex = 0;
     private int sampleCount = 0;
+    private int serverWriteIndex = 0;
+    private int serverSampleCount = 0;
     private long particlesRendered = 0L;
     private long decorativeFramesShed = 0L;
     private final double softBudgetMs;
     private final double hardBudgetMs;
+    private final java.util.Map<java.util.UUID, java.util.Map<String, Integer>> ownerResources = new java.util.HashMap<>();
 
     public TickMetricsTracker() {
         this(600, 3.0, 8.0);
@@ -44,6 +48,7 @@ public final class TickMetricsTracker {
     public TickMetricsTracker(int windowSize, double softBudgetMs, double hardBudgetMs) {
         int clampedWindow = Math.max(16, Math.min(4096, windowSize));
         this.samplesNanos = new long[clampedWindow];
+        this.serverMsptNanos = new long[clampedWindow];
         this.softBudgetMs = (Double.isFinite(softBudgetMs) && softBudgetMs > 0.0) ? softBudgetMs : 3.0;
         this.hardBudgetMs = (Double.isFinite(hardBudgetMs) && hardBudgetMs >= this.softBudgetMs)
             ? hardBudgetMs
@@ -59,6 +64,70 @@ public final class TickMetricsTracker {
         }
     }
 
+    public synchronized void recordServerMsptNanos(long durationNanos) {
+        long clamped = Math.max(0L, durationNanos);
+        serverMsptNanos[serverWriteIndex] = clamped;
+        serverWriteIndex = (serverWriteIndex + 1) % serverMsptNanos.length;
+        if (serverSampleCount < serverMsptNanos.length) {
+            serverSampleCount++;
+        }
+    }
+
+    public synchronized double serverAvgMs() {
+        if (serverSampleCount == 0) {
+            return 0.0;
+        }
+        long sum = 0L;
+        for (int i = 0; i < serverSampleCount; i++) {
+            sum += serverMsptNanos[i];
+        }
+        return (sum / (double) serverSampleCount) / 1_000_000.0;
+    }
+
+    public synchronized double serverP95Ms() {
+        if (serverSampleCount == 0) {
+            return 0.0;
+        }
+        long[] copy = Arrays.copyOf(serverMsptNanos, serverSampleCount);
+        Arrays.sort(copy);
+        return percentileMs(copy, 95.0);
+    }
+
+    public synchronized void setOwnerResourceCount(java.util.UUID ownerId, String category, int count) {
+        if (ownerId == null || category == null || category.isBlank()) {
+            return;
+        }
+        if (count <= 0) {
+            java.util.Map<String, Integer> map = ownerResources.get(ownerId);
+            if (map != null) {
+                map.remove(category);
+                if (map.isEmpty()) {
+                    ownerResources.remove(ownerId);
+                }
+            }
+            return;
+        }
+        ownerResources.computeIfAbsent(ownerId, k -> new java.util.HashMap<>()).put(category, count);
+    }
+
+    public synchronized void clearOwner(java.util.UUID ownerId) {
+        if (ownerId != null) {
+            ownerResources.remove(ownerId);
+        }
+    }
+
+    public synchronized int totalResources(String category) {
+        int total = 0;
+        for (java.util.Map<String, Integer> map : ownerResources.values()) {
+            total += map.getOrDefault(category, 0);
+        }
+        return total;
+    }
+
+    public synchronized int activeOwnerCount() {
+        return ownerResources.size();
+    }
+
     public synchronized void recordParticles(int count) {
         if (count > 0) {
             particlesRendered += count;
@@ -71,10 +140,14 @@ public final class TickMetricsTracker {
 
     public synchronized void reset() {
         Arrays.fill(samplesNanos, 0L);
+        Arrays.fill(serverMsptNanos, 0L);
         writeIndex = 0;
         sampleCount = 0;
+        serverWriteIndex = 0;
+        serverSampleCount = 0;
         particlesRendered = 0L;
         decorativeFramesShed = 0L;
+        ownerResources.clear();
     }
 
     public synchronized PerfSnapshot snapshot() {

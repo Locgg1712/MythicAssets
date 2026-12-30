@@ -341,6 +341,7 @@ public final class ItemsAdderImporter {
         counts.put("furniture", 0);
         counts.put("recipes", 0);
         counts.put("sounds", 0);
+        counts.put("dictionary", 0);
 
         List<UnsupportedField> unsupported = new ArrayList<>();
         Map<String, List<UnsupportedField>> unsupportedByNs = new LinkedHashMap<>();
@@ -354,6 +355,8 @@ public final class ItemsAdderImporter {
         Map<String, Map<String, Object>> namespaceDocs = new TreeMap<>();
         Map<String, List<AssetCopyOp>> copyOpsByNs = new TreeMap<>();
         Map<String, List<Map<String, Object>>> pendingBlockLoots = new LinkedHashMap<>();
+        Map<String, Map<String, Map<String, String>>> translationsByNs = new TreeMap<>();
+        Map<String, Map<String, String>> langOverwriteOriginsByNs = new LinkedHashMap<>();
         Path legacyRpDir = iaRoot.resolve("data").resolve("resource_pack");
 
         List<Path> nsDirs = findNamespaceDirs(iaRoot);
@@ -400,7 +403,15 @@ public final class ItemsAdderImporter {
                 List<AssetCopyOp> copies = copyOpsByNs.computeIfAbsent(ns, k -> new ArrayList<>());
 
                 int unsupportedBefore = unsupported.size();
+                boolean dictionaryConverted = collectDictionaryTranslations(
+                    ns, root.get("dictionary"), translationsByNs, counts
+                );
+                detectLangOverwriteConflicts(ns, root.get("minecraft_lang_overwrite"), relSource, langOverwriteOriginsByNs, warnings);
+
                 for (String key : root.keySet()) {
+                    if ("dictionary".equals(key) && dictionaryConverted) {
+                        continue;
+                    }
                     if (!SUPPORTED_TOP_SECTIONS.contains(key)) {
                         unsupported.add(new UnsupportedField(relSource, key, "Section chưa được hỗ trợ tự động"));
                     }
@@ -546,6 +557,16 @@ public final class ItemsAdderImporter {
                     }
                     Files.createDirectories(dest.getParent());
                     Files.copy(op.source(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+
+                Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+                if (nsTranslations != null && !nsTranslations.isEmpty()) {
+                    Path transDir = stagedPackDir.resolve("translations");
+                    Files.createDirectories(transDir);
+                    for (Map.Entry<String, Map<String, String>> locEntry : nsTranslations.entrySet()) {
+                        String safeLocale = sanitizeIdSegment(locEntry.getKey());
+                        Files.writeString(transDir.resolve(safeLocale + ".yml"), dumper.dump(locEntry.getValue()), StandardCharsets.UTF_8);
+                    }
                 }
             }
 
@@ -1715,5 +1736,59 @@ public final class ItemsAdderImporter {
 
     private static String sanitizeIdSegment(String raw) {
         return raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_");
+    }
+
+    private static boolean collectDictionaryTranslations(
+        String ns,
+        Object rawDictionary,
+        Map<String, Map<String, Map<String, String>>> translationsByNs,
+        Map<String, Integer> counts
+    ) {
+        if (!(rawDictionary instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
+            return false;
+        }
+        boolean anyLocaleMap = false;
+        for (Map.Entry<?, ?> e : dictMap.entrySet()) {
+            if (e.getValue() instanceof Map<?, ?> entries && !entries.isEmpty()) {
+                anyLocaleMap = true;
+                String locale = sanitizeIdSegment(String.valueOf(e.getKey()));
+                Map<String, String> target = translationsByNs
+                    .computeIfAbsent(ns, k -> new TreeMap<>())
+                    .computeIfAbsent(locale, k -> new LinkedHashMap<>());
+                for (Map.Entry<?, ?> kv : entries.entrySet()) {
+                    String key = String.valueOf(kv.getKey());
+                    String val = kv.getValue() == null ? "" : String.valueOf(kv.getValue());
+                    target.put(key, val);
+                    counts.merge("dictionary", 1, Integer::sum);
+                }
+            }
+        }
+        return anyLocaleMap;
+    }
+
+    private static void detectLangOverwriteConflicts(
+        String ns,
+        Object rawOverwrite,
+        String relSource,
+        Map<String, Map<String, String>> originsByNs,
+        List<String> warnings
+    ) {
+        if (!(rawOverwrite instanceof Map<?, ?> overwriteMap)) {
+            return;
+        }
+        Map<String, String> origins = originsByNs.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+        for (Map.Entry<?, ?> e : overwriteMap.entrySet()) {
+            String sectionKey = String.valueOf(e.getKey());
+            if (e.getValue() instanceof Map<?, ?> sub) {
+                for (Map.Entry<?, ?> kv : sub.entrySet()) {
+                    String fullKey = sectionKey + "." + kv.getKey();
+                    String prev = origins.putIfAbsent(fullKey, relSource);
+                    if (prev != null && !prev.equals(relSource)) {
+                        warnings.add("Xung đột khóa minecraft_lang_overwrite '" + fullKey
+                            + "' trong namespace '" + ns + "' giữa " + prev + " và " + relSource);
+                    }
+                }
+            }
+        }
     }
 }

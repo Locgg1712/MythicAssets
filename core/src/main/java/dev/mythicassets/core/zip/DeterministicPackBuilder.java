@@ -84,6 +84,12 @@ public final class DeterministicPackBuilder {
     ) {
     }
 
+    public record AssetSizeEntry(String path, long bytes) {
+    }
+
+    public record AssetSizeReport(Map<String, Long> bytesByNamespace, List<AssetSizeEntry> topAssets) {
+    }
+
     private final PackFormatConfig formatConfig;
     private final MaterialCatalog materialCatalog;
     private final ZipSafetyLimits zipLimits;
@@ -104,6 +110,51 @@ public final class DeterministicPackBuilder {
 
     public BuildResult build(Path packsDir, Path importsDir, String buildId) {
         return runPipeline(packsDir, importsDir, buildId, true);
+    }
+
+    public BuildResult build(Path packsDir, Path importsDir, String buildId, PackBuildCache cache) {
+        if (cache == null) {
+            return build(packsDir, importsDir, buildId);
+        }
+        String fingerprint;
+        try {
+            fingerprint = PackBuildCache.computeFingerprint(packsDir, importsDir, formatConfig, TOOL_VERSION);
+        } catch (IOException ex) {
+            return build(packsDir, importsDir, buildId);
+        }
+        var hit = cache.getVerified(fingerprint);
+        if (hit.isPresent()) {
+            PackBuildCache.CachedEntry entry = hit.get();
+            return new BuildResult(true, new ValidationResult(List.of()), entry.manifest(), entry.snapshot(), entry.zipBytes().clone());
+        }
+        BuildResult built = build(packsDir, importsDir, buildId);
+        if (built.success()) {
+            cache.put(fingerprint, built.manifest(), built.snapshot(), built.zipBytes());
+        }
+        return built;
+    }
+
+    public static AssetSizeReport computeSizeReport(Map<String, byte[]> files, int topN) {
+        Map<String, Long> byNs = new java.util.TreeMap<>();
+        List<AssetSizeEntry> all = new ArrayList<>();
+        if (files != null) {
+            for (Map.Entry<String, byte[]> e : files.entrySet()) {
+                long len = e.getValue() == null ? 0L : e.getValue().length;
+                String path = e.getKey();
+                String ns = "other";
+                if (path.startsWith("assets/")) {
+                    int slash = path.indexOf('/', 7);
+                    if (slash > 7) {
+                        ns = path.substring(7, slash);
+                    }
+                }
+                byNs.merge(ns, len, Long::sum);
+                all.add(new AssetSizeEntry(path, len));
+            }
+        }
+        all.sort(Comparator.comparingLong(AssetSizeEntry::bytes).reversed().thenComparing(AssetSizeEntry::path));
+        int limit = Math.max(0, Math.min(topN, all.size()));
+        return new AssetSizeReport(java.util.Collections.unmodifiableMap(byNs), List.copyOf(all.subList(0, limit)));
     }
 
     public BuildResult buildToFile(Path packsDir, Path importsDir, String buildId, Path outputZip) throws IOException {

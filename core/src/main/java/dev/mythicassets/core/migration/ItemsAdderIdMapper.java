@@ -31,6 +31,52 @@ public final class ItemsAdderIdMapper {
         this.aliases = Collections.unmodifiableMap(normalized);
     }
 
+    public java.util.List<String> validateAliases() {
+        return validateAliases(this.aliases);
+    }
+
+    public static java.util.List<String> validateAliases(Map<String, String> explicitAliases) {
+        java.util.List<String> issues = new java.util.ArrayList<>();
+        if (explicitAliases == null || explicitAliases.isEmpty()) {
+            return issues;
+        }
+        Map<String, String> norm = new LinkedHashMap<>();
+        Map<String, java.util.List<String>> byTarget = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : explicitAliases.entrySet()) {
+            if (e.getKey() == null || e.getKey().isBlank() || e.getValue() == null || e.getValue().isBlank()) {
+                continue;
+            }
+            String src = e.getKey().trim().toLowerCase(Locale.ROOT);
+            String dst = e.getValue().trim().toLowerCase(Locale.ROOT);
+            norm.put(src, dst);
+            byTarget.computeIfAbsent(dst, k -> new java.util.ArrayList<>()).add(src);
+        }
+        for (Map.Entry<String, java.util.List<String>> e : byTarget.entrySet()) {
+            if (e.getValue().size() > 1) {
+                issues.add("Duplicate alias target '" + e.getKey() + "' from " + e.getValue());
+            }
+        }
+        java.util.Set<String> reportedCycles = new java.util.LinkedHashSet<>();
+        for (String start : norm.keySet()) {
+            String cur = start;
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            while (cur != null && norm.containsKey(cur)) {
+                if (!seen.add(cur)) {
+                    String next = norm.get(cur);
+                    String msg = cur.equals(next)
+                        ? "Self-alias detected: " + cur + " -> " + next
+                        : "Cyclic alias detected involving: " + cur + " -> " + next;
+                    if (reportedCycles.add(msg)) {
+                        issues.add(msg);
+                    }
+                    break;
+                }
+                cur = norm.get(cur);
+            }
+        }
+        return issues;
+    }
+
     public Optional<AssetId> resolveItem(String rawIaId) {
         return resolve(rawIaId, snapshot.items().keySet());
     }
