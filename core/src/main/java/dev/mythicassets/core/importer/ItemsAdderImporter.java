@@ -1,7 +1,12 @@
 package dev.mythicassets.core.importer;
 
 import dev.mythicassets.core.MythicAssetsCore;
+import dev.mythicassets.core.PackFormatConfig;
+import dev.mythicassets.core.loader.DefaultMaterialCatalog;
 import dev.mythicassets.core.loader.PackLoader;
+import dev.mythicassets.core.model.ValidationIssue;
+import dev.mythicassets.core.zip.DeterministicPackBuilder;
+import dev.mythicassets.core.zip.ZipSafetyLimits;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -12,9 +17,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,6 +42,12 @@ public final class ItemsAdderImporter {
         "info", "items", "font_images", "armors_rendering", "equipments", "recipes", "sounds", "loots"
     );
 
+    private static final List<String> ALL_REGISTRY_SECTIONS = List.of(
+        "items", "blocks", "furniture", "recipes", "equipment", "loots", "sounds",
+        "font_images", "huds", "effects", "bosses", "emotes", "cosmetics",
+        "pets", "mounts", "models", "entities"
+    );
+
     public record UnsupportedField(String sourceFile, String fieldPath, String reason) {
     }
 
@@ -43,16 +58,22 @@ public final class ItemsAdderImporter {
         boolean overwriteExisting,
         boolean strict,
         Map<String, String> idAliases,
-        boolean allowPartialOverwrite
+        boolean allowPartialOverwrite,
+        String confirmedPlanToken
     ) {
-        public static final ImportOptions DEFAULT = new ImportOptions(false, false, Map.of(), false);
+        public static final ImportOptions DEFAULT = new ImportOptions(false, false, Map.of(), false, "");
 
         public ImportOptions(boolean overwriteExisting, boolean strict, Map<String, String> idAliases) {
-            this(overwriteExisting, strict, idAliases, false);
+            this(overwriteExisting, strict, idAliases, false, "");
+        }
+
+        public ImportOptions(boolean overwriteExisting, boolean strict, Map<String, String> idAliases, boolean allowPartialOverwrite) {
+            this(overwriteExisting, strict, idAliases, allowPartialOverwrite, "");
         }
 
         public ImportOptions {
             idAliases = idAliases == null ? Map.of() : Map.copyOf(idAliases);
+            confirmedPlanToken = confirmedPlanToken == null ? "" : confirmedPlanToken.trim();
         }
     }
 
@@ -89,7 +110,8 @@ public final class ItemsAdderImporter {
         List<String> disabledItems,
         List<ClassifiedAsset> classifiedAssets,
         List<String> skippedEmptyNamespaces,
-        List<String> droppedExistingIds
+        List<String> droppedExistingIds,
+        String planFingerprint
     ) {
         public ImportReport {
             convertedCounts = convertedCounts == null ? Map.of() : Map.copyOf(convertedCounts);
@@ -103,6 +125,26 @@ public final class ItemsAdderImporter {
             classifiedAssets = classifiedAssets == null ? List.of() : List.copyOf(classifiedAssets);
             skippedEmptyNamespaces = skippedEmptyNamespaces == null ? List.of() : List.copyOf(skippedEmptyNamespaces);
             droppedExistingIds = droppedExistingIds == null ? List.of() : List.copyOf(droppedExistingIds);
+            planFingerprint = planFingerprint == null ? "" : planFingerprint;
+        }
+
+        public ImportReport(
+            boolean applied,
+            Map<String, Integer> convertedCounts,
+            List<UnsupportedField> unsupportedFields,
+            List<String> warnings,
+            Map<String, String> generatedPackYmlPreview,
+            List<String> missingAssets,
+            List<String> conflictingNamespaces,
+            Map<String, Path> backupDirs,
+            List<String> disabledItems,
+            List<ClassifiedAsset> classifiedAssets,
+            List<String> skippedEmptyNamespaces,
+            List<String> droppedExistingIds
+        ) {
+            this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
+                missingAssets, conflictingNamespaces, backupDirs, disabledItems, classifiedAssets,
+                skippedEmptyNamespaces, droppedExistingIds, "");
         }
 
         public ImportReport(
@@ -119,7 +161,7 @@ public final class ItemsAdderImporter {
         ) {
             this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
                 missingAssets, conflictingNamespaces, backupDirs, disabledItems, classifiedAssets,
-                List.of(), List.of());
+                List.of(), List.of(), "");
         }
 
         public ImportReport(
@@ -136,7 +178,7 @@ public final class ItemsAdderImporter {
             this(applied, convertedCounts, unsupportedFields, warnings, generatedPackYmlPreview,
                 missingAssets, conflictingNamespaces, backupDirs, disabledItems,
                 buildClassifications(convertedCounts, unsupportedFields, missingAssets, conflictingNamespaces),
-                List.of(), List.of());
+                List.of(), List.of(), "");
         }
 
         public ImportReport(
@@ -185,6 +227,16 @@ public final class ItemsAdderImporter {
                 .append(convertedCounts.getOrDefault("font_images", 0)).append(" fonts\n");
             sb.append("Converted: ").append(convertedCounts).append('\n');
             sb.append("Namespaces: ").append(generatedPackYmlPreview.keySet()).append('\n');
+            if (!planFingerprint.isEmpty()) {
+                sb.append("Plan token: ").append(planFingerprint).append('\n');
+            }
+            if (convertedCounts.getOrDefault("dictionary_read", 0) > 0
+                || convertedCounts.getOrDefault("dictionary_written", 0) > 0
+                || convertedCounts.getOrDefault("dictionary_skipped", 0) > 0) {
+                sb.append("Dictionary: read=").append(convertedCounts.getOrDefault("dictionary_read", 0))
+                    .append(", written=").append(convertedCounts.getOrDefault("dictionary_written", 0))
+                    .append(", skipped=").append(convertedCounts.getOrDefault("dictionary_skipped", 0)).append('\n');
+            }
             if (!skippedEmptyNamespaces.isEmpty()) {
                 sb.append("Skipped empty namespaces (").append(skippedEmptyNamespaces.size()).append("): ")
                     .append(skippedEmptyNamespaces).append('\n');
@@ -342,13 +394,18 @@ public final class ItemsAdderImporter {
         counts.put("recipes", 0);
         counts.put("sounds", 0);
         counts.put("dictionary", 0);
+        counts.put("dictionary_read", 0);
+        counts.put("dictionary_written", 0);
+        counts.put("dictionary_skipped", 0);
 
         List<UnsupportedField> unsupported = new ArrayList<>();
         Map<String, List<UnsupportedField>> unsupportedByNs = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         List<String> missingAssets = new ArrayList<>();
         List<String> conflictingNamespaces = new ArrayList<>();
+        List<String> unreadableTargetNamespaces = new ArrayList<>();
         List<String> skippedEmptyNamespaces = new ArrayList<>();
+        List<String> translationOnlyNamespaces = new ArrayList<>();
         List<String> droppedExistingIds = new ArrayList<>();
         List<String> disabledItems = new ArrayList<>();
         Map<String, Path> backupDirs = new LinkedHashMap<>();
@@ -356,7 +413,9 @@ public final class ItemsAdderImporter {
         Map<String, List<AssetCopyOp>> copyOpsByNs = new TreeMap<>();
         Map<String, List<Map<String, Object>>> pendingBlockLoots = new LinkedHashMap<>();
         Map<String, Map<String, Map<String, String>>> translationsByNs = new TreeMap<>();
+        Map<String, Map<String, Map<String, String>>> dictionaryOriginsByNs = new LinkedHashMap<>();
         Map<String, Map<String, String>> langOverwriteOriginsByNs = new LinkedHashMap<>();
+        List<Path> parsedYamlFiles = new ArrayList<>();
         Path legacyRpDir = iaRoot.resolve("data").resolve("resource_pack");
 
         List<Path> nsDirs = findNamespaceDirs(iaRoot);
@@ -375,6 +434,7 @@ public final class ItemsAdderImporter {
             List<Path> ymlFiles = listYamlFiles(configsDir);
 
             for (Path ymlFile : ymlFiles) {
+                parsedYamlFiles.add(ymlFile);
                 String relSource = iaRoot.toAbsolutePath().normalize().relativize(ymlFile.toAbsolutePath().normalize()).toString().replace('\\', '/');
                 Map<String, Object> root;
                 try (InputStream in = Files.newInputStream(ymlFile)) {
@@ -404,7 +464,7 @@ public final class ItemsAdderImporter {
 
                 int unsupportedBefore = unsupported.size();
                 boolean dictionaryConverted = collectDictionaryTranslations(
-                    ns, root.get("dictionary"), translationsByNs, counts
+                    ns, root.get("dictionary"), relSource, translationsByNs, dictionaryOriginsByNs, counts, warnings
                 );
                 detectLangOverwriteConflicts(ns, root.get("minecraft_lang_overwrite"), relSource, langOverwriteOriginsByNs, warnings);
 
@@ -447,6 +507,17 @@ public final class ItemsAdderImporter {
             Map<String, Object> doc = entry.getValue();
             pruneEmptySections(doc);
             if (!hasConvertibleContent(doc)) {
+                Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+                if (nsTranslations != null && !nsTranslations.isEmpty()) {
+                    translationOnlyNamespaces.add(ns);
+                    warnings.add("Namespace '" + ns + "' chỉ có dictionary hợp lệ: sẽ xuất sang translations-import/"
+                        + ns + "/<locale>.yml (không tạo pack rỗng, không ghi đè packs/" + ns + "/).");
+                    if (outputPacksDir != null && PackLoader.resolveSafe(outputPacksDir, ns) == null) {
+                        unsafeNamespaces.add(ns);
+                        warnings.add("Namespace không an toàn: " + ns);
+                    }
+                    continue;
+                }
                 skippedEmptyNamespaces.add(ns);
                 warnings.add("Bỏ qua namespace '" + ns + "' vì không có nội dung chuyển đổi được (giữ nguyên đích kể cả khi có --overwrite).");
                 continue;
@@ -462,11 +533,11 @@ public final class ItemsAdderImporter {
                 }
                 if (Files.exists(targetPackDir)) {
                     conflictingNamespaces.add(ns);
-                    List<String> droppedInNs = findDroppedExistingIds(targetPackDir, ns, doc, loader);
+                    List<String> droppedInNs = findDroppedExistingIds(targetPackDir, ns, doc, loader, unreadableTargetNamespaces, warnings);
                     if (!droppedInNs.isEmpty()) {
                         droppedExistingIds.addAll(droppedInNs);
                         warnings.add("Ghi đè namespace '" + ns + "' sẽ làm mất " + droppedInNs.size() + " ID hiện có: " + droppedInNs);
-                        if (!unsupportedByNs.getOrDefault(ns, List.of()).isEmpty() && !allowPartialOverwrite) {
+                        if (!allowPartialOverwrite) {
                             blockedPartialNamespaces.add(ns);
                         }
                     }
@@ -494,140 +565,299 @@ public final class ItemsAdderImporter {
             }
         }
 
+        String planFingerprint = computePlanFingerprint(
+            iaRoot, outputPacksDir, parsedYamlFiles, copyOpsByNs, previews,
+            droppedExistingIds, unreadableTargetNamespaces, translationOnlyNamespaces
+        );
+
         if (!apply || outputPacksDir == null) {
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
 
         if (strict && !unsupported.isEmpty()) {
             warnings.add("Hủy import ở chế độ --strict vì có " + unsupported.size() + " trường chưa hỗ trợ. Pack hiện tại được giữ nguyên.");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
-        if (previews.isEmpty()) {
+        if (previews.isEmpty() && translationOnlyNamespaces.isEmpty()) {
             warnings.add("Không có thay đổi: mọi namespace trong nguồn đều không có nội dung chuyển đổi được. Thư mục đích được giữ nguyên.");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
         if (!unsafeNamespaces.isEmpty()) {
             warnings.add("Hủy import do phát hiện namespace không an toàn. Pack hiện tại được giữ nguyên.");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+        }
+        if (!unreadableTargetNamespaces.isEmpty()) {
+            warnings.add("Hủy import vì không thể đọc/phân tích pack.yml đích của namespace " + unreadableTargetNamespaces
+                + ". Không thể xác định ID bị mất nên thao tác bị chặn để bảo vệ dữ liệu.");
+            return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
         if (!missingAssets.isEmpty()) {
             warnings.add("Hủy import do thiếu " + missingAssets.size() + " file tài nguyên gốc. Pack hiện tại được giữ nguyên.");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
         if (!conflictingNamespaces.isEmpty() && !overwriteExisting) {
             warnings.add("Hủy import do trùng namespace " + conflictingNamespaces + ". Thêm --overwrite để sao lưu và thay thế.");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
         if (!blockedPartialNamespaces.isEmpty()) {
-            warnings.add("Chặn ghi đè từng phần cho namespace " + blockedPartialNamespaces
-                + " vì còn trường chưa hỗ trợ và sẽ làm mất ID hiện có " + droppedExistingIds
-                + " (bổ sung ánh xạ hoặc thêm --force-partial để xác nhận ghi đè).");
+            warnings.add("Chặn ghi đè cho namespace " + blockedPartialNamespaces
+                + " vì sẽ làm mất ID hiện có " + droppedExistingIds
+                + " (chạy preview lấy mã xác nhận rồi thêm --force-partial --confirm " + planFingerprint + " nếu chủ đích xóa).");
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+        }
+        if (allowPartialOverwrite && !droppedExistingIds.isEmpty()
+            && !options.confirmedPlanToken().isEmpty()
+            && !options.confirmedPlanToken().equals(planFingerprint)) {
+            warnings.add("Hủy import: mã xác nhận kế hoạch không khớp (đã nhận=" + options.confirmedPlanToken()
+                + ", hiện tại=" + planFingerprint + "). Nguồn hoặc đích đã thay đổi sau khi preview, vui lòng chạy lại preview.");
+            return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
 
         Files.createDirectories(outputPacksDir);
         Path stagingRoot = outputPacksDir.resolve(".import-staging-" + System.nanoTime());
+        Path combinedValidationRoot = outputPacksDir.resolve(".import-validate-" + System.nanoTime());
         List<CommittedNamespace> committed = new ArrayList<>();
         try {
-            Files.createDirectories(stagingRoot);
-            for (Map.Entry<String, String> entry : previews.entrySet()) {
-                String ns = entry.getKey();
-                Path stagedPackDir = PackLoader.resolveSafe(stagingRoot, ns);
-                if (stagedPackDir == null) {
-                    warnings.add("Hủy import: không thể tạo thư mục staging cho namespace " + ns);
-                    return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                        backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
-                }
-                Files.createDirectories(stagedPackDir);
-                Files.writeString(stagedPackDir.resolve("pack.yml"), entry.getValue(), StandardCharsets.UTF_8);
-
-                for (AssetCopyOp op : copyOpsByNs.getOrDefault(ns, List.of())) {
-                    Path dest = PackLoader.resolveSafe(stagedPackDir, op.targetRelativePath());
-                    if (dest == null) {
-                        warnings.add("Hủy import: đường dẫn tài nguyên không an toàn: " + op.targetRelativePath());
+            if (!previews.isEmpty()) {
+                Files.createDirectories(stagingRoot);
+                for (Map.Entry<String, String> entry : previews.entrySet()) {
+                    String ns = entry.getKey();
+                    Path stagedPackDir = PackLoader.resolveSafe(stagingRoot, ns);
+                    if (stagedPackDir == null) {
+                        warnings.add("Hủy import: không thể tạo thư mục staging cho namespace " + ns);
                         return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                            backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+                            backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
                     }
-                    Files.createDirectories(dest.getParent());
-                    Files.copy(op.source(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    Files.createDirectories(stagedPackDir);
+                    Files.writeString(stagedPackDir.resolve("pack.yml"), entry.getValue(), StandardCharsets.UTF_8);
+
+                    for (AssetCopyOp op : copyOpsByNs.getOrDefault(ns, List.of())) {
+                        Path dest = PackLoader.resolveSafe(stagedPackDir, op.targetRelativePath());
+                        if (dest == null) {
+                            warnings.add("Hủy import: đường dẫn tài nguyên không an toàn: " + op.targetRelativePath());
+                            return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+                        }
+                        Files.createDirectories(dest.getParent());
+                        Files.copy(op.source(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+
+                    Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+                    if (nsTranslations != null && !nsTranslations.isEmpty()) {
+                        Path transDir = stagedPackDir.resolve("translations");
+                        Files.createDirectories(transDir);
+                        for (Map.Entry<String, Map<String, String>> locEntry : nsTranslations.entrySet()) {
+                            String safeLocale = sanitizeIdSegment(locEntry.getKey());
+                            Files.writeString(transDir.resolve(safeLocale + ".yml"), dumper.dump(locEntry.getValue()), StandardCharsets.UTF_8);
+                        }
+                    }
                 }
 
-                Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
-                if (nsTranslations != null && !nsTranslations.isEmpty()) {
-                    Path transDir = stagedPackDir.resolve("translations");
-                    Files.createDirectories(transDir);
+                // Validate staged packs TOGETHER with all unchanged sibling packs so cross-pack references are checked
+                Files.createDirectories(combinedValidationRoot);
+                Set<String> replacingNamespaces = previews.keySet();
+                try (Stream<Path> existingEntries = Files.list(outputPacksDir)) {
+                    for (Path entry : existingEntries.toList()) {
+                        String name = entry.getFileName().toString();
+                        if (!Files.isDirectory(entry) || name.startsWith(".") || replacingNamespaces.contains(name)) {
+                            continue;
+                        }
+                        copyDirectoryTree(entry, combinedValidationRoot.resolve(name));
+                    }
+                }
+                for (String ns : replacingNamespaces) {
+                    copyDirectoryTree(stagingRoot.resolve(ns), combinedValidationRoot.resolve(ns));
+                }
+
+                Path importsDir = outputPacksDir.toAbsolutePath().normalize().resolveSibling("imports");
+                DeterministicPackBuilder validator = new DeterministicPackBuilder(
+                    PackFormatConfig.UNVERIFIED, DefaultMaterialCatalog.INSTANCE, ZipSafetyLimits.DEFAULT
+                );
+                var validation = validator.validate(combinedValidationRoot, importsDir);
+                List<ValidationIssue> errors = validation.issues().stream()
+                    .filter(i -> i.severity() == ValidationIssue.Severity.ERROR)
+                    .toList();
+                if (!errors.isEmpty()) {
+                    for (ValidationIssue err : errors) {
+                        warnings.add("Lỗi xác thực staging [" + err.code() + "] " + err.fieldPath() + ": " + err.message());
+                    }
+                    warnings.add("Hủy import do dữ liệu staging hoặc tham chiếu chéo giữa các pack không hợp lệ. Pack hiện tại được giữ nguyên.");
+                    return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                        backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+                }
+
+                // Commit staged namespaces with full multi-namespace backup & rollback safety
+                String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
+                    .withZone(java.time.ZoneOffset.UTC)
+                    .format(java.time.Instant.now());
+                Path backupRoot = outputPacksDir.toAbsolutePath().normalize().resolveSibling("backups");
+                for (String ns : previews.keySet()) {
+                    Path stagedPackDir = stagingRoot.resolve(ns);
+                    Path targetPackDir = PackLoader.resolveSafe(outputPacksDir, ns);
+                    if (targetPackDir == null) {
+                        continue;
+                    }
+                    Path backupPath = null;
+                    try {
+                        if (Files.exists(targetPackDir)) {
+                            Files.createDirectories(backupRoot);
+                            backupPath = uniqueBackupPath(backupRoot, "import-" + ns + "-" + stamp);
+                            activeMover.move(targetPackDir, backupPath);
+                            backupDirs.put(ns, backupPath);
+                        }
+                        activeMover.move(stagedPackDir, targetPackDir);
+                        committed.add(new CommittedNamespace(ns, targetPackDir, backupPath));
+                    } catch (IOException | RuntimeException ex) {
+                        // Roll back current partial move first
+                        rollbackSingle(targetPackDir, backupPath);
+                        // Then roll back all previously committed namespaces in reverse order
+                        for (int i = committed.size() - 1; i >= 0; i--) {
+                            CommittedNamespace prev = committed.get(i);
+                            rollbackSingle(prev.targetPackDir(), prev.backupPath());
+                        }
+                        backupDirs.clear();
+                        warnings.add("Lỗi ghi khi commit namespace '" + ns + "' (đã hoàn nguyên toàn bộ): " + ex.getMessage());
+                        return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                            backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+                    }
+                }
+
+                // Count dictionary entries written inside committed pack translations/
+                for (String ns : previews.keySet()) {
+                    Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+                    if (nsTranslations != null) {
+                        for (Map<String, String> entries : nsTranslations.values()) {
+                            counts.merge("dictionary_written", entries.size(), Integer::sum);
+                        }
+                    }
+                }
+            }
+
+            // V3-08: Export locale-keyed dictionary-only namespaces to translations-import/<ns>/<locale>.yml
+            if (!translationOnlyNamespaces.isEmpty()) {
+                Path transImportRoot = outputPacksDir.toAbsolutePath().normalize().resolveSibling("translations-import");
+                for (String ns : translationOnlyNamespaces) {
+                    Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+                    if (nsTranslations == null || nsTranslations.isEmpty()) {
+                        continue;
+                    }
+                    Path nsTransDir = PackLoader.resolveSafe(transImportRoot, ns);
+                    if (nsTransDir == null) {
+                        continue;
+                    }
+                    Files.createDirectories(nsTransDir);
                     for (Map.Entry<String, Map<String, String>> locEntry : nsTranslations.entrySet()) {
                         String safeLocale = sanitizeIdSegment(locEntry.getKey());
-                        Files.writeString(transDir.resolve(safeLocale + ".yml"), dumper.dump(locEntry.getValue()), StandardCharsets.UTF_8);
+                        Files.writeString(nsTransDir.resolve(safeLocale + ".yml"), dumper.dump(locEntry.getValue()), StandardCharsets.UTF_8);
+                        counts.merge("dictionary_written", locEntry.getValue().size(), Integer::sum);
                     }
-                }
-            }
-
-            // Validate staged packs before replacing any existing directory
-            PackLoader.LoadOutcome validation = new PackLoader(name -> name != null && !name.isBlank()).loadAll(stagingRoot);
-            List<dev.mythicassets.core.model.ValidationIssue> errors = validation.issues().stream()
-                .filter(i -> i.severity() == dev.mythicassets.core.model.ValidationIssue.Severity.ERROR)
-                .toList();
-            if (!errors.isEmpty()) {
-                for (dev.mythicassets.core.model.ValidationIssue err : errors) {
-                    warnings.add("Lỗi xác thực staging [" + err.code() + "] " + err.fieldPath() + ": " + err.message());
-                }
-                warnings.add("Hủy import do dữ liệu staging không hợp lệ. Pack hiện tại được giữ nguyên.");
-                return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                    backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
-            }
-
-            // Commit staged namespaces with full multi-namespace backup & rollback safety
-            String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
-                .withZone(java.time.ZoneOffset.UTC)
-                .format(java.time.Instant.now());
-            Path backupRoot = outputPacksDir.toAbsolutePath().normalize().resolveSibling("backups");
-            for (String ns : previews.keySet()) {
-                Path stagedPackDir = stagingRoot.resolve(ns);
-                Path targetPackDir = PackLoader.resolveSafe(outputPacksDir, ns);
-                if (targetPackDir == null) {
-                    continue;
-                }
-                Path backupPath = null;
-                try {
-                    if (Files.exists(targetPackDir)) {
-                        Files.createDirectories(backupRoot);
-                        backupPath = uniqueBackupPath(backupRoot, "import-" + ns + "-" + stamp);
-                        activeMover.move(targetPackDir, backupPath);
-                        backupDirs.put(ns, backupPath);
-                    }
-                    activeMover.move(stagedPackDir, targetPackDir);
-                    committed.add(new CommittedNamespace(ns, targetPackDir, backupPath));
-                } catch (IOException | RuntimeException ex) {
-                    // Roll back current partial move first
-                    rollbackSingle(targetPackDir, backupPath);
-                    // Then roll back all previously committed namespaces in reverse order
-                    for (int i = committed.size() - 1; i >= 0; i--) {
-                        CommittedNamespace prev = committed.get(i);
-                        rollbackSingle(prev.targetPackDir(), prev.backupPath());
-                    }
-                    backupDirs.clear();
-                    warnings.add("Lỗi ghi khi commit namespace '" + ns + "' (đã hoàn nguyên toàn bộ): " + ex.getMessage());
-                    return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                        backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
                 }
             }
         } finally {
             deleteQuietly(stagingRoot);
+            deleteQuietly(combinedValidationRoot);
         }
 
         return buildReport(true, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-            backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds);
+            backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
     }
 
     private record CommittedNamespace(String ns, Path targetPackDir, Path backupPath) {
+    }
+
+    private static void copyDirectoryTree(Path sourceDir, Path targetDir) throws IOException {
+        if (!Files.isDirectory(sourceDir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(sourceDir)) {
+            for (Path src : walk.toList()) {
+                Path rel = sourceDir.relativize(src);
+                Path dest = rel.toString().isEmpty() ? targetDir : targetDir.resolve(rel);
+                if (Files.isDirectory(src)) {
+                    Files.createDirectories(dest);
+                } else if (Files.isRegularFile(src)) {
+                    Files.createDirectories(dest.getParent());
+                    Files.copy(src, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static String computePlanFingerprint(
+        Path iaRoot,
+        Path outputPacksDir,
+        List<Path> parsedYamlFiles,
+        Map<String, List<AssetCopyOp>> copyOpsByNs,
+        Map<String, String> previews,
+        List<String> droppedExistingIds,
+        List<String> unreadableTargetNamespaces,
+        List<String> translationOnlyNamespaces
+    ) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            updateDigest(md, "schema:" + MythicAssetsCore.SCHEMA_VERSION + "\n");
+            Path normIa = iaRoot.toAbsolutePath().normalize();
+            List<Path> sortedYamls = new ArrayList<>(parsedYamlFiles);
+            sortedYamls.sort(Comparator.comparing(Path::toString));
+            for (Path yml : sortedYamls) {
+                updateDigest(md, "src_yml:" + normIa.relativize(yml.toAbsolutePath().normalize()).toString().replace('\\', '/') + "\n");
+                if (Files.isRegularFile(yml)) {
+                    md.update(Files.readAllBytes(yml));
+                }
+                updateDigest(md, "\n");
+            }
+            for (Map.Entry<String, List<AssetCopyOp>> e : copyOpsByNs.entrySet()) {
+                List<AssetCopyOp> ops = new ArrayList<>(e.getValue());
+                ops.sort(Comparator.comparing(AssetCopyOp::targetRelativePath));
+                for (AssetCopyOp op : ops) {
+                    updateDigest(md, "asset:" + e.getKey() + ":" + op.targetRelativePath() + "\n");
+                    if (op.source() != null && Files.isRegularFile(op.source())) {
+                        md.update(Files.readAllBytes(op.source()));
+                    } else {
+                        updateDigest(md, "<missing>");
+                    }
+                    updateDigest(md, "\n");
+                }
+            }
+            for (Map.Entry<String, String> p : previews.entrySet()) {
+                updateDigest(md, "preview:" + p.getKey() + "\n" + p.getValue() + "\n");
+                if (outputPacksDir != null) {
+                    Path targetYaml = PackLoader.resolveSafe(outputPacksDir, p.getKey() + "/pack.yml");
+                    if (targetYaml != null && Files.isRegularFile(targetYaml)) {
+                        updateDigest(md, "target:" + p.getKey() + "\n");
+                        md.update(Files.readAllBytes(targetYaml));
+                        updateDigest(md, "\n");
+                    } else {
+                        updateDigest(md, "target:" + p.getKey() + ":<absent>\n");
+                    }
+                }
+            }
+            List<String> sortedDropped = new ArrayList<>(droppedExistingIds);
+            sortedDropped.sort(String::compareTo);
+            updateDigest(md, "dropped:" + sortedDropped + "\n");
+            List<String> sortedUnreadable = new ArrayList<>(unreadableTargetNamespaces);
+            sortedUnreadable.sort(String::compareTo);
+            updateDigest(md, "unreadable:" + sortedUnreadable + "\n");
+            List<String> sortedTransOnly = new ArrayList<>(translationOnlyNamespaces);
+            sortedTransOnly.sort(String::compareTo);
+            updateDigest(md, "transOnly:" + sortedTransOnly + "\n");
+            return HexFormat.of().formatHex(md.digest()).substring(0, 16);
+        } catch (IOException | NoSuchAlgorithmException ex) {
+            return "plan-error";
+        }
+    }
+
+    private static void updateDigest(MessageDigest md, String text) {
+        md.update(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void rollbackSingle(Path targetPackDir, Path backupPath) {
@@ -655,13 +885,14 @@ public final class ItemsAdderImporter {
         Map<String, Path> backupDirs,
         List<String> disabledItems,
         List<String> skippedEmptyNamespaces,
-        List<String> droppedExistingIds
+        List<String> droppedExistingIds,
+        String planFingerprint
     ) {
         return new ImportReport(
             applied, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
             backupDirs, disabledItems,
             buildClassifications(counts, unsupported, missingAssets, conflictingNamespaces),
-            skippedEmptyNamespaces, droppedExistingIds
+            skippedEmptyNamespaces, droppedExistingIds, planFingerprint
         );
     }
 
@@ -702,7 +933,14 @@ public final class ItemsAdderImporter {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<String> findDroppedExistingIds(Path targetPackDir, String ns, Map<String, Object> newDoc, Yaml loader) {
+    private static List<String> findDroppedExistingIds(
+        Path targetPackDir,
+        String ns,
+        Map<String, Object> newDoc,
+        Yaml loader,
+        List<String> unreadableTargetNamespaces,
+        List<String> warnings
+    ) {
         Path existingYaml = targetPackDir.resolve("pack.yml");
         if (!Files.isRegularFile(existingYaml)) {
             return List.of();
@@ -711,14 +949,18 @@ public final class ItemsAdderImporter {
         try (InputStream in = Files.newInputStream(existingYaml)) {
             Object parsed = loader.load(in);
             if (!(parsed instanceof Map<?, ?> m)) {
+                unreadableTargetNamespaces.add(ns);
+                warnings.add("Pack đích '" + ns + "' có pack.yml không phải YAML mapping: chặn ghi đè để bảo vệ dữ liệu.");
                 return List.of();
             }
             oldDoc = (Map<String, Object>) m;
         } catch (Exception ex) {
+            unreadableTargetNamespaces.add(ns);
+            warnings.add("Không thể đọc pack.yml đích của '" + ns + "' (" + ex.getMessage() + "): chặn ghi đè để bảo vệ dữ liệu.");
             return List.of();
         }
-        List<String> dropped = new ArrayList<>();
-        for (String section : List.of("items", "blocks", "furniture", "font_images", "equipment", "recipes", "sounds", "loots")) {
+        Set<String> dropped = new LinkedHashSet<>();
+        for (String section : ALL_REGISTRY_SECTIONS) {
             if (!(oldDoc.get(section) instanceof Map<?, ?> oldSec) || oldSec.isEmpty()) {
                 continue;
             }
@@ -730,7 +972,7 @@ public final class ItemsAdderImporter {
                 }
             }
         }
-        return dropped;
+        return new ArrayList<>(dropped);
     }
 
     @SuppressWarnings("unchecked")
@@ -1741,8 +1983,11 @@ public final class ItemsAdderImporter {
     private static boolean collectDictionaryTranslations(
         String ns,
         Object rawDictionary,
+        String relSource,
         Map<String, Map<String, Map<String, String>>> translationsByNs,
-        Map<String, Integer> counts
+        Map<String, Map<String, Map<String, String>>> originsByNs,
+        Map<String, Integer> counts,
+        List<String> warnings
     ) {
         if (!(rawDictionary instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
             return false;
@@ -1755,12 +2000,25 @@ public final class ItemsAdderImporter {
                 Map<String, String> target = translationsByNs
                     .computeIfAbsent(ns, k -> new TreeMap<>())
                     .computeIfAbsent(locale, k -> new LinkedHashMap<>());
+                Map<String, String> origins = originsByNs
+                    .computeIfAbsent(ns, k -> new LinkedHashMap<>())
+                    .computeIfAbsent(locale, k -> new LinkedHashMap<>());
                 for (Map.Entry<?, ?> kv : entries.entrySet()) {
                     String key = String.valueOf(kv.getKey());
                     String val = kv.getValue() == null ? "" : String.valueOf(kv.getValue());
+                    counts.merge("dictionary_read", 1, Integer::sum);
+                    String prevSource = origins.putIfAbsent(key, relSource);
+                    if (prevSource != null && !prevSource.equals(relSource)) {
+                        warnings.add("Trùng khóa dictionary '" + locale + "." + key
+                            + "' trong namespace '" + ns + "' giữa " + prevSource + " và " + relSource
+                            + " (giữ giá trị mới nhất; kiểm tra lại để chọn ưu tiên).");
+                    }
                     target.put(key, val);
                     counts.merge("dictionary", 1, Integer::sum);
                 }
+            } else {
+                counts.merge("dictionary_read", 1, Integer::sum);
+                counts.merge("dictionary_skipped", 1, Integer::sum);
             }
         }
         return anyLocaleMap;

@@ -1,5 +1,20 @@
 package dev.mythicassets.core.author;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
+
+import java.io.IOException;
+import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -7,18 +22,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
 /**
- * Thread-safe optimistic revision store for author pack drafts.
- * Prevents silent overwrite when two authors edit the same draft concurrently.
+ * Thread-safe optimistic revision store for author pack drafts with optional JSON persistence
+ * and SHA-256 content drift detection across restarts and external YAML edits (I02).
  */
 public final class DraftLockStore {
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private static final Type MAP_TYPE = new TypeToken<Map<String, DraftRecord>>() {}.getType();
 
     public record DraftRecord(
         String draftId,
         long revision,
         String author,
         String content,
-        long updatedAtMs
+        long updatedAtMs,
+        String contentSha256
     ) {
+        public DraftRecord(String draftId, long revision, String author, String content, long updatedAtMs) {
+            this(draftId, revision, author, content, updatedAtMs, sha256(content == null ? "" : content));
+        }
     }
 
     public record DraftSaveResult(
@@ -29,15 +51,57 @@ public final class DraftLockStore {
     ) {
     }
 
+    private final Path persistenceFile;
     private final Map<String, DraftRecord> drafts = new ConcurrentHashMap<>();
     private final LongSupplier clockMs;
 
     public DraftLockStore() {
-        this(System::currentTimeMillis);
+        this(null, System::currentTimeMillis);
     }
 
     public DraftLockStore(LongSupplier clockMs) {
+        this(null, clockMs);
+    }
+
+    public DraftLockStore(Path persistenceFile, LongSupplier clockMs) {
+        this.persistenceFile = persistenceFile;
         this.clockMs = clockMs == null ? System::currentTimeMillis : clockMs;
+    }
+
+    public synchronized void load() throws IOException {
+        drafts.clear();
+        if (persistenceFile == null || !Files.isRegularFile(persistenceFile)) {
+            return;
+        }
+        String raw = Files.readString(persistenceFile, StandardCharsets.UTF_8);
+        if (raw.isBlank()) {
+            return;
+        }
+        Map<String, DraftRecord> parsed = GSON.fromJson(raw, MAP_TYPE);
+        if (parsed != null) {
+            for (Map.Entry<String, DraftRecord> e : parsed.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    drafts.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+    }
+
+    public synchronized void save() throws IOException {
+        if (persistenceFile == null) {
+            return;
+        }
+        Path parent = persistenceFile.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path tmp = persistenceFile.resolveSibling(persistenceFile.getFileName().toString() + ".tmp");
+        Files.writeString(tmp, GSON.toJson(new LinkedHashMap<>(drafts)), StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     public synchronized DraftSaveResult saveDraft(String draftId, String author, long expectedRevision, String content) {
@@ -55,9 +119,18 @@ public final class DraftLockStore {
                     + " bởi " + existing.author() + " (bạn gửi rev " + expectedRevision + "). Hãy xem diff trước khi lưu lại."
             );
         }
-        DraftRecord next = new DraftRecord(draftId, currentRevision + 1L, author, safeContent, clockMs.getAsLong());
+        DraftRecord next = new DraftRecord(draftId, currentRevision + 1L, author, safeContent, clockMs.getAsLong(), sha256(safeContent));
         drafts.put(draftId, next);
         return new DraftSaveResult(true, false, next, "Đã lưu nháp '" + draftId + "' rev " + next.revision() + ".");
+    }
+
+    public synchronized boolean verifyContentSha(String draftId, String currentDiskContent) {
+        DraftRecord rec = drafts.get(draftId);
+        if (rec == null) {
+            return true;
+        }
+        String expected = rec.contentSha256() != null ? rec.contentSha256() : sha256(rec.content() == null ? "" : rec.content());
+        return expected.equalsIgnoreCase(sha256(currentDiskContent == null ? "" : currentDiskContent));
     }
 
     public Optional<DraftRecord> getDraft(String draftId) {
@@ -71,5 +144,15 @@ public final class DraftLockStore {
         int before = drafts.size();
         drafts.entrySet().removeIf(e -> author.equals(e.getValue().author()));
         return before - drafts.size();
+    }
+
+    public static String sha256(String text) {
+        try {
+            return HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))
+            );
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 }

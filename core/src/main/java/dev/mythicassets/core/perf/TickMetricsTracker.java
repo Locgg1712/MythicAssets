@@ -39,6 +39,7 @@ public final class TickMetricsTracker {
     private long decorativeFramesShed = 0L;
     private final double softBudgetMs;
     private final double hardBudgetMs;
+    private volatile String serverMsptSource = "unavailable";
     private final java.util.Map<java.util.UUID, java.util.Map<String, Integer>> ownerResources = new java.util.HashMap<>();
 
     public TickMetricsTracker() {
@@ -53,6 +54,18 @@ public final class TickMetricsTracker {
         this.hardBudgetMs = (Double.isFinite(hardBudgetMs) && hardBudgetMs >= this.softBudgetMs)
             ? hardBudgetMs
             : Math.max(this.softBudgetMs * 2.0, 8.0);
+    }
+
+    public void setServerMsptSource(String source) {
+        this.serverMsptSource = (source == null || source.isBlank()) ? "unavailable" : source.trim();
+    }
+
+    public String serverMsptSource() {
+        return serverMsptSource;
+    }
+
+    public synchronized int serverSampleCount() {
+        return serverSampleCount;
     }
 
     public synchronized void recordNanos(long durationNanos) {
@@ -91,6 +104,15 @@ public final class TickMetricsTracker {
         long[] copy = Arrays.copyOf(serverMsptNanos, serverSampleCount);
         Arrays.sort(copy);
         return percentileMs(copy, 95.0);
+    }
+
+    public synchronized double serverP99Ms() {
+        if (serverSampleCount == 0) {
+            return 0.0;
+        }
+        long[] copy = Arrays.copyOf(serverMsptNanos, serverSampleCount);
+        Arrays.sort(copy);
+        return percentileMs(copy, 99.0);
     }
 
     public synchronized void setOwnerResourceCount(java.util.UUID ownerId, String category, int count) {
@@ -176,11 +198,15 @@ public final class TickMetricsTracker {
 
     public String formatSummary(int activeEffects, int activeBosses, int activePets, int activeMounts) {
         PerfSnapshot s = snapshot();
+        String msptPart = serverSampleCount() == 0
+            ? "serverMspt=chưa có dữ liệu (" + serverMsptSource + ")"
+            : String.format(Locale.ROOT, "serverMspt(avg=%.2fms p95=%.2fms p99=%.2fms n=%d src=%s)",
+                serverAvgMs(), serverP95Ms(), serverP99Ms(), serverSampleCount(), serverMsptSource);
         return String.format(
             Locale.ROOT,
-            "[MythicAssets] Perf (%d mẫu) | avg=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms | LOD=%s | particles=%d shed=%d | active(effects=%d bosses=%d pets=%d mounts=%d)",
+            "[MythicAssets] Perf (%d mẫu) | avg=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms | LOD=%s | %s | particles=%d shed=%d | active(effects=%d bosses=%d pets=%d mounts=%d)",
             s.sampleCount(), s.avgMs(), s.p50Ms(), s.p95Ms(), s.p99Ms(), s.maxMs(),
-            s.recommendedLod(), s.particlesRendered(), s.decorativeFramesShed(),
+            s.recommendedLod(), msptPart, s.particlesRendered(), s.decorativeFramesShed(),
             activeEffects, activeBosses, activePets, activeMounts
         );
     }

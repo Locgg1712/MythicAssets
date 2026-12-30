@@ -290,6 +290,13 @@ public final class AssetRegistrySnapshot {
         return packMeta;
     }
 
+    public AssetRegistrySnapshot withManifest(BuildManifest newManifest) {
+        return new AssetRegistrySnapshot(
+            newManifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
+            fontGlyphs, loots, effects, bosses, emotes, cosmetics, pets, mounts, models, entities, packMeta
+        );
+    }
+
     public ItemDefinition findItem(AssetId id) {
         return items.get(id.asString());
     }

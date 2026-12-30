@@ -21,7 +21,28 @@ public final class PackDependencyResolver {
     public record ResolutionResult(boolean ok, List<String> installOrder, List<String> issues) {
     }
 
-    public record UninstallImpact(boolean safe, List<String> dependentPacks, List<String> affectedNamespaces, String message) {
+    public enum UninstallStatus {
+        SAFE,
+        BLOCKED_DEPENDENTS,
+        NOT_FOUND,
+        CATALOG_EMPTY_OR_UNKNOWN,
+        CYCLE_DETECTED
+    }
+
+    public record UninstallImpact(
+        boolean safe,
+        List<String> dependentPacks,
+        List<String> affectedNamespaces,
+        String message,
+        UninstallStatus status,
+        List<String> directDependents,
+        List<String> transitiveDependents
+    ) {
+        public UninstallImpact(boolean safe, List<String> dependentPacks, List<String> affectedNamespaces, String message) {
+            this(safe, dependentPacks, affectedNamespaces, message,
+                safe ? UninstallStatus.SAFE : UninstallStatus.BLOCKED_DEPENDENTS,
+                dependentPacks, List.of());
+        }
     }
 
     private PackDependencyResolver() {
@@ -121,21 +142,90 @@ public final class PackDependencyResolver {
     }
 
     public static UninstallImpact analyzeUninstall(Collection<CatalogEntry> installed, String targetId) {
-        List<String> dependents = new ArrayList<>();
-        List<String> affectedNs = new ArrayList<>();
-        if (installed != null && targetId != null) {
-            for (CatalogEntry e : installed) {
-                if (targetId.equals(e.id())) {
-                    affectedNs.addAll(e.namespaces());
-                } else if (e.dependencies().contains(targetId)) {
-                    dependents.add(e.id());
+        if (installed == null || installed.isEmpty()) {
+            return new UninstallImpact(
+                false, List.of(), List.of(),
+                "Không thể kết luận gỡ an toàn cho '" + targetId + "': danh mục pack đã cài đang trống hoặc chưa xác định.",
+                UninstallStatus.CATALOG_EMPTY_OR_UNKNOWN, List.of(), List.of()
+            );
+        }
+        Map<String, CatalogEntry> byId = new LinkedHashMap<>();
+        Map<String, List<String>> reverseDeps = new LinkedHashMap<>();
+        for (CatalogEntry e : installed) {
+            if (e != null && e.id() != null && !e.id().isBlank()) {
+                byId.put(e.id(), e);
+                for (String dep : e.dependencies()) {
+                    reverseDeps.computeIfAbsent(dep, k -> new ArrayList<>()).add(e.id());
                 }
             }
         }
-        boolean safe = dependents.isEmpty();
-        String msg = safe
-            ? "Có thể gỡ '" + targetId + "' an toàn (không có gói phụ thuộc)."
-            : "Gỡ '" + targetId + "' sẽ làm gián đoạn các gói: " + dependents;
-        return new UninstallImpact(safe, List.copyOf(dependents), List.copyOf(affectedNs), msg);
+        if (targetId == null || targetId.isBlank() || !byId.containsKey(targetId)) {
+            return new UninstallImpact(
+                false, List.of(), List.of(),
+                "Không tìm thấy gói '" + targetId + "' trong danh mục pack đã cài — chưa thể xác nhận gỡ an toàn.",
+                UninstallStatus.NOT_FOUND, List.of(), List.of()
+            );
+        }
+        List<String> affectedNs = List.copyOf(byId.get(targetId).namespaces());
+        List<String> direct = new ArrayList<>();
+        List<String> transitive = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
+        Map<String, Integer> depth = new LinkedHashMap<>();
+        boolean cycleDetected = false;
+
+        for (String dep : reverseDeps.getOrDefault(targetId, List.of())) {
+            if (targetId.equals(dep)) {
+                cycleDetected = true;
+                continue;
+            }
+            if (seen.add(dep)) {
+                direct.add(dep);
+                depth.put(dep, 1);
+                queue.add(dep);
+            }
+        }
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            int nextDepth = depth.getOrDefault(cur, 1) + 1;
+            for (String parent : reverseDeps.getOrDefault(cur, List.of())) {
+                if (targetId.equals(parent)) {
+                    cycleDetected = true;
+                    continue;
+                }
+                if (seen.add(parent)) {
+                    if (nextDepth >= 2) {
+                        transitive.add(parent);
+                    }
+                    depth.put(parent, nextDepth);
+                    queue.add(parent);
+                }
+            }
+        }
+
+        List<String> allDependents = new ArrayList<>(direct);
+        allDependents.addAll(transitive);
+        if (cycleDetected) {
+            return new UninstallImpact(
+                false, List.copyOf(allDependents), affectedNs,
+                "Phát hiện chu trình phụ thuộc liên quan tới '" + targetId + "' (trực tiếp=" + direct + ", gián tiếp=" + transitive + ").",
+                UninstallStatus.CYCLE_DETECTED, List.copyOf(direct), List.copyOf(transitive)
+            );
+        }
+        if (!allDependents.isEmpty()) {
+            String detail = transitive.isEmpty()
+                ? "trực tiếp=" + direct
+                : "trực tiếp=" + direct + ", gián tiếp=" + transitive;
+            return new UninstallImpact(
+                false, List.copyOf(allDependents), affectedNs,
+                "Gỡ '" + targetId + "' sẽ làm gián đoạn các gói (" + detail + ").",
+                UninstallStatus.BLOCKED_DEPENDENTS, List.copyOf(direct), List.copyOf(transitive)
+            );
+        }
+        return new UninstallImpact(
+            true, List.of(), affectedNs,
+            "Có thể gỡ '" + targetId + "' an toàn (không có gói phụ thuộc trực tiếp hoặc gián tiếp).",
+            UninstallStatus.SAFE, List.of(), List.of()
+        );
     }
 }

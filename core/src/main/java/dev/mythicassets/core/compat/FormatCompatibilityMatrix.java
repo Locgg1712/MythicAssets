@@ -1,14 +1,16 @@
 package dev.mythicassets.core.compat;
 
+import dev.mythicassets.core.MythicAssetsCore;
+
 /**
  * Explicit compatibility contract separating plugin, API, pack schema, and player data versions.
  * Refuses writes when encountering a data format newer than this plugin can safely handle.
  */
 public final class FormatCompatibilityMatrix {
 
-    public static final String PLUGIN_VERSION = "3.0.0";
-    public static final String API_VERSION = "3.0";
-    public static final int PACK_SCHEMA_VERSION = 3;
+    public static final String PLUGIN_VERSION = "3.1.0";
+    public static final String API_VERSION = "3.1";
+    public static final int PACK_SCHEMA_VERSION = MythicAssetsCore.SCHEMA_VERSION;
     public static final int DATA_FORMAT_VERSION = 3;
     public static final int MIN_READABLE_DATA_VERSION = 1;
 

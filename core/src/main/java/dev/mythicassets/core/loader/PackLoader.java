@@ -287,7 +287,9 @@ public final class PackLoader {
         if (schema != MythicAssetsCore.SCHEMA_VERSION) {
             issues.add(ValidationIssue.error(
                 ErrorCodes.E_SCHEMA_INVALID, source, "schema",
-                "Chỉ hỗ trợ schema: " + MythicAssetsCore.SCHEMA_VERSION + " (nhận: " + root.get("schema") + ")"
+                "Chỉ hỗ trợ schema: " + MythicAssetsCore.SCHEMA_VERSION
+                    + " (nhận: " + root.get("schema")
+                    + "). Đặt 'schema: " + MythicAssetsCore.SCHEMA_VERSION + "' ở đầu pack.yml rồi chạy lại /ma validate."
             ));
         }
 

@@ -271,10 +271,18 @@ public final class ThemePaletteSwapper {
     }
 
     public static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot) {
-        return activateDraft(draftDir, activePackDir, backupRoot, ThemePaletteSwapper::defaultMove);
+        return activateDraft(draftDir, activePackDir, backupRoot, null, ThemePaletteSwapper::defaultMove);
+    }
+
+    public static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot, Path importsDir) {
+        return activateDraft(draftDir, activePackDir, backupRoot, importsDir, ThemePaletteSwapper::defaultMove);
     }
 
     static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot, DirectoryMover mover) {
+        return activateDraft(draftDir, activePackDir, backupRoot, null, mover);
+    }
+
+    static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot, Path importsDir, DirectoryMover mover) {
         if (draftDir == null || activePackDir == null || backupRoot == null) {
             return new RecolorResult(false, activePackDir, 0, 0, "Thiếu đường dẫn draft, pack đích hoặc backup.");
         }
@@ -298,22 +306,11 @@ public final class ThemePaletteSwapper {
             stageCopy = (stageParent != null ? stageParent : normActive).resolve(".activate-staging-" + System.nanoTime());
             copyDirectory(normDraft, stageCopy);
 
-            // Validate staged draft in isolation before replacing active pack
-            Path validationRoot = (stageParent != null ? stageParent : normActive).resolve(".activate-validate-" + System.nanoTime());
-            try {
-                Files.createDirectories(validationRoot);
-                Path valTarget = validationRoot.resolve(normActive.getFileName());
-                copyDirectory(stageCopy, valTarget);
-                var outcome = new dev.mythicassets.core.loader.PackLoader(name -> name != null && !name.isBlank()).loadAll(validationRoot);
-                var errs = outcome.issues().stream()
-                    .filter(i -> i.severity() == dev.mythicassets.core.model.ValidationIssue.Severity.ERROR)
-                    .toList();
-                if (!errs.isEmpty()) {
-                    return new RecolorResult(false, normActive, 0, 0,
-                        "Bản nháp có " + errs.size() + " lỗi xác thực (ví dụ: " + errs.getFirst().code() + " — " + errs.getFirst().message() + "). Pack đang dùng được giữ nguyên.");
-                }
-            } finally {
-                deleteQuietly(validationRoot);
+            // Validate staged draft in the FULL server pack candidate tree (V3-04)
+            String validationError = validateCandidateTree(stageParent, normActive.getFileName(), stageCopy, importsDir);
+            if (validationError != null) {
+                return new RecolorResult(false, normActive, 0, 0,
+                    "Từ chối kích hoạt bản nháp (pack đang dùng và bản nháp đều được giữ nguyên): " + validationError);
             }
 
             if (Files.exists(normActive)) {
@@ -348,6 +345,10 @@ public final class ThemePaletteSwapper {
     }
 
     public static RecolorResult restoreBackup(Path backupDir, Path activePackDir) {
+        return restoreBackup(backupDir, activePackDir, null);
+    }
+
+    public static RecolorResult restoreBackup(Path backupDir, Path activePackDir, Path importsDir) {
         if (backupDir == null || activePackDir == null || !Files.isDirectory(backupDir) || !Files.isRegularFile(backupDir.resolve("pack.yml"))) {
             return new RecolorResult(false, activePackDir, 0, 0, "Thư mục backup không hợp lệ (thiếu pack.yml).");
         }
@@ -365,6 +366,14 @@ public final class ThemePaletteSwapper {
             }
             stageCopy = (parent != null ? parent : normActive).resolve(".restore-staging-" + System.nanoTime());
             copyDirectory(normBackup, stageCopy);
+
+            // Validate backup in the FULL server pack candidate tree before swapping (V3-04)
+            String validationError = validateCandidateTree(parent, normActive.getFileName(), stageCopy, importsDir);
+            if (validationError != null) {
+                return new RecolorResult(false, normActive, 0, 0,
+                    "Từ chối khôi phục backup do xung đột với tập pack hiện tại: " + validationError);
+            }
+
             if (Files.exists(normActive)) {
                 oldSwap = (parent != null ? parent : normActive).resolve(".restore-prev-" + System.nanoTime());
                 defaultMove(normActive, oldSwap);
@@ -386,6 +395,45 @@ public final class ThemePaletteSwapper {
         } finally {
             deleteQuietly(stageCopy);
             deleteQuietly(oldSwap);
+        }
+    }
+
+    private static String validateCandidateTree(Path packsParent, Path targetDirName, Path stagedReplacement, Path importsDir) throws IOException {
+        Path validationRoot = (packsParent != null ? packsParent : stagedReplacement.getParent())
+            .resolve(".candidate-validate-" + System.nanoTime());
+        try {
+            Files.createDirectories(validationRoot);
+            if (packsParent != null && Files.isDirectory(packsParent)) {
+                try (Stream<Path> s = Files.list(packsParent)) {
+                    for (Path entry : s.toList()) {
+                        String name = entry.getFileName().toString();
+                        if (name.startsWith(".") || !Files.isDirectory(entry)) {
+                            continue;
+                        }
+                        if (targetDirName != null && name.equals(targetDirName.toString())) {
+                            continue;
+                        }
+                        if (Files.isRegularFile(entry.resolve("pack.yml"))) {
+                            copyDirectory(entry, validationRoot.resolve(name));
+                        }
+                    }
+                }
+            }
+            Path destName = targetDirName != null ? targetDirName : stagedReplacement.getFileName();
+            copyDirectory(stagedReplacement, validationRoot.resolve(destName));
+            var builder = new dev.mythicassets.core.zip.DeterministicPackBuilder(
+                dev.mythicassets.core.PackFormatConfig.UNVERIFIED,
+                dev.mythicassets.core.loader.DefaultMaterialCatalog.INSTANCE,
+                dev.mythicassets.core.zip.ZipSafetyLimits.DEFAULT
+            );
+            var validation = builder.validate(validationRoot, importsDir);
+            var errs = validation.errors();
+            if (!errs.isEmpty()) {
+                return errs.size() + " lỗi xác thực (ví dụ: " + errs.getFirst().code() + " — " + errs.getFirst().message() + ").";
+            }
+            return null;
+        } finally {
+            deleteQuietly(validationRoot);
         }
     }
 

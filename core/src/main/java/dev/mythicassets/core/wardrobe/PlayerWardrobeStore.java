@@ -144,9 +144,24 @@ public final class PlayerWardrobeStore {
 
     private final Path file;
     private final Map<String, StoredProfile> profiles = new LinkedHashMap<>();
+    private volatile boolean writeLocked = false;
+    private volatile String writeLockReason = "";
 
     public PlayerWardrobeStore(Path file) {
         this.file = file;
+    }
+
+    public void setWriteLocked(boolean locked, String reason) {
+        this.writeLocked = locked;
+        this.writeLockReason = reason == null ? "" : reason;
+    }
+
+    public boolean isWriteLocked() {
+        return writeLocked;
+    }
+
+    public String getWriteLockReason() {
+        return writeLockReason;
     }
 
     public synchronized void load() throws IOException {
@@ -185,6 +200,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized void save() throws IOException {
+        if (writeLocked) {
+            throw new IOException("Write locked: " + writeLockReason);
+        }
         if (file == null) {
             return;
         }
@@ -229,6 +247,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean unlockEmote(UUID playerId, String emoteId, String reason) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         String id = normalizeId(emoteId);
         StoredProfile p = getOrCreate(playerId);
@@ -240,6 +261,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean unlockCosmetic(UUID playerId, String cosmeticId, String reason) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         String id = normalizeId(cosmeticId);
         StoredProfile p = getOrCreate(playerId);
@@ -270,6 +294,9 @@ public final class PlayerWardrobeStore {
      * Equips a cosmetic in {@code slot} and returns the previously equipped cosmetic ID in that slot if any.
      */
     public synchronized Optional<String> equipCosmetic(UUID playerId, CosmeticDefinition.CosmeticSlot slot, String cosmeticId) {
+        if (writeLocked) {
+            return Optional.empty();
+        }
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(slot, "slot");
         String id = normalizeId(cosmeticId);
@@ -284,7 +311,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized Optional<String> unequipSlot(UUID playerId, CosmeticDefinition.CosmeticSlot slot) {
-        if (playerId == null || slot == null) {
+        if (writeLocked || playerId == null || slot == null) {
             return Optional.empty();
         }
         StoredProfile p = profiles.get(playerId.toString());
@@ -299,6 +326,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized void setFavoriteEmote(UUID playerId, String emoteId) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         StoredProfile p = getOrCreate(playerId);
         if (emoteId == null || emoteId.isBlank()) {
@@ -315,6 +345,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean addFavoriteEmote(UUID playerId, String emoteId) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         String norm = normalizeId(emoteId);
         StoredProfile p = getOrCreate(playerId);
@@ -332,7 +365,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean removeFavoriteEmote(UUID playerId, String emoteId) {
-        if (playerId == null || emoteId == null || emoteId.isBlank()) {
+        if (writeLocked || playerId == null || emoteId == null || emoteId.isBlank()) {
             return false;
         }
         StoredProfile p = profiles.get(playerId.toString());
@@ -348,6 +381,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean unlockCosmeticTimed(UUID playerId, String cosmeticId, long expiresAtEpochMs, String reason) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         String id = normalizeId(cosmeticId);
         StoredProfile p = getOrCreate(playerId);
@@ -374,7 +410,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized List<String> pruneExpiredCosmetics(UUID playerId, long nowMs) {
-        if (playerId == null) {
+        if (writeLocked || playerId == null) {
             return List.of();
         }
         StoredProfile p = profiles.get(playerId.toString());
@@ -398,7 +434,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean transferCosmetic(UUID fromId, UUID toId, String cosmeticId, boolean transferable) {
-        if (!transferable || fromId == null || toId == null || fromId.equals(toId) || cosmeticId == null) {
+        if (writeLocked || !transferable || fromId == null || toId == null || fromId.equals(toId) || cosmeticId == null) {
             return false;
         }
         String id = normalizeId(cosmeticId);
@@ -448,11 +484,17 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized void setHideOtherEmotes(UUID playerId, boolean hide) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         getOrCreate(playerId).hideOtherEmotes = hide;
     }
 
     public synchronized WardrobeLoadout saveLoadout(UUID playerId, String name, String context) {
+        if (writeLocked) {
+            return new WardrobeLoadout(name == null ? "" : name, context == null ? "default" : context, Map.of(), null);
+        }
         Objects.requireNonNull(playerId, "playerId");
         String normName = normalizeId(name);
         StoredProfile p = getOrCreate(playerId);
@@ -467,7 +509,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized boolean deleteLoadout(UUID playerId, String name) {
-        if (playerId == null || name == null || name.isBlank()) {
+        if (writeLocked || playerId == null || name == null || name.isBlank()) {
             return false;
         }
         StoredProfile p = profiles.get(playerId.toString());
@@ -496,7 +538,7 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized Optional<WardrobeLoadout> applyLoadout(UUID playerId, String name) {
-        if (playerId == null || name == null || name.isBlank()) {
+        if (writeLocked || playerId == null || name == null || name.isBlank()) {
             return Optional.empty();
         }
         StoredProfile p = profiles.get(playerId.toString());
@@ -522,6 +564,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized int remapCosmeticId(String oldId, String newId) {
+        if (writeLocked) {
+            return 0;
+        }
         String oldNorm = normalizeId(oldId);
         String newNorm = normalizeId(newId);
         if (oldNorm.equals(newNorm)) {
@@ -558,6 +603,9 @@ public final class PlayerWardrobeStore {
     }
 
     public synchronized int remapEmoteId(String oldId, String newId) {
+        if (writeLocked) {
+            return 0;
+        }
         String oldNorm = normalizeId(oldId);
         String newNorm = normalizeId(newId);
         if (oldNorm.equals(newNorm)) {

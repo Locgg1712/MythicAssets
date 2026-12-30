@@ -83,9 +83,24 @@ public final class PetCollectionStore {
 
     private final Path file;
     private final Map<String, StoredPetState> states = new LinkedHashMap<>();
+    private volatile boolean writeLocked = false;
+    private volatile String writeLockReason = "";
 
     public PetCollectionStore(Path file) {
         this.file = file;
+    }
+
+    public void setWriteLocked(boolean locked, String reason) {
+        this.writeLocked = locked;
+        this.writeLockReason = reason == null ? "" : reason;
+    }
+
+    public boolean isWriteLocked() {
+        return writeLocked;
+    }
+
+    public String getWriteLockReason() {
+        return writeLockReason;
     }
 
     public synchronized void load() throws IOException {
@@ -112,6 +127,9 @@ public final class PetCollectionStore {
     }
 
     public synchronized void save() throws IOException {
+        if (writeLocked) {
+            throw new IOException("Write locked: " + writeLockReason);
+        }
         if (file == null) {
             return;
         }
@@ -142,6 +160,9 @@ public final class PetCollectionStore {
     }
 
     public synchronized boolean unlockPet(UUID playerId, String petId, String defaultVariant) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         String id = normalizeId(petId);
         StoredPetState st = getOrCreate(playerId);
@@ -161,7 +182,7 @@ public final class PetCollectionStore {
     }
 
     public synchronized boolean renamePet(UUID playerId, String petId, String newName) {
-        if (playerId == null || petId == null) {
+        if (writeLocked || playerId == null || petId == null) {
             return false;
         }
         StoredPetState st = states.get(playerId.toString());
@@ -175,7 +196,7 @@ public final class PetCollectionStore {
     }
 
     public synchronized boolean setVariant(UUID playerId, String petId, String variant) {
-        if (playerId == null || petId == null) {
+        if (writeLocked || playerId == null || petId == null) {
             return false;
         }
         StoredPetState st = states.get(playerId.toString());
@@ -192,22 +213,34 @@ public final class PetCollectionStore {
      * Sets the single active pet for {@code playerId} (pass {@code null} to clear).
      */
     public synchronized void setActivePet(UUID playerId, String petId) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         StoredPetState st = getOrCreate(playerId);
         st.activePetId = (petId == null || petId.isBlank()) ? null : normalizeId(petId);
     }
 
     public synchronized void setMode(UUID playerId, PetMode mode) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         getOrCreate(playerId).mode = (mode == null ? PetMode.FOLLOW : mode).name();
     }
 
     public synchronized void setHideOtherPets(UUID playerId, boolean hide) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         getOrCreate(playerId).hideOtherPets = hide;
     }
 
     public synchronized boolean unlockMilestone(UUID playerId, String milestoneKey) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         if (milestoneKey == null || milestoneKey.isBlank()) {
             return false;

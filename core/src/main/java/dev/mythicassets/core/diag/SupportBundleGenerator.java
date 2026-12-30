@@ -26,8 +26,34 @@ public final class SupportBundleGenerator {
         int modelCount,
         int entityCount,
         List<String> recentWarnings,
-        Collection<String> playerNames
+        Collection<String> playerNames,
+        boolean dataWriteLocked,
+        String dataWriteLockReason,
+        String language,
+        String buildCacheSummary,
+        String msptSource
     ) {
+        public DiagSnapshot(
+            String pluginVersion,
+            String apiVersion,
+            int schemaVersion,
+            int dataFormatVersion,
+            String activeBuildId,
+            String deliveryMode,
+            String deliveryUrl,
+            boolean betterModelAvailable,
+            boolean mythicMobsAvailable,
+            boolean standaloneModelsAvailable,
+            int itemCount,
+            int modelCount,
+            int entityCount,
+            List<String> recentWarnings,
+            Collection<String> playerNames
+        ) {
+            this(pluginVersion, apiVersion, schemaVersion, dataFormatVersion, activeBuildId, deliveryMode, deliveryUrl,
+                betterModelAvailable, mythicMobsAvailable, standaloneModelsAvailable, itemCount, modelCount, entityCount,
+                recentWarnings, playerNames, false, "", "vi", "disabled", "unavailable");
+        }
     }
 
     private static final Pattern SECRET_PARAM = Pattern.compile(
@@ -68,8 +94,16 @@ public final class SupportBundleGenerator {
         sb.append("plugin=").append(snap.pluginVersion())
             .append(" api=").append(snap.apiVersion())
             .append(" schema=").append(snap.schemaVersion())
-            .append(" dataFormat=").append(snap.dataFormatVersion()).append('\n');
-        sb.append("activeBuild=").append(snap.activeBuildId() == null ? "none" : snap.activeBuildId()).append('\n');
+            .append(" dataFormat=").append(snap.dataFormatVersion())
+            .append(" lang=").append(snap.language() == null ? "vi" : snap.language()).append('\n');
+        sb.append("dataWriteLocked=").append(snap.dataWriteLocked());
+        if (snap.dataWriteLocked() && snap.dataWriteLockReason() != null && !snap.dataWriteLockReason().isBlank()) {
+            sb.append(" reason=").append(redactSensitive(snap.dataWriteLockReason(), snap.playerNames()));
+        }
+        sb.append('\n');
+        sb.append("activeBuild=").append(snap.activeBuildId() == null ? "none" : snap.activeBuildId())
+            .append(" buildCache=").append(snap.buildCacheSummary() == null ? "disabled" : snap.buildCacheSummary())
+            .append(" msptSource=").append(snap.msptSource() == null ? "unavailable" : snap.msptSource()).append('\n');
         sb.append("delivery=").append(snap.deliveryMode())
             .append(" url=").append(redactSensitive(snap.deliveryUrl(), snap.playerNames())).append('\n');
         sb.append("renderers: betterModel=").append(snap.betterModelAvailable())

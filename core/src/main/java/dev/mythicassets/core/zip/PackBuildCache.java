@@ -3,6 +3,7 @@ package dev.mythicassets.core.zip;
 import dev.mythicassets.core.PackFormatConfig;
 import dev.mythicassets.core.model.AssetRegistrySnapshot;
 import dev.mythicassets.core.model.BuildManifest;
+import dev.mythicassets.core.model.ValidationIssue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,31 +14,56 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
- * Deterministic content-hash build cache for {@link DeterministicPackBuilder}.
- * Fingerprints all input files, compiler version, and target format config, and
- * verifies ZIP SHA-256 integrity on every cache hit before reuse.
+ * Integrity-verified LRU build cache keyed by SHA-256 fingerprint of source packs,
+ * imports, target pack format range, zip safety limits, and tool version.
+ * Stores warnings so cache hits match clean builds while callers re-stamp {@code buildId} (V3-07).
  */
 public final class PackBuildCache {
+
+    public static final int DEFAULT_MAX_ENTRIES = 8;
+    public static final long DEFAULT_MAX_BYTES = 64L * 1024L * 1024L;
 
     public record CachedEntry(
         String fingerprint,
         BuildManifest manifest,
         AssetRegistrySnapshot snapshot,
-        byte[] zipBytes
+        byte[] zipBytes,
+        List<ValidationIssue> warnings
     ) {
+        public CachedEntry(String fingerprint, BuildManifest manifest, AssetRegistrySnapshot snapshot, byte[] zipBytes) {
+            this(fingerprint, manifest, snapshot, zipBytes, List.of());
+        }
+
+        public CachedEntry {
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
     }
 
-    private final Map<String, CachedEntry> entries = new ConcurrentHashMap<>();
+    private final Map<String, CachedEntry> entries = new LinkedHashMap<>(16, 0.75f, true);
+    private final int maxEntries;
+    private final long maxBytes;
+    private long totalBytes;
     private long hits;
     private long misses;
+    private long evictions;
     private long corruptFallbacks;
+
+    public PackBuildCache() {
+        this(DEFAULT_MAX_ENTRIES, DEFAULT_MAX_BYTES);
+    }
+
+    public PackBuildCache(int maxEntries, long maxBytes) {
+        this.maxEntries = Math.max(1, maxEntries);
+        this.maxBytes = Math.max(1L, maxBytes);
+    }
 
     public synchronized long hits() {
         return hits;
@@ -47,51 +73,103 @@ public final class PackBuildCache {
         return misses;
     }
 
+    public synchronized long evictions() {
+        return evictions;
+    }
+
     public synchronized long corruptFallbacks() {
         return corruptFallbacks;
     }
 
-    public Optional<CachedEntry> getVerified(String fingerprint) {
+    public synchronized int entryCount() {
+        return entries.size();
+    }
+
+    public synchronized long totalCachedBytes() {
+        return totalBytes;
+    }
+
+    public synchronized Optional<CachedEntry> getVerified(String fingerprint) {
         if (fingerprint == null || fingerprint.isBlank()) {
             return Optional.empty();
         }
         CachedEntry entry = entries.get(fingerprint);
         if (entry == null) {
-            synchronized (this) {
-                misses++;
-            }
+            misses++;
             return Optional.empty();
         }
         String actualSha = sha256Hex(entry.zipBytes());
         if (entry.manifest() == null || entry.zipBytes() == null || !actualSha.equals(entry.manifest().zipSha256())) {
-            entries.remove(fingerprint);
-            synchronized (this) {
-                corruptFallbacks++;
-                misses++;
+            CachedEntry removed = entries.remove(fingerprint);
+            if (removed != null && removed.zipBytes() != null) {
+                totalBytes -= removed.zipBytes().length;
             }
+            corruptFallbacks++;
+            misses++;
             return Optional.empty();
         }
-        synchronized (this) {
-            hits++;
-        }
+        hits++;
         return Optional.of(entry);
     }
 
     public void put(String fingerprint, BuildManifest manifest, AssetRegistrySnapshot snapshot, byte[] zipBytes) {
+        put(fingerprint, manifest, snapshot, zipBytes, List.of());
+    }
+
+    public synchronized void put(
+        String fingerprint,
+        BuildManifest manifest,
+        AssetRegistrySnapshot snapshot,
+        byte[] zipBytes,
+        List<ValidationIssue> warnings
+    ) {
         if (fingerprint == null || manifest == null || snapshot == null || zipBytes == null) {
             return;
         }
-        entries.put(fingerprint, new CachedEntry(fingerprint, manifest, snapshot, zipBytes.clone()));
+        if (zipBytes.length > maxBytes) {
+            return;
+        }
+        CachedEntry prev = entries.remove(fingerprint);
+        if (prev != null && prev.zipBytes() != null) {
+            totalBytes -= prev.zipBytes().length;
+        }
+        byte[] copy = zipBytes.clone();
+        entries.put(fingerprint, new CachedEntry(fingerprint, manifest, snapshot, copy, warnings));
+        totalBytes += copy.length;
+        evictIfNeeded();
     }
 
-    public void invalidate(String fingerprint) {
+    public synchronized void invalidate(String fingerprint) {
         if (fingerprint != null) {
-            entries.remove(fingerprint);
+            CachedEntry removed = entries.remove(fingerprint);
+            if (removed != null && removed.zipBytes() != null) {
+                totalBytes -= removed.zipBytes().length;
+            }
         }
     }
 
-    public void clear() {
+    public synchronized void clear() {
         entries.clear();
+        totalBytes = 0L;
+    }
+
+    public synchronized String formatSummary() {
+        return "entries=" + entries.size() + "/" + maxEntries
+            + " bytes=" + totalBytes + "/" + maxBytes
+            + " hits=" + hits + " misses=" + misses
+            + " evictions=" + evictions + " corrupt=" + corruptFallbacks;
+    }
+
+    private void evictIfNeeded() {
+        Iterator<Map.Entry<String, CachedEntry>> it = entries.entrySet().iterator();
+        while ((entries.size() > maxEntries || totalBytes > maxBytes) && it.hasNext()) {
+            Map.Entry<String, CachedEntry> oldest = it.next();
+            if (oldest.getValue() != null && oldest.getValue().zipBytes() != null) {
+                totalBytes -= oldest.getValue().zipBytes().length;
+            }
+            it.remove();
+            evictions++;
+        }
     }
 
     public static String computeFingerprint(
@@ -100,10 +178,22 @@ public final class PackBuildCache {
         PackFormatConfig formatConfig,
         String toolVersion
     ) throws IOException {
+        return computeFingerprint(packsDir, importsDir, formatConfig, ZipSafetyLimits.DEFAULT, toolVersion);
+    }
+
+    public static String computeFingerprint(
+        Path packsDir,
+        Path importsDir,
+        PackFormatConfig formatConfig,
+        ZipSafetyLimits zipLimits,
+        String toolVersion
+    ) throws IOException {
         MessageDigest md = sha256();
         updateString(md, "tool=" + (toolVersion == null ? "" : toolVersion));
         PackFormatConfig cfg = formatConfig == null ? PackFormatConfig.UNVERIFIED : formatConfig;
         updateString(md, "fmt=" + cfg.targetClientVersion() + ":" + cfg.minFormat() + ":" + cfg.maxFormat());
+        ZipSafetyLimits lim = zipLimits == null ? ZipSafetyLimits.DEFAULT : zipLimits;
+        updateString(md, "limits=" + lim.maxFiles() + ":" + lim.maxTotalUncompressedBytes() + ":" + lim.maxSingleFileBytes() + ":" + lim.maxCompressionRatio());
         hashDirectory(md, "packs", packsDir);
         hashDirectory(md, "imports", importsDir);
         return HexFormat.of().formatHex(md.digest());

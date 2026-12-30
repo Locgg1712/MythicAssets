@@ -29,9 +29,24 @@ public final class PlayerStatsStore {
 
     private final Path file;
     private final Map<String, Map<String, Double>> data = new LinkedHashMap<>();
+    private volatile boolean writeLocked = false;
+    private volatile String writeLockReason = "";
 
     public PlayerStatsStore(Path file) {
         this.file = file;
+    }
+
+    public void setWriteLocked(boolean locked, String reason) {
+        this.writeLocked = locked;
+        this.writeLockReason = reason == null ? "" : reason;
+    }
+
+    public boolean isWriteLocked() {
+        return writeLocked;
+    }
+
+    public String getWriteLockReason() {
+        return writeLockReason;
     }
 
     public synchronized void load() throws IOException {
@@ -61,6 +76,9 @@ public final class PlayerStatsStore {
     }
 
     public synchronized void save() throws IOException {
+        if (writeLocked) {
+            throw new IOException("Write locked: " + writeLockReason);
+        }
         if (file == null) {
             return;
         }
@@ -87,6 +105,9 @@ public final class PlayerStatsStore {
     }
 
     public synchronized void setStat(UUID playerId, String key, double value) {
+        if (writeLocked) {
+            return;
+        }
         if (playerId == null) {
             throw new IllegalArgumentException("playerId must not be null");
         }
@@ -105,6 +126,10 @@ public final class PlayerStatsStore {
         if (!Double.isFinite(delta)) {
             throw new IllegalArgumentException("Stat delta must be finite: " + delta);
         }
+        if (writeLocked) {
+            Map<String, Double> stats = data.get(playerId.toString());
+            return stats == null ? 0.0 : stats.getOrDefault(norm, 0.0);
+        }
         Map<String, Double> stats = data.computeIfAbsent(playerId.toString(), k -> new LinkedHashMap<>());
         double next = stats.getOrDefault(norm, 0.0) + delta;
         stats.put(norm, next);
@@ -122,7 +147,7 @@ public final class PlayerStatsStore {
     }
 
     public synchronized boolean resetPlayer(UUID playerId) {
-        if (playerId == null) {
+        if (writeLocked || playerId == null) {
             return false;
         }
         return data.remove(playerId.toString()) != null;

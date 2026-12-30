@@ -118,18 +118,34 @@ public final class DeterministicPackBuilder {
         }
         String fingerprint;
         try {
-            fingerprint = PackBuildCache.computeFingerprint(packsDir, importsDir, formatConfig, TOOL_VERSION);
+            fingerprint = PackBuildCache.computeFingerprint(packsDir, importsDir, formatConfig, zipLimits, TOOL_VERSION);
         } catch (IOException ex) {
             return build(packsDir, importsDir, buildId);
         }
         var hit = cache.getVerified(fingerprint);
         if (hit.isPresent()) {
             PackBuildCache.CachedEntry entry = hit.get();
-            return new BuildResult(true, new ValidationResult(List.of()), entry.manifest(), entry.snapshot(), entry.zipBytes().clone());
+            BuildManifest cached = entry.manifest();
+            BuildManifest stamped = new BuildManifest(
+                cached.toolVersion(),
+                buildId,
+                cached.targetClientVersion(),
+                cached.packFormat(),
+                cached.minPackFormat(),
+                cached.maxPackFormat(),
+                cached.zipSha256(),
+                cached.zipSha1(),
+                cached.zipSizeBytes(),
+                cached.entryCount(),
+                cached.fontGlyphs(),
+                cached.fileSources()
+            );
+            AssetRegistrySnapshot stampedSnapshot = entry.snapshot().withManifest(stamped);
+            return new BuildResult(true, new ValidationResult(entry.warnings()), stamped, stampedSnapshot, entry.zipBytes().clone());
         }
         BuildResult built = build(packsDir, importsDir, buildId);
         if (built.success()) {
-            cache.put(fingerprint, built.manifest(), built.snapshot(), built.zipBytes());
+            cache.put(fingerprint, built.manifest(), built.snapshot(), built.zipBytes(), built.validation().warnings());
         }
         return built;
     }

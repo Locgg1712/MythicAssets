@@ -48,9 +48,24 @@ public final class RewardLedger {
 
     private final Path file;
     private final Map<String, RewardClaim> claimsByEncounterPlayer = new LinkedHashMap<>();
+    private volatile boolean writeLocked = false;
+    private volatile String writeLockReason = "";
 
     public RewardLedger(Path file) {
         this.file = file;
+    }
+
+    public void setWriteLocked(boolean locked, String reason) {
+        this.writeLocked = locked;
+        this.writeLockReason = reason == null ? "" : reason;
+    }
+
+    public boolean isWriteLocked() {
+        return writeLocked;
+    }
+
+    public String getWriteLockReason() {
+        return writeLockReason;
     }
 
     public synchronized void load() throws IOException {
@@ -73,6 +88,9 @@ public final class RewardLedger {
     }
 
     public synchronized void save() throws IOException {
+        if (writeLocked) {
+            throw new IOException("Write locked: " + writeLockReason);
+        }
         if (file == null) {
             return;
         }
@@ -110,6 +128,9 @@ public final class RewardLedger {
      */
     public synchronized boolean recordClaim(RewardClaim claim) {
         Objects.requireNonNull(claim, "claim");
+        if (writeLocked) {
+            return false;
+        }
         String k = key(claim.encounterId(), claim.playerId());
         if (claimsByEncounterPlayer.containsKey(k)) {
             return false;

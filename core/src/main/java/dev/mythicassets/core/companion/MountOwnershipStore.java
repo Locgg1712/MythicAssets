@@ -50,9 +50,24 @@ public final class MountOwnershipStore {
 
     private final Path file;
     private final Map<String, StoredMountState> states = new LinkedHashMap<>();
+    private volatile boolean writeLocked = false;
+    private volatile String writeLockReason = "";
 
     public MountOwnershipStore(Path file) {
         this.file = file;
+    }
+
+    public void setWriteLocked(boolean locked, String reason) {
+        this.writeLocked = locked;
+        this.writeLockReason = reason == null ? "" : reason;
+    }
+
+    public boolean isWriteLocked() {
+        return writeLocked;
+    }
+
+    public String getWriteLockReason() {
+        return writeLockReason;
     }
 
     public synchronized void load() throws IOException {
@@ -77,6 +92,9 @@ public final class MountOwnershipStore {
     }
 
     public synchronized void save() throws IOException {
+        if (writeLocked) {
+            throw new IOException("Write locked: " + writeLockReason);
+        }
         if (file == null) {
             return;
         }
@@ -101,6 +119,9 @@ public final class MountOwnershipStore {
     }
 
     public synchronized boolean unlockMount(UUID playerId, String mountId) {
+        if (writeLocked) {
+            return false;
+        }
         Objects.requireNonNull(playerId, "playerId");
         return getOrCreate(playerId).unlockedMounts.add(normalizeId(mountId));
     }
@@ -114,6 +135,9 @@ public final class MountOwnershipStore {
     }
 
     public synchronized void recordLastSafePosition(UUID playerId, SafePosition pos) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         if (pos != null) {
             getOrCreate(playerId).lastSafePosition = pos;
@@ -121,6 +145,9 @@ public final class MountOwnershipStore {
     }
 
     public synchronized void setLastActiveMount(UUID playerId, String mountId) {
+        if (writeLocked) {
+            return;
+        }
         Objects.requireNonNull(playerId, "playerId");
         getOrCreate(playerId).lastActiveMountId = (mountId == null || mountId.isBlank()) ? null : normalizeId(mountId);
     }

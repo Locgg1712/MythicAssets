@@ -362,8 +362,18 @@ class ItemsAdderImporterTest {
         assertEquals(java.util.List.of("demo"), applyNoOverwrite.conflictingNamespaces());
         assertTrue(java.util.Arrays.equals(origYamlBytes, Files.readAllBytes(demoYaml)));
 
-        // 6. Explicit overwrite backs up original pack and replaces packs/demo with valid ruby pack
-        ItemsAdderImporter.ImportReport applyOverwrite = ItemsAdderImporter.apply(iaRoot, packsDir, true);
+        // 6. V3-01: plain overwrite without confirming dropped items:demo:orb must be blocked
+        ItemsAdderImporter.ImportReport blockedDrop = ItemsAdderImporter.apply(iaRoot, packsDir, true);
+        assertFalse(blockedDrop.applied());
+        assertTrue(blockedDrop.droppedExistingIds().contains("items:demo:orb"));
+        assertTrue(java.util.Arrays.equals(origYamlBytes, Files.readAllBytes(demoYaml)));
+
+        // Explicit overwrite with force-partial + preview planFingerprint backs up original pack and replaces packs/demo
+        ItemsAdderImporter.ImportReport applyOverwrite = ItemsAdderImporter.apply(
+            iaRoot,
+            packsDir,
+            new ItemsAdderImporter.ImportOptions(true, false, java.util.Map.of(), true, previewConflict.planFingerprint())
+        );
         assertTrue(applyOverwrite.applied());
         Path backupPath = applyOverwrite.backupDirs().get("demo");
         assertNotNull(backupPath);

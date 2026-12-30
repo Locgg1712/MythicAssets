@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -54,12 +55,71 @@ public final class PackCatalogIndex {
     private PackCatalogIndex() {
     }
 
-    public static List<CatalogEntry> load(Path file) throws IOException {
+    public record CatalogLoadResult(boolean ok, List<CatalogEntry> entries, List<String> errors) {
+    }
+
+    public static CatalogLoadResult loadValidated(Path file) {
         if (file == null || !Files.isRegularFile(file)) {
-            return List.of();
+            return new CatalogLoadResult(true, List.of(), List.of());
         }
-        List<CatalogEntry> parsed = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), LIST_TYPE);
-        return parsed == null ? List.of() : List.copyOf(parsed);
+        String fileName = file.getFileName().toString();
+        String raw;
+        try {
+            raw = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            return new CatalogLoadResult(false, List.of(), List.of(fileName + ": lỗi đọc tệp — " + ex.getMessage()));
+        }
+        if (raw.isBlank()) {
+            return new CatalogLoadResult(true, List.of(), List.of());
+        }
+        com.google.gson.JsonElement root;
+        try {
+            root = com.google.gson.JsonParser.parseString(raw);
+        } catch (com.google.gson.JsonParseException ex) {
+            return new CatalogLoadResult(false, List.of(), List.of(fileName + ": JSON không hợp lệ — " + ex.getMessage()));
+        }
+        if (!root.isJsonArray()) {
+            return new CatalogLoadResult(false, List.of(), List.of(fileName + ": gốc JSON phải là mảng []"));
+        }
+        List<CatalogEntry> entries = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        java.util.Set<String> seenIds = new java.util.LinkedHashSet<>();
+        com.google.gson.JsonArray arr = root.getAsJsonArray();
+        for (int i = 0; i < arr.size(); i++) {
+            com.google.gson.JsonElement el = arr.get(i);
+            if (!el.isJsonObject()) {
+                errors.add(fileName + "[" + i + "]: mục phải là JSON object.");
+                continue;
+            }
+            CatalogEntry parsed;
+            try {
+                parsed = GSON.fromJson(el, CatalogEntry.class);
+            } catch (com.google.gson.JsonParseException ex) {
+                errors.add(fileName + "[" + i + "]: sai kiểu trường — " + ex.getMessage());
+                continue;
+            }
+            if (parsed == null || parsed.id() == null || parsed.id().isBlank()) {
+                errors.add(fileName + "[" + i + "]: thiếu trường bắt buộc 'id'.");
+                continue;
+            }
+            if (!seenIds.add(parsed.id())) {
+                errors.add(fileName + "[" + i + "]: trùng ID gói '" + parsed.id() + "'.");
+                continue;
+            }
+            entries.add(parsed);
+        }
+        if (!errors.isEmpty()) {
+            return new CatalogLoadResult(false, List.of(), List.copyOf(errors));
+        }
+        return new CatalogLoadResult(true, List.copyOf(entries), List.of());
+    }
+
+    public static List<CatalogEntry> load(Path file) throws IOException {
+        CatalogLoadResult res = loadValidated(file);
+        if (!res.ok()) {
+            throw new IOException(String.join("; ", res.errors()));
+        }
+        return res.entries();
     }
 
     public static void save(Path file, List<CatalogEntry> entries) throws IOException {
