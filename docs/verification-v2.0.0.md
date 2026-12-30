@@ -20,6 +20,8 @@ Lệnh: `python3 tools/refactor_guard.py compare .gradle/refactor-baseline-1.0.0
 
 > Optional skip duy nhất ở `paper` là `LocalClasspathTest#localTargetJarIsLoadableWhenPresent` (cần JAR thương mại `local-libs/target.jar` không đưa vào Git).
 
+> Kiểm tra bổ sung trên cùng mã nguồn với ItemsAdder 4.0.11 đã đạt 195/195 ca. Xem [MA-09 và giới hạn khi nhập dữ liệu](issues-v2.0.0.md) trước khi dùng `--overwrite`.
+
 ---
 
 ## 2. Ma trận 5 phiên bản Paper API & kiểm tra Shading JAR

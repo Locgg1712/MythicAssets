@@ -2,9 +2,44 @@
 
 Mã được kiểm tra tại [ffe8cb8](https://github.com/Locgg1712/MythicAssets/commit/ffe8cb83a6962c105a7208017769c0029fd57341) với JDK 25 và Paper API 26.3 build 278. Xem thêm [báo cáo xác minh](verification-v2.0.0.md) và [CI 5 cấu hình](https://github.com/Locgg1712/MythicAssets/actions/runs/52682424744).
 
-Bộ test chính đạt 194 ca, bỏ qua một ca cần JAR ItemsAdder cục bộ. Các ca bên dưới được thử riêng trên cùng commit. Bốn ca emote dùng JUnit với người chơi mô phỏng và đồng hồ điều khiển được. Ca đổi màu chạy trên thư mục tạm bằng core. Các kết quả này chưa xác nhận trải nghiệm trên client Minecraft.
+Lần chạy đầu đạt 194 ca và bỏ qua một ca cần JAR ItemsAdder cục bộ. Khi bổ sung ItemsAdder 4.0.11, cả **195 ca đều đạt**, gồm 118 core và 77 Paper. Các ca bên dưới được thử riêng trên cùng commit. Bốn ca emote dùng JUnit với người chơi mô phỏng và đồng hồ điều khiển được. Ca đổi màu chạy trên thư mục tạm bằng core. Các kết quả này chưa xác nhận trải nghiệm trên client Minecraft.
 
-## P1 · Năm hành vi đã tái hiện
+## MA-09 · Ưu tiên cao nhất · Import có thể thay pack đang dùng bằng pack rỗng
+
+**Khuyến nghị cho quản trị viên** — chạy preview trước. Nếu một namespace chỉ có mục chưa hỗ trợ, hãy tách nó khỏi nguồn nhập trước khi áp dụng. Tránh dùng `--overwrite` cho cả thư mục khi còn xung đột. Nếu đã gặp lỗi, sao lưu trạng thái hiện tại, khôi phục thư mục namespace từ bản sao lưu mà importer báo, rồi build và kiểm tra danh sách ID trước khi kích hoạt.
+
+### Kết quả với ItemsAdder 4.0.11
+
+JAR được nạp từ thư mục cục bộ ngoài Git. Chạy `./gradlew -PlocalLibsDir=/duong/dan/thu-muc-chua-target-jar check :paper:jar`. LocalClasspathTest tìm thấy đủ phương thức cần thiết trên CustomStack, CustomBlock, CustomFurniture và FontImageWrapper. Không có mục thuộc `dev/lone/` hoặc `itemsadder/` trong hai JAR plugin và API tạo ra. Đây là kiểm tra chữ ký API và chuyển đổi dữ liệu ngoại tuyến. Chưa chạy hai plugin cùng nhau trên server.
+
+| Đầu vào hoặc tùy chọn | Kết quả |
+|---|---|
+| 14 tệp YAML và tài nguyên trong `contents` đi kèm JAR, đích trống | Chuyển 7 item và 27 font image. Apply và build thành công. Pack `_common` chỉ có schema và namespace |
+| Cùng dữ liệu, thêm mẫu block tự tạo | 8 item, 1 block, 27 font image. Build thành công |
+| `--strict` | Từ chối ghi do 12 mục chưa hỗ trợ, gồm 9 dictionary, 1 huds và 2 minecraft_lang_overwrite |
+| Đã có `_common`, không bật ghi đè | Báo xung đột và giữ nguyên đích |
+| Đã có `_common:ruby_block`, bật ghi đè | Apply và build đều báo thành công. ID biến mất khỏi kết quả build mới. Bản sao lưu vẫn chứa tài nguyên gốc |
+
+### Tái hiện độc lập bằng dữ liệu tự tạo
+
+1. Dùng thư mục thử riêng. Tạo pack hợp lệ trong `packs/_common` có item `_common:ruby_block`. Build và kiểm tra ID có mặt.
+2. Tạo nguồn ItemsAdder chỉ chứa `contents/demo/configs/demo.yml` như sau.
+
+```yaml
+info:
+  namespace: _common
+dictionary:
+  demo: hello
+```
+
+3. Gọi `ItemsAdderImporter.apply(iaRoot, packs, true)` trên bản sao thử nghiệm. Build lại và so sánh ID trước và sau.
+4. Đã quan sát `applied=true`, build thành công, danh sách item rỗng. Pack mới chỉ có hai khóa `schema` và `namespace`. Thư mục cũ được sao lưu. Tác động đến người chơi phụ thuộc vào việc quản trị viên có kích hoạt build mới hay không.
+
+[ItemsAdderImporter](../core/src/main/java/dev/mythicassets/core/importer/ItemsAdderImporter.java#L344) khởi tạo tài liệu namespace trước khi chuyển đổi. [Bước tạo preview](../core/src/main/java/dev/mythicassets/core/importer/ItemsAdderImporter.java#L378) đưa cả tài liệu không có nội dung vào danh sách đầu ra.
+
+**Điều kiện đóng** — bỏ qua namespace không có nội dung chuyển đổi được hoặc chặn ghi đè và nêu rõ lý do. Giữ thông báo về trường chưa hỗ trợ. Thử cả nguồn chỉ có dictionary và nguồn hỗn hợp. Sau import, ID cũ phải còn tồn tại và các namespace hợp lệ vẫn được xử lý theo chế độ đã chọn.
+
+## P1 · Năm hành vi đã tái hiện trước đó
 
 ### MA-01 · Đổi màu xong, lần build tiếp theo báo trùng ID
 
