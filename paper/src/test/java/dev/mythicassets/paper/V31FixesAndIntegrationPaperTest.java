@@ -508,5 +508,39 @@ class V31FixesAndIntegrationPaperTest {
         assertTrue(corruptPlugin.isDataWriteLocked());
         assertEquals("{bad", Files.readString(corruptData.resolve("player-stats.json")));
     }
+
+    @Test
+    void v311CatalogAndStatusEdgeBranches(@TempDir Path tmp) throws IOException {
+        MythicAssetsPlugin plugin = mock(MythicAssetsPlugin.class);
+        when(plugin.getDataFolder()).thenReturn(tmp.toFile());
+        when(plugin.getMessageCatalog()).thenReturn(new MessageCatalog("en"));
+        when(plugin.hasCapability("standalone_models")).thenReturn(false);
+        when(plugin.hasCapability("bettermodel")).thenReturn(false);
+
+        Path catalog = tmp.resolve("catalog.json");
+        Files.writeString(catalog, """
+            [
+              {"id":"rev","version":"1.0.0","dependencies":[],"namespaces":["r"],"revoked":true},
+              {"id":"needs_bm","version":"1.0.0","dependencies":[],"namespaces":["bm"],"requiredRenderers":["bettermodel"]}
+            ]
+            """, StandardCharsets.UTF_8);
+
+        MaCommand cmd = new MaCommand(plugin);
+        Command bukkitCmd = mock(Command.class);
+        List<String> out = new ArrayList<>();
+        CommandSender admin = mockSender(true, out);
+
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "list"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "check"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "impact"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "bogus"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog"}));
+
+        assertTrue(out.get(0).contains("[REVOKED]"));
+        assertTrue(out.get(1).contains("bettermodel"));
+        assertTrue(out.get(2).contains("Cú pháp"));
+        assertTrue(out.get(3).contains("Cú pháp"));
+        assertTrue(out.get(4).contains("Pack catalog"));
+    }
 }
 

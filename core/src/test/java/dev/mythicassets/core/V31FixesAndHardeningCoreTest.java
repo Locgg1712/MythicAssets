@@ -692,6 +692,87 @@ class V31FixesAndHardeningCoreTest {
         tracker.reset();
         assertFalse(tracker.isServerMsptAvgOnly());
         assertTrue(tracker.formatSummary(0, 0, 0, 0).contains("chưa có dữ liệu"));
+        // Invalid avg-only inputs are ignored safely
+        tracker.recordServerAvgOnlyMs(-1.0);
+        tracker.recordServerAvgOnlyMs(Double.NaN);
+        assertFalse(tracker.isServerMsptAvgOnly());
+        // Switching back to tick samples disables avg-only mode
+        tracker.recordServerAvgOnlyMs(10.0);
+        assertTrue(tracker.isServerMsptAvgOnly());
+        tracker.recordServerMsptNanos(12_000_000L);
+        assertFalse(tracker.isServerMsptAvgOnly());
+        assertEquals(1, tracker.serverSampleCount());
+    }
+
+    @Test
+    void v311AdditionalMetaAndTranslationRollbackEdgeCases(@TempDir Path tmp) throws IOException {
+        // Strict meta edge cases
+        for (String meta : List.of(
+            " ",
+            "[]",
+            "{\"formatVersion\":0}",
+            "{\"formatVersion\":\"3\"}",
+            "{\"formatVersion\":999999999999999}",
+            "{\"formatVersion\":3.0}",
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"formatVersion\":0}}}",
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"formatVersion\":999999999999999}}}"
+        )) {
+            Path d = tmp.resolve("m-" + Math.abs(meta.hashCode()));
+            writeFile(d.resolve(DataMigrationDryRunner.META_FILE), meta);
+            assertFalse(DataMigrationDryRunner.inspectReadOnly(d).canWrite(), "Must reject: " + meta);
+            assertFalse(DataMigrationDryRunner.dryRun(d).applied(), "Dry-run must fail: " + meta);
+        }
+        // Valid meta with null stores or store without formatVersion passes
+        Path okMeta = tmp.resolve("m-ok-stores");
+        writeFile(okMeta.resolve(DataMigrationDryRunner.META_FILE),
+            "{\"formatVersion\":3,\"stores\":{\"player-stats.json\":{\"recordCount\":0}}}");
+        assertTrue(DataMigrationDryRunner.inspectReadOnly(okMeta).canWrite());
+        assertTrue(DataMigrationDryRunner.validateStoresReadOnly(tmp.resolve("absent-dir")).isEmpty());
+
+        // Ordinary file at translations-import/<ns> blocks import cleanly
+        Path obsRoot = tmp.resolve("obs_root");
+        Path obsIa = obsRoot.resolve("ia");
+        Path obsPacks = obsRoot.resolve("packs");
+        writeFile(obsIa.resolve("contents/demo/configs/lang.yml"), """
+            info:
+              namespace: demo
+            dictionary:
+              vi_vn:
+                hello: xin chao
+            """);
+        writeFile(obsRoot.resolve("translations-import/demo"), "not a dir");
+        var obsRes = ItemsAdderImporter.apply(obsIa, obsPacks);
+        assertFalse(obsRes.applied());
+        assertTrue(obsRes.warnings().stream().anyMatch(w -> w.contains("không phải thư mục")));
+
+        // Rollback when moving translation-only dir fails AFTER committing pack
+        Path rbRoot = tmp.resolve("rb_root");
+        Path rbIa = rbRoot.resolve("ia");
+        Path rbPacks = rbRoot.resolve("packs");
+        writeFile(rbIa.resolve("contents/alpha/configs/gem.yml"), """
+            info:
+              namespace: alpha
+            items:
+              gem:
+                name: Gem
+                graphics:
+                  texture: item/gem
+            """);
+        writeBytes(rbIa.resolve("contents/alpha/textures/item/gem.png"), PNG);
+        writeFile(rbIa.resolve("contents/langonly/configs/lang.yml"), """
+            info:
+              namespace: langonly
+            dictionary:
+              vi_vn:
+                hi: chao
+            """);
+        var rbRes = dev.mythicassets.core.importer.ItemsAdderImporterRollbackAccess.runWithFailOnNthMove(
+            rbIa, rbPacks, ItemsAdderImporter.ImportOptions.DEFAULT, 2
+        );
+        assertFalse(rbRes.applied());
+        assertFalse(Files.exists(rbPacks.resolve("alpha")));
+        assertFalse(Files.exists(rbRoot.resolve("translations-import/langonly")));
+        assertEquals(0, rbRes.convertedCounts().get("dictionary_written"));
     }
 }
 
