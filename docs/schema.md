@@ -62,3 +62,9 @@ Supported top-level sections:
 - `pets.max-visible-per-lobby: 20` — Maximum active visible pets allowed simultaneously per lobby/world.
 
 See `fixtures/packs/shadowmancer_full/pack.yml`, `fixtures/showcase_packs/`, [docs/pack-delivery.md](pack-delivery.md), and [docs/importer.md](importer.md) for full details.
+
+## Bổ sung v2.4 – v3.0.0
+
+- **`messages.language`** (`config.yml`): `"vi"` (mặc định) hoặc `"en"`, fallback về `en` rồi `[missing:<key>]`.
+- **`data/format-meta.json`** (`DataMigrationDryRunner`): sidecar JSON ghi `formatVersion` (`3`), `pluginVersion` (`"3.0.0"`), và metadata từng kho (`wardrobe.json`, `pets.json`, `mounts.json`, `player-stats.json`, `boss-rewards.json`) gồm `recordCount` và `sha256`. Nếu `formatVersion > 3`, plugin từ chối ghi (`REFUSE_WRITE_TOO_NEW`).
+- **`catalog.json`** (`PackCatalogIndex`): mảng các `CatalogEntry` (`id`, `version`, `author`, `license`, `dependencies`, `namespaces`, `requiredRenderers`, `sha256`, `previewPath`, `uninstallNotes`, `revoked`). Không cho phép tệp thực thi (`.class`, `.jar`, `.sh`, `.bat`, `.exe`, `.ps1`) trong gói nội dung.

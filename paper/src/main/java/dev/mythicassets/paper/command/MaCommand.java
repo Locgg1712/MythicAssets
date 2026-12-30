@@ -45,7 +45,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
         "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
-        "pet", "mount", "model", "entity", "stats", "author", "perf", "diag", "playsound", "repair", "status", "import", "migrate"
+        "pet", "mount", "model", "entity", "stats", "author", "perf", "diag", "catalog", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
@@ -96,6 +96,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "author" -> handleAuthor(sender, args);
             case "perf" -> handlePerf(sender, args);
             case "diag" -> handleDiag(sender, args);
+            case "catalog" -> handleCatalog(sender, args);
             case "playsound" -> handlePlaySound(sender, args);
             case "repair" -> handleRepair(sender, args);
             case "status" -> handleStatus(sender);
@@ -1703,6 +1704,70 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleCatalog(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "list";
+        List<dev.mythicassets.core.catalog.PackCatalogIndex.CatalogEntry> entries;
+        try {
+            Path catalogFile = plugin.getDataFolder() == null ? null : plugin.getDataFolder().toPath().resolve("catalog.json");
+            entries = dev.mythicassets.core.catalog.PackCatalogIndex.load(catalogFile);
+        } catch (java.io.IOException ex) {
+            sender.sendMessage("[MythicAssets] Lỗi đọc catalog.json: " + ex.getMessage());
+            return true;
+        }
+        return switch (action) {
+            case "list" -> {
+                if (entries.isEmpty()) {
+                    sender.sendMessage("[MythicAssets] Danh mục pack hiện chưa có gói nào (catalog.json trống hoặc chưa tạo).");
+                } else {
+                    StringBuilder sb = new StringBuilder("[MythicAssets] Danh mục pack (" + entries.size() + " gói):");
+                    for (var e : entries) {
+                        sb.append("\n- ").append(e.id()).append("@").append(e.version())
+                            .append(" ns=").append(e.namespaces())
+                            .append(e.revoked() ? " [REVOKED]" : "");
+                    }
+                    sender.sendMessage(sb.toString());
+                }
+                yield true;
+            }
+            case "check" -> {
+                java.util.Set<String> renderers = new java.util.LinkedHashSet<>();
+                if (plugin.hasCapability("standalone_models")) {
+                    renderers.add("standalone");
+                }
+                if (plugin.hasCapability("bettermodel")) {
+                    renderers.add("bettermodel");
+                }
+                List<String> problems = new ArrayList<>();
+                for (var e : entries) {
+                    var res = dev.mythicassets.core.catalog.PackDependencyResolver.resolveInstall(entries, List.of(), e.id(), renderers);
+                    if (!res.ok()) {
+                        problems.add(e.id() + ": " + res.issues());
+                    }
+                }
+                sender.sendMessage(problems.isEmpty()
+                    ? "[MythicAssets] Catalog hợp lệ (" + entries.size() + " gói)."
+                    : "[MythicAssets] Phát hiện vấn đề catalog:\n" + String.join("\n", problems));
+                yield true;
+            }
+            case "impact" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("[MythicAssets] Cú pháp: /ma catalog impact <pack>");
+                    yield true;
+                }
+                var impact = dev.mythicassets.core.catalog.PackDependencyResolver.analyzeUninstall(entries, args[2]);
+                sender.sendMessage("[MythicAssets] " + impact.message() + " | namespaces=" + impact.affectedNamespaces());
+                yield true;
+            }
+            default -> {
+                sender.sendMessage("[MythicAssets] Cú pháp: /ma catalog <list|check|impact <pack>>");
+                yield true;
+            }
+        };
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
@@ -1713,6 +1778,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && "diag".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
             return List.of("bundle").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "catalog".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("list", "check", "impact").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 2 && "apply".equals(sub)) {
             return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(args[1])).toList();

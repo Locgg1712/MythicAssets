@@ -68,6 +68,8 @@ public final class SampleAddonPlugin extends JavaPlugin implements Listener {
             + ", standaloneEngine=" + api.isStandaloneModelEngineAvailable()
             + ", tickP95Ms=" + api.getTickP95Ms()
             + ", betterModel=" + api.isBetterModelAvailable()
-            + ", mythicMobs=" + api.isMythicMobsAvailable());
+            + ", mythicMobs=" + api.isMythicMobsAvailable()
+            + ", apiVersion=" + api.apiVersion()
+            + ", capStandalone=" + api.hasCapability("standalone_models"));
     }
 }

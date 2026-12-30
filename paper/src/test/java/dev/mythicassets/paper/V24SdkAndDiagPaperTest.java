@@ -123,5 +123,14 @@ class V24SdkAndDiagPaperTest {
         // Tab completions
         assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"di"}).contains("diag"));
         assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"diag", "b"}).contains("bundle"));
+        assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"cat"}).contains("catalog"));
+        assertTrue(cmd.onTabComplete(admin, bukkitCmd, "ma", new String[]{"catalog", "i"}).contains("impact"));
+
+        // /ma catalog commands
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "list"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "check"}));
+        assertTrue(cmd.onCommand(admin, bukkitCmd, "ma", new String[]{"catalog", "impact", "core_lib"}));
+        assertTrue(adminOut.stream().anyMatch(s -> s.contains("Danh mục pack")));
+        assertTrue(adminOut.stream().anyMatch(s -> s.contains("Catalog hợp lệ")));
     }
 }

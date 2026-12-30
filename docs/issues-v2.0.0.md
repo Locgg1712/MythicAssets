@@ -78,3 +78,21 @@ Với MA-08, đầu model mẫu có chiều rộng trong JSON lần lượt là 
 ## Phạm vi hiệu năng
 
 Bài ScaleAndStopGateVerificationTest dùng người chơi mô phỏng và đưa mẫu 30 ms vào bộ đo. [EffectManager](../paper/src/main/java/dev/mythicassets/paper/effect/EffectManager.java#L299) ghi thời gian render hiệu ứng. Khi đánh giá sức tải, cần đo riêng MSPT toàn server, FPS client và số ItemDisplay còn lại sau khi người chơi rời khu vực.
+
+---
+
+## Trạng thái khắc phục (v2.0.1 → v3.0.0)
+
+| Mã | Mức độ | Trạng thái | Bản sửa / Bằng chứng |
+|---|---|---|---|
+| MA-09 | P0 | ✅ Đã sửa (verified headless + live Paper) | `9fa6654` — Bỏ qua namespace rỗng (`skippedEmptyNamespaces`), chặn ghi đè một phần (`droppedExistingIds` / `--force-partial`), rollback đa namespace nguyên tử. Test: `V201RegressionCoreTest#r09a...`, `r09b...`, và live `R09a` trong `tools/paper-e2e-verify.py`. |
+| MA-01 | P1 | ✅ Đã sửa (verified headless + live Paper) | `9fa6654` — `ThemePaletteSwapper` lưu nháp vào `drafts/` ngoài `packs/`, kiểm tra trùng đường dẫn, rewrite namespace khi truyền `--namespace`, kích hoạt/khôi phục nguyên tử qua `/ma author activate\|restore`. Test: `r01aAndR01b...`, true `R01a` trong `tools/paper-e2e-verify.py`. |
+| MA-02 | P1 | ✅ Đã sửa | `9fa6654` — Chặn chơi thật emote yêu cầu đôi khi đứng một mình (cho phép `preview`). Test: `V201RegressionAndCommandPaperTest#r02ToR05...`. |
+| MA-03 | P1 | ✅ Đã sửa | `9fa6654` — Gom `validatePartnerConditions` gọi lại ở cả lúc mời lẫn lúc nhận lời mời. Test: `r02ToR05...`. |
+| MA-04 | P1 | ✅ Đã sửa | `9fa6654` — Cooldown emote đôi áp dụng cho cả 2 người chơi (chặn ở `+999 ms`, cho phép ở `+1000 ms`). Test: `r02ToR05...`, `EffectsV2PartnerEmoteAndChestLootPaperTest`. |
+| MA-05 | P1 | ✅ Đã sửa | `9fa6654` — Chặn gia nhập nhóm tư thế thứ hai khi chưa rời nhóm cũ; dọn sạch khi đổi world/chết/quit/shutdown. Test: `r02ToR05...`. |
+| MA-06 | P1 | ✅ Đã sửa (cần xác nhận thêm trên client thật) | `9fa6654` — `PropStateMachine#needsTick()`, `EntityManager` tự lập lịch `TaskScheduler` và dọn khi `ChunkUnloadEvent`. Test: `r06PropAutoTicksWithoutManualCallsAndCleansOnChunkUnload`. |
+| MA-07 | P1 | ✅ Đã sửa (cần xác nhận thêm trên client thật) | `9fa6654` — `BossEncounterManager` tự lập lịch `AiTaskScheduler`, xoay vòng đòn/cooldown, hủy sạch khi boss chết/hủy/disable. Test: `r07StandaloneBossAiAutoSchedulesAndCancelsOnComplete`. |
+| MA-08 | P1 | ✅ Đã sửa toán học hiển thị (cần đo thị giác client thật) | `9fa6654` — `BbModelCompiler` xuất ở `scale = 1.0`, `StandaloneModelEngine.computeDisplayTransformation(...)` nhân `def.scale()` đúng 1 lần (tỉ lệ `0.5× : 1× : 2× = 1 : 2 : 4`). Test: `r08DisplayTransformationScalesExactly1To2To4`. |
+| MSPT vs Render | P2 | ✅ Đã tách bộ đo (`58123ad`) | `TickMetricsTracker` tách `recordServerMsptNanos` khỏi `recordNanos` của `EffectManager` và bổ sung bộ đếm tài nguyên theo chủ sở hữu. Vẫn cần đo FPS/MSPT tải cao trên client thật. |
+

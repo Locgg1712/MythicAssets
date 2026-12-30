@@ -32,9 +32,9 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:2.0.0")
+    compileOnly("dev.mythicassets:mythicassets-api:3.0.0")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:2.0.0")
+    implementation("dev.mythicassets:mythicassets-core:3.0.0")
 }
 ```
 

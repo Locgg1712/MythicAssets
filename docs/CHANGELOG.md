@@ -5,6 +5,43 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-30 — v3.0.0 (Format Stability Contract, Self-Hosted Pack Catalog & Full Verification)
+
+- [feat] (compat): thêm `FormatCompatibilityMatrix` tách riêng phiên bản plugin (`3.0.0`), API (`3.0`), schema (`3`) và định dạng dữ liệu (`3`), từ chối ghi khi gặp dữ liệu mới hơn (`REFUSE_WRITE_TOO_NEW`)
+- [feat] (migration,data): thêm `DataMigrationDryRunner` chạy thử/nâng cấp nguyên tử idempotent qua sidecar `data/format-meta.json` (tương thích 100% 5 kho Gson cũ, sao lưu `.bak`, dọn `.tmp` mồ côi)
+- [feat] (catalog): thêm `PackCatalogIndex` (kiểm tra SHA-256, cờ thu hồi `revoked`, chặn tệp thực thi `.class`/`.jar`/`.sh`/`.bat`/`.exe`) và `PackDependencyResolver` (phát hiện vòng lặp phụ thuộc, xung đột namespace, thiếu renderer, báo cáo tác động gỡ gói); bổ sung lệnh `/ma catalog <list|check|impact <pack>>`
+- [feat] (examples,e2e): nâng `gradle.properties` và `examples/sample-addon` lên `3.0.0` (log `apiVersion` & `capStandalone`); cập nhật `tools/paper-e2e-verify.py` (dynamic version, true `R01a`, live `R09a`, `/ma diag`, `/ma catalog list`, nâng cấp trực tiếp `v0.4.1`/`v0.9.0`/`v1.0.0`/`v2.0.0` → `v3.0.0`)
+
+## 2026-12-30 — v2.4 (Author Draft Locking, SDK Capabilities, VI/EN i18n & Redacted `/ma diag`) — `ad3a5d7`
+
+- [feat] (author,validation): thêm `DraftLockStore` khóa phiên bản lạc quan chống ghi đè đồng thời và `ValidationIssue.withRemediation(...)` kèm giá trị nhận được, ví dụ hợp lệ và hướng dẫn thử lại
+- [feat] (api): mở rộng `MythicAssetsApi` bằng các `default` method `apiVersion()`, `schemaVersion()`, `dataFormatVersion()`, `hasCapability(String)`, `isMainThreadRequired(String)` (override sống trong `MythicAssetsPlugin`)
+- [feat] (i18n,diag): thêm `MessageCatalog` (VI/EN fallback `en` → `[missing:<key>]`), cấu hình `messages.language: "vi"`, `SupportBundleGenerator` ẩn token/chữ ký/Bearer/IP nội bộ/đường dẫn home/tên người chơi và lệnh `/ma diag [bundle]`
+
+## 2026-12-30 — v2.3 (Incremental Pack Cache, Locale Dictionary Import, URL Redaction & Endurance) — `58123ad`
+
+- [feat] (importer,migration): hỗ trợ trích xuất `dictionary:` đa ngôn ngữ ra `translations/<locale>.yml` (giữ nguyên hành vi bảo vệ `R09a` cho dictionary phẳng), cảnh báo xung đột khóa `minecraft_lang_overwrite` giữa nhiều tệp và `ItemsAdderIdMapper#validateAliases()` phát hiện tự tham chiếu/vòng lặp/trùng đích
+- [feat] (zip,cache): thêm `PackBuildCache` theo dấu vân tay SHA-256 nội dung (xác minh `zipSha256()`, tự fallback build sạch khi cache hỏng) và `DeterministicPackBuilder.computeSizeReport(...)` thống kê dung lượng theo namespace/top assets
+- [feat] (delivery,perf): thêm `PackDeliveryManager.sanitizeUrlForLog(String)` và `PackFailureCategory` (`DECLINED`/`DOWNLOAD_FAILED`/`APPLY_FAILED`); tách bộ đo `serverMsptNanos` khỏi thời gian render hiệu ứng và thêm bộ đếm tài nguyên theo chủ sở hữu trong `TickMetricsTracker`
+- [test] (paper): thêm kiểm thử chịu tải 100 chu kỳ `V23DeliveryAndEndurancePaperTest#l35HundredCycleEnduranceLeavesZeroOrphanSessionsOrTasks`
+
+## 2026-12-30 — v2.2 (HUD Fallback, Cross-System State Arbitration & G21–G28 Tests) — `0efee14`
+
+- [feat] (effect,hud): thêm `EffectManager.EffectPhase` (dọn sạch khi cancel/quit), `HudManager.HudChannelPriority`, dirty cache `lastRenderedText` (dọn khi stop/hide/reload/quit), kiểm tra placeholder sót và plain-text fallback khi client từ chối/tải lỗi pack (`PackDeliveryManager#isPackUnavailableFor`)
+- [feat] (wardrobe,mount): khóa loại trừ lẫn nhau giữa emote thật và cưỡi thú (cho phép `preview`), chặn chuyển nhượng timed cosmetic đã hết hạn, đồng bộ `passengerLock` khi tranh ghế cuối trong `MountManager`
+
+## 2026-12-29 — v2.1 (Animation Priorities, Atomic Renderer Switch & E11–E18 Hardening) — `80e9e58`
+
+- [feat] (bbmodel,render): bổ sung cảnh báo kẹp góc/trục quay trong `BbModelCompiler.CompileOutput`, `AnimationPriority` & `blendPoses` trong `BbAnimationEvaluator`/`StandaloneModelEngine`, tự khôi phục `baseAnimation` sau `ONCE`, và `BetterModelHook#switchRenderer` không phá hủy
+- [feat] (entity): `MythicNpcInteractEvent` hỗ trợ `Cancellable`, debounce prop (`50ms`), cooldown tương tác NPC (`250ms`), leash/cap cho mob trong `EntityManager`
+
+## 2026-12-29 — v2.0.1 (Khắc phục MA-01 đến MA-09 & Hồi quy R01–R09) — `9fa6654`
+
+- [fix] (importer): `MA-09` — bỏ qua namespace rỗng, chặn ghi đè một phần (`--force-partial`), rollback đa namespace nguyên tử
+- [fix] (author): `MA-01` — `ThemePaletteSwapper` tạo bản nháp ngoài `packs/`, rewrite namespace khi cần, `/ma author activate|restore`
+- [fix] (wardrobe): `MA-02..MA-05` — chặn chơi thật emote đôi một mình, kiểm tra lại điều kiện khi nhận lời mời, cooldown cả 2 người chơi, chặn tham gia nhóm tư thế thứ 2
+- [fix] (entity,boss,bbmodel): `MA-06` (auto-tick prop + dọn chunk unload), `MA-07` (auto-schedule standalone boss AI), `MA-08` (`BbModelCompiler` unit scale `1.0`, chỉ nhân `def.scale()` 1 lần khi hiển thị)
+
 ## 2026-12-29 — v2.0.0 (Mốc cuối KE-HOACH-CAI-TIEN: Standalone Engine v2, Custom Entities/NPC/Disguise, Effects/Wardrobe/Pets/Mounts v2, Importer 4-tier & Partial-Release Guard)
 
 - [feat] (meta,core): thêm `PackMeta` (`author`, `license`, `version`, `dependencies`, `standalone_ready`, `uninstall_notes`, `default_renderer`), kế thừa `default_renderer` xuống `models:` trong `PackLoader`, và giữ tương thích nâng cấp trực tiếp từ snapshot JSON `v0.4.1`, `v0.9.0`, `v0.11.0`, `v1.0.0`

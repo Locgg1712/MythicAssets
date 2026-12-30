@@ -1,13 +1,15 @@
-# Runbook: Cài đặt, Nâng cấp theo mùa và Phục hồi (MythicAssets v2.0.0)
+# Runbook: Cài đặt, Nâng cấp theo mùa và Phục hồi (MythicAssets v3.0.0)
 
-> Tài liệu này tách biệt rõ hai quy trình khôi phục theo [`KE-HOACH-CAI-TIEN.md` §5](KE-HOACH-CAI-TIEN.md): **(A) Khôi phục resource pack/registry** và **(B) Phục hồi dữ liệu thế giới/túi đồ**. Không cam kết khôi phục tất cả bằng một nút duy nhất.
+> Tài liệu này tách biệt rõ hai quy trình khôi phục theo [`KE-HOACH-CAI-TIEN.md` §5](KE-HOACH-CAI-TIEN.md): **(A) Khôi phục resource pack/registry** và **(B) Phục hồi dữ liệu thế giới/túi đồ**. Không cam kết khôi phục tất cả bằng một nút duy nhất. Ở **v3.0.0**, plugin từ chối ghi nếu `data/format-meta.json` báo `formatVersion > 3` (`REFUSE_WRITE_TOO_NEW`).
 
 ## 1. Cài đặt gói mẫu `shadowmancer_full` và kiểm tra sẵn sàng
 
-1. Đặt `MythicAssets-2.0.0.jar` (biên dịch tương ứng Paper 26.x hoặc Paper 1.21.4–1.21.11) vào `plugins/`.
+1. Đặt `MythicAssets-3.0.0.jar` (biên dịch tương ứng Paper 26.x hoặc Paper 1.21.4–1.21.11) vào `plugins/`.
 2. Chép `fixtures/packs/shadowmancer_full` (hoặc các gói `fixtures/showcase_packs/*`) vào `plugins/MythicAssets/packs/`.
 3. Khởi động server và kiểm tra:
    - `/ma status` — xác nhận phiên bản MC, dải `packFormat`, số lượng `Items`, `Effects`, `Bosses`, `Entities`, `Emotes`, `Cosmetics`, `Pets`, `Mounts`, `Models`, trạng thái `MythicMobs Hook`, `BetterModel Hook`, `Standalone Model Engine`, `Tracked Stats Players`.
+   - `/ma diag [bundle]` — xuất báo cáo chẩn đoán đã ẩn token, chữ ký, IP nội bộ, đường dẫn home và tên người chơi.
+   - `/ma catalog <list|check|impact <pack>>` — kiểm tra danh mục pack tự lưu trữ, phụ thuộc vòng, xung đột namespace, renderer thiếu và tác động gỡ gói.
    - `/ma validate` — xác nhận không có lỗi schema hay thiếu texture/model/effect/entity/item.
    - `/ma build` → `/ma apply <buildId> --preview` → `/ma apply <buildId>`.
    - `/ma boss check shadowmancer_full:shadow_knight` — xem trạng thái `READY`, `READY_FALLBACK`, hoặc `BLOCKED` (khi thiếu BetterModel/MythicMobs và không có fallback, bàn thờ **không** tiêu hao Orb).

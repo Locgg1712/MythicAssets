@@ -183,7 +183,10 @@ def find_jars() -> tuple[Path, Path]:
 def main() -> int:
     plugin_jar, addon_jar = find_jars()
     paper_jar, paper_name = fetch_paper_jar()
-    print(f"[E2E] Using Paper={paper_name}, Plugin={plugin_jar.name}, Addon={addon_jar.name}")
+    ver_match = re.search(r"MythicAssets-([\d.]+(?:-[\w.]+)?)\.jar$", plugin_jar.name)
+    plugin_ver = ver_match.group(1) if ver_match else "3.0.0"
+    enabled_marker = f"MythicAssets {plugin_ver} enabled"
+    print(f"[E2E] Using Paper={paper_name}, Plugin={plugin_jar.name} (v{plugin_ver}), Addon={addon_jar.name}")
 
     results: dict[str, dict[str, str]] = {}
     srv_main = WORK / "server-main"
@@ -199,16 +202,16 @@ def main() -> int:
     copy_pack(ROOT / "fixtures/showcase_packs/sunset_raceway", ma_packs / "sunset_raceway")
     copy_pack(ROOT / "fixtures/showcase_packs/standalone_automaton", ma_packs / "standalone_automaton")
 
-    # ---- P01: Clean startup, validate, conflicts, build, preview, apply, list, boss check, model list ----
+    # ---- P01: Clean startup, validate, conflicts, build, preview, apply, list, boss check, model list, diag, catalog ----
     p = PaperProcess(srv_main, paper_jar, MC_PORT)
     try:
         t0 = time.monotonic()
         p.start()
         boot_log = p.text()
         assert_no_severe_errors(boot_log, "P01-boot")
-        enable_line = next((l for l in p.lines if "MythicAssets 2.0.0 enabled" in l), "")
+        enable_line = next((l for l in p.lines if enabled_marker in l), "")
         if not enable_line:
-            raise AssertionError("Did not see 'MythicAssets 2.0.0 enabled' in console log")
+            raise AssertionError(f"Did not see '{enabled_marker}' in console log")
 
         m = p.mark()
         p.send("ma status")
@@ -262,27 +265,37 @@ def main() -> int:
         p.send("ma perf")
         p.wait_for(r"LOD|p95|Telemetry|Hiệu năng", start_idx=m)
 
+        m = p.mark()
+        p.send("ma diag")
+        p.wait_for(r"Support Bundle \(redacted\)", start_idx=m)
+
+        m = p.mark()
+        p.send("ma catalog list")
+        p.wait_for(r"Danh mục pack", start_idx=m)
+
         results["P01"] = {
             "status": "PASS",
-            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; entity={el.strip()}; model={ml.strip()}; boss={boss_line.strip()}",
+            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; entity={el.strip()}; model={ml.strip()}; boss={boss_line.strip()}; diag+catalog OK",
         }
         print("[E2E] P01 PASS:", results["P01"]["detail"])
 
-        # ---- P02: Recolor upgrade -> build2 -> diff -> author review -> apply -> restart persistence ----
+        # ---- P02 (True R01a): Recolor -> draft isolated -> immediate ma build succeeds -> activate -> build2 -> diff -> review -> apply -> restart ----
         m = p.mark()
         p.send("ma author recolor shadowmancer_full shadowmancer_ice ICE")
-        p.wait_for(r"Đã đổi bảng màu|recolor|thành công|tạo", start_idx=m)
+        recolor_line = p.wait_for(r"draft|bản nháp|Đã đổi bảng màu|recolor|thành công|tạo", start_idx=m)
 
-        # Wait slightly so build ID millisecond differs cleanly
+        # True R01a: ma build MUST succeed immediately while shadowmancer_full stays in packs/
         time.sleep(0.05)
-        # Remove original shadowmancer_full? No, recolor keeps same namespace so move original aside for theme swap!
-        ice_dir = ma_packs / "shadowmancer_ice"
-        if ice_dir.is_dir():
-            backup_orig = WORK / "shadowmancer_full_backup"
-            if backup_orig.exists():
-                shutil.rmtree(backup_orig)
-            shutil.move(str(ma_packs / "shadowmancer_full"), str(backup_orig))
+        m = p.mark()
+        p.send("ma build")
+        p.wait_for(r"Build thành công: (b-[\w-]+)", timeout=60, start_idx=m)
 
+        # Activate the draft atomically (replaces shadowmancer_full with shadowmancer_ice variant)
+        m = p.mark()
+        p.send("ma author activate shadowmancer_ice")
+        p.wait_for(r"Đã kích hoạt|activate|kích hoạt|thành công", start_idx=m)
+
+        time.sleep(0.05)
         m = p.mark()
         p.send("ma build")
         b2_line = p.wait_for(r"Build thành công: (b-[\w-]+)", timeout=60, start_idx=m)
@@ -310,12 +323,12 @@ def main() -> int:
     try:
         p2.start()
         assert_no_severe_errors(p2.text(), "P02-restart")
-        enable2 = next((l for l in p2.lines if "MythicAssets 2.0.0 enabled" in l), "")
+        enable2 = next((l for l in p2.lines if enabled_marker in l), "")
         if f"activeBuild={b2}" not in enable2:
             raise AssertionError(f"P02 restart did not restore {b2}: {enable2}")
         results["P02"] = {
             "status": "PASS",
-            "detail": f"Recolored shadowmancer_full->shadowmancer_ice (ICE), applied {b2}, restored activeBuild={b2} after restart",
+            "detail": f"True R01a: recolor->draft ({recolor_line.strip()[:60]}), immediate ma build OK, activate->build {b2}, restored after restart",
         }
         print("[E2E] P02 PASS:", results["P02"]["detail"])
         p2.stop()
@@ -334,7 +347,7 @@ def main() -> int:
     try:
         p3.start()
         assert_no_severe_errors(p3.text(), "P03-recovery")
-        enable3 = next((l for l in p3.lines if "MythicAssets 2.0.0 enabled" in l), "")
+        enable3 = next((l for l in p3.lines if enabled_marker in l), "")
         if f"activeBuild={b1}" not in enable3:
             raise AssertionError(f"P03 failed to recover {b1}: {enable3}")
         results["P03"] = {
@@ -372,11 +385,9 @@ def main() -> int:
         url_line = p3.wait_for(r"Pack URL: http://", timeout=30, start_idx=m)
         pack_url = re.search(r"Pack URL: (http://\S+)", url_line).group(1)
 
-        # HEAD check
         head_req = urllib.request.Request(pack_url, method="HEAD")
         with urllib.request.urlopen(head_req, timeout=10) as resp:
             head_status = resp.status
-        # GET check + SHA-256
         with urllib.request.urlopen(pack_url, timeout=10) as resp:
             data = resp.read()
             get_status = resp.status
@@ -385,7 +396,6 @@ def main() -> int:
         if head_status != 200 or get_status != 200 or actual_sha256 != disk_sha256:
             raise AssertionError(f"HTTP delivery mismatch: HEAD={head_status} GET={get_status} sha={actual_sha256} vs {disk_sha256}")
 
-        # Rate-limit burst check (10 req/s default -> 15 rapid requests must trigger 429)
         got_429 = False
         retry_after = None
         for _ in range(18):
@@ -421,7 +431,9 @@ def main() -> int:
         addon_enable = next((l for l in p4.lines if "[enable]" in l and "SampleAddon" in l), "")
         if not addon_enable:
             addon_enable = next((l for l in p4.lines if "[enable] version=" in l), "")
-        if not addon_enable or "models=1" not in addon_enable or "entities=" not in addon_enable or "standaloneEngine=true" not in addon_enable:
+        if (not addon_enable or "models=1" not in addon_enable or "entities=" not in addon_enable
+                or "standaloneEngine=true" not in addon_enable or "apiVersion=3.0" not in addon_enable
+                or "capStandalone=true" not in addon_enable):
             raise AssertionError(f"SampleAddon snapshot missing expected fields: {addon_enable}")
         m = p4.mark()
         p4.send("ma reload")
@@ -430,15 +442,16 @@ def main() -> int:
     finally:
         p4.stop()
 
-    # ---- P05c: Direct legacy upgrade (v0.4.1 config + v0.9.0 wardrobe.json + v1.0.0 pets.json/stats.json) ----
+    # ---- P05c + R09a: Direct legacy upgrade (v0.4.1/v0.9.0/v1.0.0/v2.0.0 -> v3.0.0) & dictionary-only IA import guard ----
     srv_legacy = WORK / "server-legacy"
     if srv_legacy.exists():
         shutil.rmtree(srv_legacy)
     leg_plugins = srv_legacy / "plugins"
-    leg_data = leg_plugins / "MythicAssets" / "data"
+    leg_ma = leg_plugins / "MythicAssets"
+    leg_data = leg_ma / "data"
     leg_data.mkdir(parents=True, exist_ok=True)
     shutil.copy2(plugin_jar, leg_plugins / plugin_jar.name)
-    (leg_plugins / "MythicAssets" / "config.yml").write_text(
+    (leg_ma / "config.yml").write_text(
         'pack:\n  pack-format: 46\n  target-client-version: "1.21.4"\ndelivery:\n  enabled: false\n',
         encoding="utf-8",
     )
@@ -471,6 +484,15 @@ def main() -> int:
         }),
         encoding="utf-8",
     )
+    (leg_data / "mounts.json").write_text(
+        json.dumps({
+            "00000000-0000-0000-0000-000000000042": {
+                "unlockedMounts": ["shadowmancer_full:duskfang"],
+                "lastActiveMount": "shadowmancer_full:duskfang",
+            }
+        }),
+        encoding="utf-8",
+    )
     (leg_data / "player-stats.json").write_text(
         json.dumps({
             "00000000-0000-0000-0000-000000000042": {
@@ -480,11 +502,34 @@ def main() -> int:
         }),
         encoding="utf-8",
     )
+    # Seed R09a existing _common pack and dictionary-only IA source
+    common_pack = leg_ma / "packs" / "_common"
+    common_tex = common_pack / "textures" / "item"
+    common_tex.mkdir(parents=True, exist_ok=True)
+    common_yml = common_pack / "pack.yml"
+    common_yml_text = (
+        "schema: 1\nnamespace: _common\nitems:\n  ruby_block:\n"
+        "    material: PAPER\n    texture: item/ruby_block\n"
+    )
+    common_yml.write_text(common_yml_text, encoding="utf-8")
+    ia_cfg = leg_plugins / "ItemsAdder" / "contents" / "demo" / "configs"
+    ia_cfg.mkdir(parents=True, exist_ok=True)
+    (ia_cfg / "demo.yml").write_text(
+        "info:\n  namespace: _common\ndictionary:\n  demo: hello\n",
+        encoding="utf-8",
+    )
+
     p5 = PaperProcess(srv_legacy, paper_jar, MC_PORT)
     try:
         p5.start()
         assert_no_severe_errors(p5.text(), "P05c-legacy")
-        p5.wait_for(r"MythicAssets 2.0.0 enabled", timeout=10)
+        p5.wait_for(re.escape(enabled_marker), timeout=10)
+
+        m = p5.mark()
+        p5.send("ma import itemsadder --apply --overwrite")
+        p5.wait_for(r"skippedEmptyNamespaces|Không có thay đổi|Bỏ qua namespace|Giữ nguyên|giữ nguyên", timeout=30, start_idx=m)
+        if "ruby_block" not in common_yml.read_text(encoding="utf-8"):
+            raise AssertionError("R09a failed: _common:ruby_block was overwritten!")
         p5.stop()
     finally:
         p5.stop()
@@ -493,7 +538,8 @@ def main() -> int:
         "status": "PASS",
         "detail": (
             f"HTTP HEAD/GET 200 SHA-256={actual_sha256[:12]}...; burst 429 (Retry-After={retry_after}); "
-            f"SampleAddon bound ({addon_enable.split('] ', 1)[-1]}); legacy v0.4.1/v0.9.0/v1.0.0 booted cleanly"
+            f"SampleAddon bound ({addon_enable.split('] ', 1)[-1]}); "
+            f"legacy v0.4.1/v0.9.0/v1.0.0/v2.0.0 -> v{plugin_ver} + live R09a OK"
         ),
     }
     print("[E2E] P05 PASS:", results["P05"]["detail"])
@@ -502,9 +548,10 @@ def main() -> int:
     out_json.write_text(json.dumps({
         "paperJar": paper_name,
         "pluginJar": plugin_jar.name,
+        "pluginVersion": plugin_ver,
         "results": results,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n=== ALL P01-P05 LIVE PAPER E2E CHECKS PASSED ({paper_name}) ===")
+    print(f"\n=== ALL P01-P05 LIVE PAPER E2E CHECKS PASSED ({paper_name}, v{plugin_ver}) ===")
     return 0
 
 

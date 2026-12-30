@@ -29,3 +29,10 @@
 | `E_IO_ERROR` | Filesystem read/write failure during build or validation. |
 | `W_PACK_FORMAT_DRIFT` | Warning emitted when an imported ZIP declares a `pack.mcmeta` format range that does not overlap the target range. |
 | `W_MULTIPLE_ATLASES` | Warning emitted when a single model mixes textures across multiple atlases (`gui`, `entity`, `paintings`, `particles`, `blocks_items`), which can break rendering on 1.21.11+ / 26.x. |
+
+## Chẩn đoán bổ sung (v2.4 – v3.0.0)
+
+- **`ValidationIssue.withRemediation(...)`**: định dạng thống nhất gồm `problem | received=<value> | example=<valid> | retry=<hint>` để tác giả tự sửa mà không cần đọc stack trace.
+- **`REFUSE_WRITE_TOO_NEW`**: phát sinh khi `data/format-meta.json` có `formatVersion > 3`. Plugin dừng ghi để tránh làm hỏng dữ liệu từ phiên bản mới hơn.
+- **`/ma diag [bundle]`**: xuất báo cáo đã ẩn token, chữ ký, Bearer header, IP nội bộ (`10.x`, `172.16-31.x`, `192.168.x`), đường dẫn home và tên người chơi.
+- **Phân loại lỗi tải pack (`PackFailureCategory`)**: tách rõ `DECLINED`, `DOWNLOAD_FAILED` (`FAILED_DOWNLOAD`/`INVALID_URL`), và `APPLY_FAILED` (`FAILED_RELOAD`/`DISCARDED`).
