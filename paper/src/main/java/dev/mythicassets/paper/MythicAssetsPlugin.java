@@ -189,6 +189,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             this, itemFactory, betterModelHook, this::getActiveSnapshot
         );
         this.mountManager = new MountManager(this, effectManager, betterModelHook, mountStore, this::getActiveSnapshot);
+        this.wardrobeManager.setIsMountedCheck(mountManager::isRidingOrPassenger);
+        this.mountManager.setOnMountStart(p -> wardrobeManager.stopEmote(p, "lên thú cưỡi"));
         this.extendedEmojiListener = new ExtendedEmojiListener(this::getEmojiReplacer);
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
@@ -236,6 +238,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
         this.httpServer = new HttpPackServer(bindHost, port, new RateLimiter(rateLimitEnabled, rateLimitRps));
         this.deliveryManager = new PackDeliveryManager(httpServer, publicUrl, sendOnJoin, required, prompt);
+        this.hudManager.setPackDeclinedCheck(deliveryManager::isPackUnavailableFor);
         applyDeliveryHardeningConfig();
         if (deliveryEnabled) {
             try {

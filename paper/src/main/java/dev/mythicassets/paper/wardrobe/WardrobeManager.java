@@ -203,6 +203,11 @@ public final class WardrobeManager implements Listener {
     }
 
     private final Object sessionLock = new Object();
+    private volatile java.util.function.Predicate<UUID> isMountedCheck = id -> false;
+
+    public void setIsMountedCheck(java.util.function.Predicate<UUID> check) {
+        this.isMountedCheck = check == null ? id -> false : check;
+    }
 
     public ActionResult playEmote(Player player, AssetId emoteId, boolean preview) {
         if (player == null || emoteId == null) {
@@ -214,6 +219,9 @@ public final class WardrobeManager implements Listener {
             return new ActionResult(false, "Không tìm thấy emote: " + emoteId);
         }
         UUID uid = player.getUniqueId();
+        if (!preview && isMountedCheck.test(uid)) {
+            return new ActionResult(false, "Hãy xuống thú cưỡi trước khi dùng emote.");
+        }
         if (!preview && def.partnerRequired()) {
             return new ActionResult(false, "Emote '" + def.displayName() + "' yêu cầu 2 người chơi. Dùng /ma emote invite <player> " + emoteId + " (hoặc preview để xem thử một mình).");
         }
@@ -711,6 +719,11 @@ public final class WardrobeManager implements Listener {
         }
         if (!def.transferable()) {
             return new ActionResult(false, "Cosmetic '" + def.displayName() + "' gắn với tài khoản (không thể chuyển nhượng).");
+        }
+        long nowMs = clockMs.getAsLong();
+        store.pruneExpiredCosmetics(from.getUniqueId(), nowMs);
+        if (!store.isCosmeticActive(from.getUniqueId(), cosmeticId.asString(), nowMs)) {
+            return new ActionResult(false, "Cosmetic '" + def.displayName() + "' đã hết hạn hoặc không còn hiệu lực.");
         }
         boolean ok = store.transferCosmetic(from.getUniqueId(), to.getUniqueId(), cosmeticId.asString(), true);
         if (!ok) {

@@ -42,11 +42,19 @@ public final class EffectManager implements Listener {
         REDUCED
     }
 
+    public enum EffectPhase {
+        PREPARE,
+        ACTIVE,
+        IMPACT,
+        END
+    }
+
     private final Plugin plugin;
     private final Supplier<EmojiReplacer> emojiSupplier;
     private final Map<UUID, QualityMode> playerQuality = new ConcurrentHashMap<>();
     private final Map<UUID, Boolean> disableShake = new ConcurrentHashMap<>();
     private final Map<UUID, EffectDefinition> lastPreviewed = new ConcurrentHashMap<>();
+    private final Map<UUID, EffectPhase> activePhase = new ConcurrentHashMap<>();
     private final Map<UUID, List<BukkitTask>> activeTasks = new ConcurrentHashMap<>();
     private final Map<String, BukkitTask> readyTimers = new ConcurrentHashMap<>();
     private volatile TickMetricsTracker metricsTracker;
@@ -54,6 +62,21 @@ public final class EffectManager implements Listener {
     public EffectManager(Plugin plugin, Supplier<EmojiReplacer> emojiSupplier) {
         this.plugin = plugin;
         this.emojiSupplier = emojiSupplier;
+    }
+
+    public java.util.Optional<EffectPhase> getActivePhase(UUID playerId) {
+        return playerId == null ? java.util.Optional.empty() : java.util.Optional.ofNullable(activePhase.get(playerId));
+    }
+
+    public void setActivePhase(UUID playerId, EffectPhase phase) {
+        if (playerId == null) {
+            return;
+        }
+        if (phase == null || phase == EffectPhase.END) {
+            activePhase.remove(playerId);
+        } else {
+            activePhase.put(playerId, phase);
+        }
     }
 
     public void setMetricsTracker(TickMetricsTracker metricsTracker) {
@@ -161,6 +184,7 @@ public final class EffectManager implements Listener {
         if (playerId == null) {
             return;
         }
+        activePhase.remove(playerId);
         List<BukkitTask> tasks = activeTasks.remove(playerId);
         if (tasks != null) {
             for (BukkitTask t : tasks) {
@@ -175,6 +199,7 @@ public final class EffectManager implements Listener {
         for (UUID id : new ArrayList<>(activeTasks.keySet())) {
             cancelEffects(id);
         }
+        activePhase.clear();
         for (BukkitTask t : new ArrayList<>(readyTimers.values())) {
             if (t != null) {
                 t.cancel();
@@ -365,6 +390,9 @@ public final class EffectManager implements Listener {
         UUID id = event.getPlayer().getUniqueId();
         cancelEffects(id);
         playerQuality.remove(id);
+        disableShake.remove(id);
+        lastPreviewed.remove(id);
+        activePhase.remove(id);
         String prefix = id + "|";
         readyTimers.entrySet().removeIf(e -> {
             if (e.getKey().startsWith(prefix)) {

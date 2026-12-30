@@ -182,6 +182,9 @@ public final class MountManager implements Listener {
         if (bmReady) {
             betterModelHook.attachModel(entity, def.betterModelId());
         }
+        if (onMountStart != null) {
+            onMountStart.accept(rider);
+        }
         entity.addPassenger(rider);
         activeByRider.put(uid, new ActiveMount(def, entity, !bmReady));
         store.setLastActiveMount(uid, mountId.asString());
@@ -193,50 +196,68 @@ public final class MountManager implements Listener {
         return new ActionResult(true, "Đã triệu hồi " + def.displayName() + " [" + def.mountType() + "]" + suffix + ".");
     }
 
+    private final Object passengerLock = new Object();
+    private volatile java.util.function.Consumer<Player> onMountStart;
+
+    public void setOnMountStart(java.util.function.Consumer<Player> callback) {
+        this.onMountStart = callback;
+    }
+
+    public boolean isRidingOrPassenger(UUID playerId) {
+        return playerId != null && (activeByRider.containsKey(playerId) || driverByPassenger.containsKey(playerId));
+    }
+
     public ActionResult invitePassenger(Player driver, Player guest) {
         if (driver == null || guest == null || driver.getUniqueId().equals(guest.getUniqueId())) {
             return new ActionResult(false, "Thiếu thông tin hành khách hợp lệ.");
         }
-        ActiveMount am = activeByRider.get(driver.getUniqueId());
-        if (am == null) {
-            return new ActionResult(false, "Bạn chưa cưỡi thú nào.");
+        synchronized (passengerLock) {
+            ActiveMount am = activeByRider.get(driver.getUniqueId());
+            if (am == null) {
+                return new ActionResult(false, "Bạn chưa cưỡi thú nào.");
+            }
+            if (am.def.maxPassengers() <= 1) {
+                return new ActionResult(false, am.def.displayName() + " chỉ hỗ trợ 1 người lái.");
+            }
+            if (1 + am.passengers.size() >= am.def.maxPassengers()) {
+                return new ActionResult(false, am.def.displayName() + " đã đủ số chỗ ngồi (" + am.def.maxPassengers() + ").");
+            }
+            pendingPassengerInvites.put(guest.getUniqueId(),
+                new PendingPassengerInvite(driver.getUniqueId(), guest.getUniqueId(), System.currentTimeMillis() + 15_000L));
         }
-        if (am.def.maxPassengers() <= 1) {
-            return new ActionResult(false, am.def.displayName() + " chỉ hỗ trợ 1 người lái.");
-        }
-        if (1 + am.passengers.size() >= am.def.maxPassengers()) {
-            return new ActionResult(false, am.def.displayName() + " đã đủ số chỗ ngồi (" + am.def.maxPassengers() + ").");
-        }
-        pendingPassengerInvites.put(guest.getUniqueId(),
-            new PendingPassengerInvite(driver.getUniqueId(), guest.getUniqueId(), System.currentTimeMillis() + 15_000L));
-        guest.sendMessage("[MythicAssets] " + driver.getName() + " mời bạn đi cùng trên " + am.def.displayName()
+        guest.sendMessage("[MythicAssets] " + driver.getName() + " mời bạn đi cùng trên " + activeByRider.get(driver.getUniqueId()).def.displayName()
             + ". Dùng /ma mount accept hoặc /ma mount decline.");
-        return new ActionResult(true, "Đã mời " + guest.getName() + " lên " + am.def.displayName() + ".");
+        return new ActionResult(true, "Đã mời " + guest.getName() + " lên thú cưỡi.");
     }
 
     public ActionResult acceptPassengerInvite(Player guest) {
         if (guest == null) {
             return new ActionResult(false, "Thiếu hành khách.");
         }
-        PendingPassengerInvite inv = pendingPassengerInvites.remove(guest.getUniqueId());
-        if (inv == null) {
-            return new ActionResult(false, "Bạn không có lời mời đi cùng nào.");
+        synchronized (passengerLock) {
+            PendingPassengerInvite inv = pendingPassengerInvites.remove(guest.getUniqueId());
+            if (inv == null) {
+                return new ActionResult(false, "Bạn không có lời mời đi cùng nào.");
+            }
+            if (System.currentTimeMillis() > inv.expiresAtMs()) {
+                return new ActionResult(false, "Lời mời đã hết hạn.");
+            }
+            ActiveMount am = activeByRider.get(inv.driverId());
+            if (am == null) {
+                return new ActionResult(false, "Người lái đã xuống thú.");
+            }
+            if (1 + am.passengers.size() >= am.def.maxPassengers()) {
+                return new ActionResult(false, "Thú cưỡi đã đầy chỗ.");
+            }
+            if (onMountStart != null) {
+                onMountStart.accept(guest);
+            }
+            am.entity.addPassenger(guest);
+            am.passengers.add(guest.getUniqueId());
+            am.passengerRefs.put(guest.getUniqueId(), guest);
+            driverByPassenger.put(guest.getUniqueId(), inv.driverId());
+            return new ActionResult(true, "Đã lên ghế phụ của " + am.def.displayName() + ".");
         }
-        if (System.currentTimeMillis() > inv.expiresAtMs()) {
-            return new ActionResult(false, "Lời mời đã hết hạn.");
-        }
-        ActiveMount am = activeByRider.get(inv.driverId());
-        if (am == null) {
-            return new ActionResult(false, "Người lái đã xuống thú.");
-        }
-        if (1 + am.passengers.size() >= am.def.maxPassengers()) {
-            return new ActionResult(false, "Thú cưỡi đã đầy chỗ.");
-        }
-        am.entity.addPassenger(guest);
-        am.passengers.add(guest.getUniqueId());
-        am.passengerRefs.put(guest.getUniqueId(), guest);
-        driverByPassenger.put(guest.getUniqueId(), inv.driverId());
-        return new ActionResult(true, "Đã lên ghế phụ của " + am.def.displayName() + ".");
     }
 
     public ActionResult declinePassengerInvite(Player guest) {

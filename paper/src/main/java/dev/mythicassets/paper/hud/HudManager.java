@@ -35,7 +35,28 @@ import java.util.function.Supplier;
  */
 public final class HudManager implements Listener {
 
+    public enum HudChannelPriority {
+        BOSS_BAR(3),
+        ACTIONBAR_COOLDOWN(2),
+        PET_NOTIFICATION(1);
+
+        private final int weight;
+
+        HudChannelPriority(int weight) {
+            this.weight = weight;
+        }
+
+        public int weight() {
+            return weight;
+        }
+
+        public boolean preempts(HudChannelPriority other) {
+            return other == null || this.weight >= other.weight;
+        }
+    }
+
     private static final long TICK_STEP = 5L;
+    private static final java.util.regex.Pattern UNRESOLVED_PLACEHOLDER = java.util.regex.Pattern.compile("\\{[a-zA-Z0-9_.:-]+\\}");
 
     private final Plugin plugin;
     private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
@@ -44,7 +65,9 @@ public final class HudManager implements Listener {
     private final Map<UUID, Set<String>> shownHuds = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, BossBar>> bossBars = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSentTick = new ConcurrentHashMap<>();
+    private final Map<String, String> lastRenderedText = new ConcurrentHashMap<>();
     private volatile Predicate<UUID> hudSuppressedCheck = id -> false;
+    private volatile Predicate<UUID> packDeclinedCheck = id -> false;
     private volatile dev.mythicassets.core.stats.PlayerStatsStore statsStore;
     private BukkitTask task;
     private long tickCounter = 0L;
@@ -68,6 +91,43 @@ public final class HudManager implements Listener {
 
     public void setHudSuppressedCheck(Predicate<UUID> check) {
         this.hudSuppressedCheck = check == null ? id -> false : check;
+    }
+
+    public void setPackDeclinedCheck(Predicate<UUID> check) {
+        this.packDeclinedCheck = check == null ? id -> false : check;
+    }
+
+    public boolean shouldRenderUpdate(UUID playerId, String hudId, String renderedText) {
+        if (playerId == null || hudId == null) {
+            return false;
+        }
+        String key = playerId + "|" + hudId;
+        String safe = renderedText == null ? "" : renderedText;
+        String prev = lastRenderedText.put(key, safe);
+        return !safe.equals(prev);
+    }
+
+    public String formatWithPackFallback(UUID playerId, String richText, String plainFallback) {
+        if (playerId != null && packDeclinedCheck.test(playerId)) {
+            return plainFallback != null ? plainFallback : stripEmojiShortcodes(richText);
+        }
+        return richText == null ? "" : richText;
+    }
+
+    public static java.util.List<String> findUnresolvedPlaceholders(String text) {
+        if (text == null || text.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = UNRESOLVED_PLACEHOLDER.matcher(text);
+        while (m.find()) {
+            out.add(m.group());
+        }
+        return out;
+    }
+
+    private static String stripEmojiShortcodes(String input) {
+        return input == null ? "" : input.replaceAll(":[a-zA-Z0-9_.-]+:", "").replaceAll("\\s{2,}", " ").trim();
     }
 
     public void hideAllBossBars(Player player) {
@@ -102,6 +162,7 @@ public final class HudManager implements Listener {
         }
         bossBars.clear();
         lastSentTick.clear();
+        lastRenderedText.clear();
     }
 
     public void showHud(Player player, String hudId) {
@@ -112,7 +173,9 @@ public final class HudManager implements Listener {
     public void hideHud(Player player, String hudId) {
         shownHuds.computeIfAbsent(player.getUniqueId(), k -> ConcurrentHashMap.newKeySet()).remove(hudId);
         hiddenHuds.computeIfAbsent(player.getUniqueId(), k -> ConcurrentHashMap.newKeySet()).add(hudId);
-        lastSentTick.remove(tickKey(player.getUniqueId(), hudId));
+        String tk = tickKey(player.getUniqueId(), hudId);
+        lastSentTick.remove(tk);
+        lastRenderedText.remove(tk);
         Map<String, BossBar> playerBars = bossBars.get(player.getUniqueId());
         if (playerBars != null) {
             BossBar bar = playerBars.remove(hudId);
@@ -135,7 +198,9 @@ public final class HudManager implements Listener {
                         player.hideBossBar(barEntry.getValue());
                     }
                     it.remove();
-                    lastSentTick.remove(tickKey(entry.getKey(), barEntry.getKey()));
+                    String tk = tickKey(entry.getKey(), barEntry.getKey());
+                    lastSentTick.remove(tk);
+                    lastRenderedText.remove(tk);
                 }
             }
         }
@@ -149,6 +214,7 @@ public final class HudManager implements Listener {
         hideAllBossBars(event.getPlayer());
         String prefix = playerId + "|";
         lastSentTick.keySet().removeIf(k -> k.startsWith(prefix));
+        lastRenderedText.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
     public static boolean shouldRenderTick(long currentTick, Long lastTick, int updateTicks) {

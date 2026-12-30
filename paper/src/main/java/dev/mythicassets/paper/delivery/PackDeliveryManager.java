@@ -309,6 +309,19 @@ public final class PackDeliveryManager implements Listener {
         return counts;
     }
 
+    public java.util.Optional<PlayerResourcePackStatusEvent.Status> getPlayerStatus(UUID playerId) {
+        return playerId == null ? java.util.Optional.empty() : java.util.Optional.ofNullable(statuses.get(playerId));
+    }
+
+    public boolean isPackUnavailableFor(UUID playerId) {
+        PlayerResourcePackStatusEvent.Status status = playerId == null ? null : statuses.get(playerId);
+        return status == PlayerResourcePackStatusEvent.Status.DECLINED
+            || status == PlayerResourcePackStatusEvent.Status.FAILED_DOWNLOAD
+            || status == PlayerResourcePackStatusEvent.Status.INVALID_URL
+            || status == PlayerResourcePackStatusEvent.Status.FAILED_RELOAD
+            || status == PlayerResourcePackStatusEvent.Status.DISCARDED;
+    }
+
     private volatile boolean proxyManaged = false;
     private volatile long proxyDedupSeconds = 0L;
     private record SentEntry(String buildId, long sentAtMs) {}
