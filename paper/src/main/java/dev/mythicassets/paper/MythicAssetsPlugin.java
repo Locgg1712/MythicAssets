@@ -997,4 +997,17 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     public boolean isEpochActive(long expected) {
         return isEnabled() && lifecycleEpoch.get() == expected;
     }
+
+    @Override
+    public boolean hasCapability(String capability) {
+        if (capability == null || capability.isBlank()) {
+            return false;
+        }
+        return switch (capability.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "standalone_models" -> standaloneModelEngine != null;
+            case "bettermodel" -> betterModelHook != null && betterModelHook.isAvailable();
+            case "mythicmobs" -> mythicMobsHook != null && mythicMobsHook.isAvailable();
+            default -> MythicAssetsApi.super.hasCapability(capability);
+        };
+    }
 }

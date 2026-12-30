@@ -113,3 +113,7 @@ emotes:
 pets:
   # Maximum active companion pets visible simultaneously in lobby (0 = unlimited).
   max-visible-per-lobby: 20
+
+messages:
+  # Default plugin message language: "vi" or "en".
+  language: "vi"

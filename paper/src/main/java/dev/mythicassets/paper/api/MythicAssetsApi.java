@@ -168,6 +168,43 @@ public interface MythicAssetsApi {
         return 0;
     }
 
+    default String apiVersion() {
+        return "3.0";
+    }
+
+    default int schemaVersion() {
+        return 3;
+    }
+
+    default int dataFormatVersion() {
+        return 3;
+    }
+
+    default boolean hasCapability(String capability) {
+        if (capability == null || capability.isBlank()) {
+            return false;
+        }
+        return switch (capability.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "standalone_models" -> isStandaloneModelEngineAvailable();
+            case "bettermodel" -> isBetterModelAvailable();
+            case "mythicmobs" -> isMythicMobsAvailable();
+            case "entities", "effects", "wardrobe", "pack_catalog", "i18n" -> true;
+            default -> false;
+        };
+    }
+
+    default boolean isMainThreadRequired(String operation) {
+        if (operation == null || operation.isBlank()) {
+            return true;
+        }
+        return switch (operation.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "find", "list", "listitemids", "listmodelids", "listentityids", "replaceemojis",
+                 "findfontglyph", "registryversion", "activebuildid", "hascapability",
+                 "apiversion", "schemaversion", "dataformatversion" -> false;
+            default -> true;
+        };
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

@@ -33,6 +33,23 @@ public record ValidationIssue(
         return new ValidationIssue(code, Severity.WARNING, sourcePath, fieldPath, message);
     }
 
+    public static ValidationIssue withRemediation(
+        String code,
+        Severity severity,
+        String sourcePath,
+        String fieldPath,
+        String problem,
+        String receivedValue,
+        String validExample,
+        String retryHint
+    ) {
+        String formatted = problem
+            + " | received=" + (receivedValue == null ? "<null>" : receivedValue)
+            + " | example=" + (validExample == null ? "" : validExample)
+            + " | retry=" + (retryHint == null ? "" : retryHint);
+        return new ValidationIssue(code, severity, sourcePath, fieldPath, formatted);
+    }
+
     public String format() {
         return code + "  " + sourcePath + "  " + fieldPath + System.lineSeparator() + message;
     }

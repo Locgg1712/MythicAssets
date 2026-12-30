@@ -45,7 +45,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
         "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
-        "pet", "mount", "model", "entity", "stats", "author", "perf", "playsound", "repair", "status", "import", "migrate"
+        "pet", "mount", "model", "entity", "stats", "author", "perf", "diag", "playsound", "repair", "status", "import", "migrate"
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
@@ -95,6 +95,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "stats" -> handleStats(sender, args);
             case "author" -> handleAuthor(sender, args);
             case "perf" -> handlePerf(sender, args);
+            case "diag" -> handleDiag(sender, args);
             case "playsound" -> handlePlaySound(sender, args);
             case "repair" -> handleRepair(sender, args);
             case "status" -> handleStatus(sender);
@@ -1654,6 +1655,54 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(summary);
     }
 
+    private boolean handleDiag(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        AssetRegistrySnapshot snap = plugin.getActiveSnapshot();
+        List<String> onlineNames = new ArrayList<>();
+        try {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                onlineNames.add(p.getName());
+            }
+        } catch (Throwable ignored) {
+        }
+        String deliveryMode = plugin.getDeliveryManager() == null ? "off" : plugin.getDeliveryManager().getDeliveryModeLabel();
+        String deliveryUrl = plugin.getDeliveryManager() == null ? "" : String.valueOf(plugin.getDeliveryManager().getActiveUrl());
+        String version = plugin.getPluginMeta() == null ? "unknown" : plugin.getPluginMeta().getVersion();
+        String report = dev.mythicassets.core.diag.SupportBundleGenerator.generateReport(
+            new dev.mythicassets.core.diag.SupportBundleGenerator.DiagSnapshot(
+                version,
+                plugin.apiVersion(),
+                plugin.schemaVersion(),
+                plugin.dataFormatVersion(),
+                plugin.activeBuildId().orElse("none"),
+                deliveryMode,
+                deliveryUrl,
+                plugin.hasCapability("bettermodel"),
+                plugin.hasCapability("mythicmobs"),
+                plugin.hasCapability("standalone_models"),
+                snap == null ? 0 : snap.items().size(),
+                snap == null ? 0 : snap.models().size(),
+                snap == null ? 0 : snap.entities().size(),
+                List.of(),
+                onlineNames
+            )
+        );
+        if (args.length >= 2 && "bundle".equalsIgnoreCase(args[1]) && plugin.getDataFolder() != null) {
+            try {
+                Path out = plugin.getDataFolder().toPath().resolve("diag-bundle.txt");
+                java.nio.file.Files.createDirectories(out.getParent());
+                java.nio.file.Files.writeString(out, report, java.nio.charset.StandardCharsets.UTF_8);
+                sender.sendMessage("[MythicAssets] Đã xuất báo cáo chẩn đoán (đã ẩn thông tin nhạy cảm): " + out.getFileName());
+            } catch (java.io.IOException ex) {
+                sender.sendMessage("[MythicAssets] Không thể ghi diag-bundle.txt: " + ex.getMessage());
+            }
+        }
+        sender.sendMessage(report);
+        return true;
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
@@ -1661,6 +1710,10 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return SUBCOMMANDS.stream().filter(s -> s.startsWith(prefix)).toList();
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2 && "diag".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("bundle").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
         if (args.length == 2 && "apply".equals(sub)) {
             return plugin.getBuildStore().listBuildIds().stream().filter(s -> s.startsWith(args[1])).toList();
         }
