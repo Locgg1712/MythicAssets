@@ -107,6 +107,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private FurnitureManager furnitureManager;
     private ItemsAdderRuntimeMigrator runtimeMigrator;
     private AssetBrowserGui browserGui;
+    private dev.mythicassets.paper.gui.CreatorEditorGui creatorEditorGui;
     private HttpPackServer httpServer;
     private PackDeliveryManager deliveryManager;
     private ItemsAdderBridge itemsAdderBridge;
@@ -249,6 +250,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         this.furnitureManager = new FurnitureManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
         this.runtimeMigrator = new ItemsAdderRuntimeMigrator(itemFactory, itemsAdderBridge, customBlockManager, furnitureManager, this::getEmojiReplacer);
         this.browserGui = new AssetBrowserGui(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer);
+        this.creatorEditorGui = new dev.mythicassets.paper.gui.CreatorEditorGui(this::getDraftLockStore);
 
         boolean deliveryEnabled = getConfig().getBoolean("delivery.enabled", false);
         String bindHost = getConfig().getString("delivery.bind-host", "0.0.0.0");
@@ -292,6 +294,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(new EmojiChatListener(this::getEmojiReplacer), this);
         pm.registerEvents(extendedEmojiListener, this);
         pm.registerEvents(browserGui, this);
+        pm.registerEvents(creatorEditorGui, this);
         pm.registerEvents(deliveryManager, this);
 
         PluginCommand maCommand = getCommand("ma");
@@ -343,6 +346,9 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     public void onDisable() {
         // Invalidate epoch so in-flight async builds never apply after disable (P04)
         lifecycleEpoch.incrementAndGet();
+        if (creatorEditorGui != null) {
+            creatorEditorGui.shutdown();
+        }
         if (msptSamplerTask != null) {
             msptSamplerTask.cancel();
             msptSamplerTask = null;
@@ -1168,6 +1174,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public AssetBrowserGui getBrowserGui() {
         return browserGui;
+    }
+
+    public dev.mythicassets.paper.gui.CreatorEditorGui getCreatorEditorGui() {
+        return creatorEditorGui;
     }
 
     public HttpPackServer getHttpServer() {

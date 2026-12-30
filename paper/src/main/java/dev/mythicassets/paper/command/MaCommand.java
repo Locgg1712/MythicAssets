@@ -44,7 +44,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
-        "rename", "item", "furniture", "gui", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
+        "rename", "item", "furniture", "gui", "editor", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
         "pet", "mount", "model", "entity", "stats", "author", "perf", "diag", "catalog", "playsound", "repair", "status", "import", "migrate"
     );
 
@@ -82,6 +82,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "item" -> handleItem(sender, args);
             case "furniture" -> handleFurniture(sender, args);
             case "gui" -> handleGui(sender, args);
+            case "editor" -> handleEditor(sender, args);
             case "emoji" -> handleEmoji(sender, args);
             case "hud" -> handleHud(sender, args);
             case "effect" -> handleEffect(sender, args);
@@ -1291,8 +1292,54 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     ? "[MythicAssets] Đã quay lại renderer trước đó."
                     : "[MythicAssets] Không có renderer trước đó để khôi phục.");
             }
-            default -> sender.sendMessage("Cú pháp: /ma model <list|inspect|preview|switch|revert|stop>");
+            case "audit" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma model audit <modelId>");
+                    return true;
+                }
+                var opt = engine.getCompiledModel(args[2]);
+                if (opt.isEmpty()) {
+                    sender.sendMessage("[MythicAssets] Không tìm thấy model: " + args[2]);
+                    return true;
+                }
+                var compiled = opt.get();
+                var issues = dev.mythicassets.core.bbmodel.BbModelExportValidator.audit(
+                    compiled.document(), compiled.definition(), compiled.definition().sourcePath()
+                );
+                sender.sendMessage(dev.mythicassets.core.bbmodel.BbModelExportValidator.formatAuditSummary(args[2], issues));
+            }
+            default -> sender.sendMessage("Cú pháp: /ma model <list|inspect|audit|preview|switch|revert|stop>");
         }
+        return true;
+    }
+
+    private boolean handleEditor(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        var gui = plugin.getCreatorEditorGui();
+        if (gui == null) {
+            sender.sendMessage("[MythicAssets] Creator Editor chưa sẵn sàng.");
+            return true;
+        }
+        String mode = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "effect";
+        if ("stopall".equals(mode)) {
+            int stopped = gui.stopAllPreviews();
+            sender.sendMessage("[MythicAssets] Đã dừng toàn bộ " + stopped + " phiên editor.");
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("[MythicAssets] Active editor sessions: " + gui.activeSessionCount()
+                + " | Dùng /ma editor <effect|model> trong game hoặc /ma editor stopall từ console.");
+            return true;
+        }
+        if (!"effect".equals(mode) && !"model".equals(mode)) {
+            sender.sendMessage("Cú pháp: /ma editor <effect|model|stopall> [draftId]");
+            return true;
+        }
+        String draftId = args.length >= 3 ? args[2] : (mode + "_draft_" + player.getName().toLowerCase(Locale.ROOT));
+        var session = gui.openSession(player, draftId, mode, dev.mythicassets.core.author.VisualEditorSession.EditorState.defaults());
+        sender.sendMessage("[MythicAssets] Đã mở Creator Editor [" + mode + "] cho draft '" + session.draftId() + "'.");
         return true;
     }
 
@@ -2015,13 +2062,17 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "model".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("list", "inspect", "preview", "switch", "revert", "stop").stream()
+            return List.of("list", "inspect", "audit", "preview", "switch", "revert", "stop").stream()
                 .filter(s -> s.startsWith(prefix)).toList();
         }
-        if (args.length == 3 && "model".equals(sub) && ("inspect".equalsIgnoreCase(args[1]) || "preview".equalsIgnoreCase(args[1]) || "switch".equalsIgnoreCase(args[1]))) {
+        if (args.length == 3 && "model".equals(sub) && ("inspect".equalsIgnoreCase(args[1]) || "audit".equalsIgnoreCase(args[1]) || "preview".equalsIgnoreCase(args[1]) || "switch".equalsIgnoreCase(args[1]))) {
             String prefix = args[2].toLowerCase(Locale.ROOT);
             return plugin.getActiveSnapshot().models().keySet().stream()
                 .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "editor".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("effect", "model", "stopall").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 4 && "model".equals(sub) && "switch".equalsIgnoreCase(args[1])) {
             String prefix = args[3].toUpperCase(Locale.ROOT);
