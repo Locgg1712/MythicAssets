@@ -3,6 +3,7 @@ package dev.example.sampleaddon;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.paper.api.MythicAssetsApi;
 import dev.mythicassets.paper.api.MythicAssetsRegistryReloadEvent;
+import dev.mythicassets.paper.api.event.MythicNpcInteractEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -40,6 +41,11 @@ public final class SampleAddonPlugin extends JavaPlugin implements Listener {
         logSnapshot("reload");
     }
 
+    @EventHandler
+    public void onNpcInteract(MythicNpcInteractEvent event) {
+        getLogger().info("NPC interacted: player=" + event.getPlayer().getName() + ", entity=" + event.getEntityId());
+    }
+
     public Optional<ItemStack> createSampleItem(String namespacedId) {
         if (api == null) {
             return Optional.empty();
@@ -70,6 +76,8 @@ public final class SampleAddonPlugin extends JavaPlugin implements Listener {
             + ", betterModel=" + api.isBetterModelAvailable()
             + ", mythicMobs=" + api.isMythicMobsAvailable()
             + ", apiVersion=" + api.apiVersion()
-            + ", capStandalone=" + api.hasCapability("standalone_models"));
+            + ", capStandalone=" + api.hasCapability("standalone_models")
+            + ", lang=" + api.getLanguage()
+            + ", caps=" + api.supportedCapabilities().size());
     }
 }

@@ -210,6 +210,36 @@ public interface MythicAssetsApi {
         };
     }
 
+    default java.util.Set<String> supportedCapabilities() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String cap : java.util.List.of(
+            "standalone_models", "bettermodel", "mythicmobs", "data_write",
+            "entities", "effects", "wardrobe", "pack_catalog", "i18n"
+        )) {
+            if (hasCapability(cap)) {
+                out.add(cap);
+            }
+        }
+        return java.util.Collections.unmodifiableSet(out);
+    }
+
+    default boolean canTriggerEffect(AssetId effectId) {
+        return effectId != null && hasCapability("effects") && listEffectIds().contains(effectId);
+    }
+
+    default boolean isModelReady(AssetId modelId) {
+        return modelId != null && (isStandaloneModelEngineAvailable() || isBetterModelAvailable())
+            && listModelIds().contains(modelId);
+    }
+
+    default String getLanguage() {
+        return "vi";
+    }
+
+    default boolean hasActiveBuild() {
+        return activeBuildId().isPresent();
+    }
+
     record ItemDefinitionView(AssetId id, String material, String displayName, String itemModel) {
     }
 }

@@ -1244,4 +1244,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
             default -> MythicAssetsApi.super.hasCapability(capability);
         };
     }
+
+    @Override
+    public String getLanguage() {
+        return messageCatalog != null ? messageCatalog.language() : MythicAssetsApi.super.getLanguage();
+    }
+
+    @Override
+    public boolean hasActiveBuild() {
+        return activeBuildId().isPresent();
+    }
 }

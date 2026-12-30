@@ -388,6 +388,7 @@ public final class ItemsAdderImporter {
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("items", 0);
         counts.put("font_images", 0);
+        counts.put("huds", 0);
         counts.put("equipment", 0);
         counts.put("blocks", 0);
         counts.put("furniture", 0);
@@ -466,10 +467,14 @@ public final class ItemsAdderImporter {
                 boolean dictionaryConverted = collectDictionaryTranslations(
                     ns, root.get("dictionary"), relSource, translationsByNs, dictionaryOriginsByNs, counts, warnings
                 );
+                boolean hudsHandled = convertHuds(ns, root.get("huds"), relSource, doc, counts, unsupported, warnings);
                 detectLangOverwriteConflicts(ns, root.get("minecraft_lang_overwrite"), relSource, langOverwriteOriginsByNs, warnings);
 
                 for (String key : root.keySet()) {
                     if ("dictionary".equals(key) && dictionaryConverted) {
+                        continue;
+                    }
+                    if ("huds".equals(key) && hudsHandled) {
                         continue;
                     }
                     if (!SUPPORTED_TOP_SECTIONS.contains(key)) {
@@ -2168,5 +2173,148 @@ public final class ItemsAdderImporter {
                 }
             }
         }
+    }
+
+    private static final Set<String> DYNAMIC_HUD_KEYS = Set.of(
+        "images", "glyphs", "frames", "offset_x", "offset_y", "shift",
+        "conditional", "script", "placeholders_conditions", "triggers"
+    );
+
+    @SuppressWarnings("unchecked")
+    private static boolean convertHuds(
+        String ns,
+        Object rawHuds,
+        String relSource,
+        Map<String, Object> doc,
+        Map<String, Integer> counts,
+        List<UnsupportedField> unsupported,
+        List<String> warnings
+    ) {
+        if (!(rawHuds instanceof Map<?, ?> hudMap) || hudMap.isEmpty()) {
+            return false;
+        }
+        Map<String, Object> outHuds = (Map<String, Object>) doc.computeIfAbsent("huds", k -> new LinkedHashMap<>());
+        for (Map.Entry<?, ?> entry : hudMap.entrySet()) {
+            String rawKey = String.valueOf(entry.getKey());
+            String fieldPath = "huds." + rawKey;
+            if (!(entry.getValue() instanceof Map<?, ?> props) || props.isEmpty()) {
+                unsupported.add(new UnsupportedField(relSource, fieldPath,
+                    "HUD rỗng hoặc thiếu template tĩnh — không chuyển đổi tự động"));
+                continue;
+            }
+            boolean hasDynamic = false;
+            for (Object pk : props.keySet()) {
+                String k = String.valueOf(pk).toLowerCase(Locale.ROOT);
+                if (DYNAMIC_HUD_KEYS.contains(k)) {
+                    hasDynamic = true;
+                    break;
+                }
+            }
+            if (hasDynamic) {
+                unsupported.add(new UnsupportedField(relSource, fieldPath,
+                    "HUD động/scripted chưa hỗ trợ tự động"));
+                continue;
+            }
+            String template = firstNonBlank(props, "template", "text", "display_text");
+            if (template == null) {
+                unsupported.add(new UnsupportedField(relSource, fieldPath,
+                    "HUD thiếu trường template/text"));
+                continue;
+            }
+            String idKey = sanitizeIdSegment(rawKey);
+            Map<String, Object> mapped = new LinkedHashMap<>();
+            String rawType = asTrimmedString(props.get("type"));
+            String mappedType = (rawType != null && rawType.equalsIgnoreCase("bossbar")) ? "BOSSBAR" : "ACTIONBAR";
+            mapped.put("type", mappedType);
+            mapped.put("template", template);
+            String color = asTrimmedString(props.get("color"));
+            if (color != null) {
+                mapped.put("color", color.toUpperCase(Locale.ROOT));
+            }
+            String overlay = asTrimmedString(props.get("overlay"));
+            if (overlay != null) {
+                mapped.put("overlay", overlay.toUpperCase(Locale.ROOT));
+            }
+            Object ticksRaw = props.get("update_ticks");
+            if (ticksRaw instanceof Number n && n.intValue() > 0) {
+                mapped.put("update_ticks", n.intValue());
+            }
+            Object enabledRaw = props.get("enabled");
+            if (enabledRaw instanceof Boolean b) {
+                mapped.put("enabled", b);
+            }
+            if (outHuds.containsKey(idKey)) {
+                warnings.add("Trùng ID HUD '" + ns + ":" + idKey + "' từ " + relSource + " (giữ bản mới nhất).");
+            }
+            outHuds.put(idKey, mapped);
+            counts.merge("huds", 1, Integer::sum);
+        }
+        return true;
+    }
+
+    private static String firstNonBlank(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            String val = asTrimmedString(map.get(key));
+            if (val != null) {
+                return val;
+            }
+        }
+        return null;
+    }
+
+    private static String asTrimmedString(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        String s = String.valueOf(raw).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    public static String formatMigrationChecklist(ImportReport report) {
+        if (report == null) {
+            return "[BLOCKED] Không có báo cáo migration để tạo checklist.";
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean hasBlockers = !report.conflictingNamespaces().isEmpty()
+            || !report.droppedExistingIds().isEmpty()
+            || !report.missingAssets().isEmpty();
+        boolean hasTodos = !report.unsupportedFields().isEmpty() || !report.disabledItems().isEmpty();
+        String overall = hasBlockers ? "[BLOCKED]" : (hasTodos ? "[TODO]" : "[OK]");
+        sb.append(overall).append(" Checklist Migration ItemsAdder (applied=").append(report.applied()).append(")\n");
+
+        List<String> countParts = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : report.convertedCounts().entrySet()) {
+            if (e.getValue() != null && e.getValue() > 0) {
+                countParts.add(e.getKey() + "=" + e.getValue());
+            }
+        }
+        sb.append("- Đã chuyển đổi: ").append(countParts.isEmpty() ? "(không có)" : String.join(", ", countParts)).append('\n');
+
+        if (!report.conflictingNamespaces().isEmpty()) {
+            sb.append("- [BLOCKED] Xung đột namespace: ").append(report.conflictingNamespaces())
+                .append(" -> Xem preview và truyền --overwrite --confirm <token>.\n");
+        }
+        if (!report.droppedExistingIds().isEmpty()) {
+            sb.append("- [BLOCKED] ID có nguy cơ bị ghi đè mất: ").append(report.droppedExistingIds())
+                .append(" -> Bảo lưu hiệu ứng/tài nguyên thủ công trước khi xác nhận.\n");
+        }
+        if (!report.missingAssets().isEmpty()) {
+            sb.append("- [BLOCKED] Thiếu tệp tài nguyên (").append(report.missingAssets().size())
+                .append(") -> Bổ sung texture/model/sound còn thiếu.\n");
+        }
+        if (!report.disabledItems().isEmpty()) {
+            sb.append("- [TODO] Item bị tắt (").append(report.disabledItems().size()).append("): ")
+                .append(report.disabledItems()).append('\n');
+        }
+        if (!report.unsupportedFields().isEmpty()) {
+            sb.append("- [TODO] Trường chưa hỗ trợ tự động (").append(report.unsupportedFields().size()).append("):\n");
+            for (UnsupportedField uf : report.unsupportedFields()) {
+                sb.append("  * ").append(uf.fieldPath()).append(" (").append(uf.reason()).append(")\n");
+            }
+        }
+        if (!hasBlockers && !hasTodos) {
+            sb.append("- [OK] Không có lỗi chặn hoặc mục cần chỉnh thủ công. Sẵn sàng chạy /ma validate && /ma build.\n");
+        }
+        return sb.toString().trim();
     }
 }
