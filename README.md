@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:3.1.1")
+    compileOnly("dev.mythicassets:mythicassets-api:4.0.0")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:3.1.1")
+    implementation("dev.mythicassets:mythicassets-core:4.0.0")
 }
 ```
 
-Or drop `mythicassets-api-3.1.1.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-3.1.1.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager` and `MythicAssetsRegistryReloadEvent`.
+Or drop `mythicassets-api-4.0.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-4.0.0.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager`, `MythicAssetsRegistryReloadEvent`, and `MythicNpcInteractEvent`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 
@@ -99,6 +99,8 @@ Or drop `mythicassets-api-3.1.1.jar` directly into your project's `libs/` folder
 | `/ma item auto-update <true\|false>` | `mythicassets.admin` (`op`) | Toggle per-stack auto-update opt-out flag on held item |
 | `/ma furniture hitbox [radius]` | `mythicassets.inspect` (`op`) | List nearby furniture `Interaction` hitbox locations & sizes |
 | `/ma gui [namespace]` | `mythicassets.gui` (`op`) | Open paginated asset browser / 10-type recipe preview |
+| `/ma editor <effect\|model\|stopall> [draftId]` | `mythicassets.admin` (`op`) | Open in-game visual Creator Editor GUI (`VisualEditorSession`: undo/reset/diff/optimistic draft save) or stop all sessions |
+| `/ma studio <status\|audit <pack>\|package <pack> [version]>` | `mythicassets.admin` (`op`) | Creator Studio readiness, pack + `.bbmodel` audit, deterministic ZIP packaging & `HmacSHA256` manifest signing |
 | `/ma emoji [filter]` | `mythicassets.emoji` (`op`) | List assigned emoji glyphs |
 | `/ma hud <list\|show\|hide> [id]` | `mythicassets.hud` (`op`) | Toggle ActionBar/BossBar HUDs |
 | `/ma effect <list\|preview\|compare\|pause\|replay\|quality\|noshake\|stop> [args]` | `mythicassets.effect` (`true`) | List/preview/compare/pause/replay custom effects, toggle `normal`/`reduced` or `noshake`, or stop active effects |
@@ -108,7 +110,7 @@ Or drop `mythicassets-api-3.1.1.jar` directly into your project's `libs/` folder
 | `/ma wardrobe [list\|gui\|equip\|unequip\|filter\|conflict\|transfer\|loadout\|unlock\|audit\|remap]` | `mythicassets.wardrobe` (`true`; `unlock`/`audit`/`remap` `op`) | Manage cosmetics, filter, preview armor conflicts, transfer transferable items, manage context loadouts, audit or remap IDs |
 | `/ma pet <list\|summon\|recall\|mode\|rename\|variant\|interact\|journal\|hideothers\|waypoint\|unlock>` | `mythicassets.pet` (`true`; `unlock` `op`) | Manage companion pets (`FOLLOW`/`WAIT`/`SHOULDER`/`SLEEP`, bond milestones, waypoint ping, journal, hide others) |
 | `/ma mount <list\|summon\|dismount\|invite\|accept\|decline\|leave\|unlock>` | `mythicassets.mount` (`true`; `unlock` `op`) | Summon/dismount ground, carriage, swim, or allowlisted fly mounts and manage passengers |
-| `/ma model <list\|inspect\|preview\|switch\|revert\|stop>` | `mythicassets.model` (`op`) | Inspect/preview standalone `.bbmodel` rigs and switch/revert renderer ownership safely |
+| `/ma model <list\|inspect\|audit\|preview\|switch\|revert\|stop>` | `mythicassets.model` (`op`) | Inspect, offline-audit (`BbModelExportValidator`), preview standalone `.bbmodel` rigs and switch/revert renderer ownership safely |
 | `/ma stats <player> [list\|get\|set\|add\|reset] [key] [value]` | `mythicassets.stats` (`op`) | Inspect or update persistent player RPG stats and pet bond points |
 | `/ma author <scaffold\|review\|recolor>` | `mythicassets.admin` (`op`) | Scaffold starter packs, run async upgrade readiness review (incl. partial-release coupling), or recolor a pack palette keeping all IDs |
 | `/ma perf [reset]` | `mythicassets.perf` (`op`) | Show tick telemetry (`avg`/`p50`/`p95`/`p99`/`max`), adaptive LOD tier, particle counts & active instances |

@@ -30,9 +30,19 @@
 | `W_PACK_FORMAT_DRIFT` | Warning emitted when an imported ZIP declares a `pack.mcmeta` format range that does not overlap the target range. |
 | `W_MULTIPLE_ATLASES` | Warning emitted when a single model mixes textures across multiple atlases (`gui`, `entity`, `paintings`, `particles`, `blocks_items`), which can break rendering on 1.21.11+ / 26.x. |
 
-## Chẩn đoán bổ sung (v2.4 – v3.0.0)
+## Chẩn đoán bổ sung (v2.4 – v4.0.0)
 
 - **`ValidationIssue.withRemediation(...)`**: định dạng thống nhất gồm `problem | received=<value> | example=<valid> | retry=<hint>` để tác giả tự sửa mà không cần đọc stack trace.
-- **`REFUSE_WRITE_TOO_NEW`**: phát sinh khi `data/format-meta.json` có `formatVersion > 3`. Plugin dừng ghi để tránh làm hỏng dữ liệu từ phiên bản mới hơn.
+- **`REFUSE_WRITE_TOO_NEW`**: phát sinh khi `data/format-meta.json` (hoặc mục `stores.<file>.formatVersion`) có `formatVersion > 3` hoặc sai kiểu số nguyên. Plugin dừng ghi để tránh làm hỏng dữ liệu từ phiên bản mới hơn.
 - **`/ma diag [bundle]`**: xuất báo cáo đã ẩn token, chữ ký, Bearer header, IP nội bộ (`10.x`, `172.16-31.x`, `192.168.x`), đường dẫn home và tên người chơi.
 - **Phân loại lỗi tải pack (`PackFailureCategory`)**: tách rõ `DECLINED`, `DOWNLOAD_FAILED` (`FAILED_DOWNLOAD`/`INVALID_URL`), và `APPLY_FAILED` (`FAILED_RELOAD`/`DISCARDED`).
+- **Mã audit Blockbench (v3.3, `BbModelExportValidator` / `/ma model audit`)**:
+  - `BB_MISSING_DOCUMENT` (`ERROR`): thiếu dữ liệu `.bbmodel` đã phân tích.
+  - `BB_INVALID_SCALE` (`ERROR`): `scale` ngoài `(0, 8.0]`.
+  - `BB_NON_POT_RESOLUTION` (`WARNING`): resolution không phải lũy thừa của 2.
+  - `BB_HIGH_RESOLUTION` (`WARNING`): resolution `> 256px`.
+  - `BB_CUBE_OUT_OF_BOUNDS` (`WARNING`): tọa độ cube vượt `[-16, 32]`.
+  - `BB_MULTI_AXIS_ROTATION` (`WARNING`): cube xoay nhiều trục cùng lúc.
+  - `BB_UNSUPPORTED_FEATURE` (`WARNING`): tính năng Blockbench chưa hỗ trợ đầy đủ.
+  - `BB_NO_ANCHORS` (`WARNING`): model chưa khai báo `anchors`.
+- **Mã audit Creator Studio (v4.0.0, `CreatorStudioPipeline` / `/ma studio audit`)**: `STUDIO_INVALID_INPUT`, `STUDIO_PACK_NOT_FOUND`, `BB_READ_ERROR`.

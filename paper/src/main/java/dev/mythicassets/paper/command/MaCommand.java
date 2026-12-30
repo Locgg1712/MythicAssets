@@ -44,7 +44,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
         "validate", "conflicts", "build", "diff", "apply", "rollback", "reload", "list", "give", "inspect",
-        "rename", "item", "furniture", "gui", "editor", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
+        "rename", "item", "furniture", "gui", "editor", "studio", "emoji", "hud", "effect", "boss", "emote", "wardrobe",
         "pet", "mount", "model", "entity", "stats", "author", "perf", "diag", "catalog", "playsound", "repair", "status", "import", "migrate"
     );
 
@@ -83,6 +83,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "furniture" -> handleFurniture(sender, args);
             case "gui" -> handleGui(sender, args);
             case "editor" -> handleEditor(sender, args);
+            case "studio" -> handleStudio(sender, args);
             case "emoji" -> handleEmoji(sender, args);
             case "hud" -> handleHud(sender, args);
             case "effect" -> handleEffect(sender, args);
@@ -1343,6 +1344,101 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean handleStudio(CommandSender sender, String[] args) {
+        if (!checkPerm(sender, "mythicassets.admin")) {
+            return true;
+        }
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "status";
+        Path packsDir = plugin.getPacksDir();
+        Path dataDir = plugin.getDataFolder() == null ? null : plugin.getDataFolder().toPath();
+        switch (action) {
+            case "status" -> {
+                int packCount = 0;
+                if (packsDir != null && java.nio.file.Files.isDirectory(packsDir)) {
+                    try (var s = java.nio.file.Files.list(packsDir)) {
+                        packCount = (int) s.filter(java.nio.file.Files::isDirectory).count();
+                    } catch (java.io.IOException ignored) {
+                    }
+                }
+                int editorSessions = plugin.getCreatorEditorGui() == null ? 0 : plugin.getCreatorEditorGui().activeSessionCount();
+                int catalogEntries = 0;
+                if (dataDir != null) {
+                    var loaded = dev.mythicassets.core.catalog.PackCatalogIndex.loadValidated(dataDir.resolve("catalog.json"));
+                    if (loaded.ok()) {
+                        catalogEntries = loaded.entries().size();
+                    }
+                }
+                sender.sendMessage("[MythicAssets] Creator Studio ready"
+                    + " | packsDir=" + (packsDir == null ? "none" : packsDir.getFileName())
+                    + " | packs=" + packCount
+                    + " | editorSessions=" + editorSessions
+                    + " | catalogEntries=" + catalogEntries
+                    + " | signer=" + dev.mythicassets.core.catalog.CatalogBundleSigner.ALGORITHM);
+            }
+            case "audit" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma studio audit <pack>");
+                    return true;
+                }
+                var report = dev.mythicassets.core.studio.CreatorStudioPipeline.auditPack(packsDir, args[2]);
+                sender.sendMessage(report.formatSummary());
+            }
+            case "package" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("Cú pháp: /ma studio package <pack> [version]");
+                    return true;
+                }
+                if (dataDir == null) {
+                    sender.sendMessage("[MythicAssets] Studio dist chưa sẵn sàng (dataFolder null).");
+                    return true;
+                }
+                String version = args.length >= 4 ? args[3] : "1.0.0";
+                try {
+                    byte[] secretKey = loadOrCreateStudioSigningKey(dataDir.resolve("studio-signing.key"));
+                    var pkg = dev.mythicassets.core.studio.CreatorStudioPipeline.packageAndSign(
+                        packsDir,
+                        dataDir.resolve("studio-dist"),
+                        args[2],
+                        version,
+                        "local-studio",
+                        secretKey,
+                        System.currentTimeMillis()
+                    );
+                    if (!pkg.ok()) {
+                        sender.sendMessage("[MythicAssets] " + pkg.message());
+                        return true;
+                    }
+                    boolean verified = dev.mythicassets.core.catalog.CatalogBundleSigner.verify(
+                        pkg.manifest(), java.nio.file.Files.readAllBytes(pkg.archivePath()), secretKey
+                    );
+                    sender.sendMessage("[MythicAssets] " + pkg.message()
+                        + " | signed=" + pkg.manifest().algorithm() + " | verified=" + verified);
+                } catch (Exception ex) {
+                    sender.sendMessage("[MythicAssets] Đóng gói thất bại: " + ex.getMessage());
+                }
+            }
+            default -> sender.sendMessage("Cú pháp: /ma studio <status|audit <pack>|package <pack> [version]>");
+        }
+        return true;
+    }
+
+    private static byte[] loadOrCreateStudioSigningKey(Path keyFile) throws java.io.IOException {
+        if (java.nio.file.Files.isRegularFile(keyFile)) {
+            String hex = java.nio.file.Files.readString(keyFile, java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (!hex.isEmpty()) {
+                return java.util.HexFormat.of().parseHex(hex);
+            }
+        }
+        byte[] key = new byte[32];
+        new java.security.SecureRandom().nextBytes(key);
+        Path parent = keyFile.toAbsolutePath().getParent();
+        if (parent != null) {
+            java.nio.file.Files.createDirectories(parent);
+        }
+        java.nio.file.Files.writeString(keyFile, java.util.HexFormat.of().formatHex(key), java.nio.charset.StandardCharsets.UTF_8);
+        return key;
+    }
+
     private boolean handleEntity(CommandSender sender, String[] args) {
         if (!checkPerm(sender, "mythicassets.entity")) {
             return true;
@@ -2073,6 +2169,26 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && "editor".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
             return List.of("effect", "model", "stopall").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 2 && "studio".equals(sub)) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return List.of("status", "audit", "package").stream().filter(s -> s.startsWith(prefix)).toList();
+        }
+        if (args.length == 3 && "studio".equals(sub)
+            && ("audit".equalsIgnoreCase(args[1]) || "package".equalsIgnoreCase(args[1]))) {
+            String prefix = args[2].toLowerCase(Locale.ROOT);
+            Path packsDir = plugin.getPacksDir();
+            if (packsDir != null && java.nio.file.Files.isDirectory(packsDir)) {
+                try (var s = java.nio.file.Files.list(packsDir)) {
+                    return s.filter(java.nio.file.Files::isDirectory)
+                        .map(p -> p.getFileName().toString())
+                        .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
+                        .sorted()
+                        .toList();
+                } catch (java.io.IOException ignored) {
+                }
+            }
+            return List.of();
         }
         if (args.length == 4 && "model".equals(sub) && "switch".equalsIgnoreCase(args[1])) {
             String prefix = args[3].toUpperCase(Locale.ROOT);

@@ -5,6 +5,31 @@ Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
 ## Chưa phát hành
 
+## 2026-12-30 — v4.0.0 (Creator Studio, Signed Pack Catalog & Ecosystem SDK v4)
+
+- [feat] (catalog,security): thêm `CatalogBundleSigner` ký và xác minh hằng thời gian (`HmacSHA256`, `MessageDigest.isEqual`) cho gói phân phối `.zip` + manifest JSON
+- [feat] (studio): thêm `CreatorStudioPipeline` (`scaffoldDraft`, `auditPack`, `packageAndSign` xác định + lọc phần mở rộng bị cấm, `publishToCatalog` nguyên tử có kiểm tra chữ ký/archive/phụ thuộc) và lệnh `/ma studio <status|audit <pack>|package <pack> [version]>`
+- [feat] (compat,api): nâng `PLUGIN_VERSION = "4.0.0"`, `API_VERSION = "4.0"` (giữ nguyên `SCHEMA_VERSION = 1` và `DATA_FORMAT_VERSION = 3` để tương thích 100% pack/kho dữ liệu cũ)
+- [test] (core,paper,e2e): thêm `V40CreatorStudioAndEcosystemCoreTest`, `V40StudioCommandPaperTest`, mở rộng `paper-e2e-verify.py` (`P01` `ma studio status` + `ma model audit`, `P05b` `lang=`/`caps=`). Xem [verification-v4.0.0.md](verification-v4.0.0.md).
+
+## 2026-12-30 — v3.4 (IA HUD Migration Expansion & SDK v4 Discovery)
+
+- [feat] (importer): bổ sung `convertHuds` bảo thủ (chuyển `ACTIONBAR`/`BOSSBAR` tĩnh có `template`/`text`/`display_text`; giữ HUD rỗng, thiếu template hoặc HUD động/scripted trong `unsupportedFields` để không tái phát `V3-01`/`R09a`) và `ItemsAdderImporter.formatMigrationChecklist(ImportReport)`
+- [feat] (api,examples): thêm các `default` method tương thích ngược trên `MythicAssetsApi` (`supportedCapabilities()`, `canTriggerEffect(AssetId)`, `isModelReady(AssetId)`, `getLanguage()`, `hasActiveBuild()`); cập nhật `examples/sample-addon` lắng nghe `MythicNpcInteractEvent` và ghi log `lang=`/`caps=`
+
+## 2026-12-30 — v3.3 (Creator Editor GUI & Offline `.bbmodel` Validator)
+
+- [feat] (author,gui): thêm `VisualEditorSession` (undo/reset/diff/xuất YAML/lưu lạc quan vào `DraftLockStore`) và `CreatorEditorGui` (`/ma editor <effect|model|stopall> [draftId]`)
+- [feat] (bbmodel): thêm `BbModelExportValidator` kiểm tra resolution lũy thừa của 2 / `>256`, cube vượt `[-16, 32]`, xoay đa trục, `unsupportedFeatures`, `scale` lỗi và thiếu `anchors`; nối lệnh `/ma model audit <modelId>`
+
+## 2026-12-30 — v3.2 (PoseCache & PerformanceBudgetGuard)
+
+- [feat] (perf,bbmodel): thêm `PerformanceBudgetGuard` (phân băng khoảng cách, bảo toàn telegraph chiến đấu dưới `REDUCED_FAR`/`COMBAT_ONLY`) và `PoseCache` (LRU 512 mục có bộ đếm hit/miss/eviction); nối vào `StandaloneModelEngine` và `EffectManager` cùng kiểm thử tải 50 rig
+
+## 2026-12-30 — v3.1.2 (Cache Benchmark & Live Paper E2E P06–P09)
+
+- [test] (core,e2e): thêm `V312CacheBenchmarkAndDraftCoreTest` (`B01` 100 & 500 item + drift `DraftLockStore`) và mở rộng `tools/paper-e2e-verify.py` với `P06`–`P09` chạy trực tiếp trên Paper `26.3-278`
+
 ## 2026-12-30 — v3.1.1 (Vá 4 lỗ hổng đánh giá độc lập v3.1.0 & Cải tiến MSPT I05)
 
 - [fix] (data,paper,P0,V3-02): `MythicAssetsPlugin#evaluateDataCompatibility` giữ khóa ghi trong suốt quá trình kiểm tra (`DataMigrationDryRunner.validateStoresReadOnly`) và nạp lại cả 5 kho từ đĩa; chỉ mở khóa khi cả 5 kho đọc sạch, tránh ghi đè dữ liệu vừa phục hồi (`boss_kills=41 → 42`) và giữ khóa nếu kho lỗi

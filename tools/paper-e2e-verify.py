@@ -258,6 +258,14 @@ def main() -> int:
         p.wait_for(r"anchors=", start_idx=m)
 
         m = p.mark()
+        p.send("ma model audit standalone_automaton:guardian_golem")
+        audit_line = p.wait_for(r"BBModel audit.*0 lỗi", start_idx=m)
+
+        m = p.mark()
+        p.send("ma studio status")
+        studio_line = p.wait_for(r"Creator Studio ready.*HmacSHA256", start_idx=m)
+
+        m = p.mark()
         p.send("ma boss check shadowmancer_full:shadow_knight")
         boss_line = p.wait_for(r"READY_FALLBACK|READY|BLOCKED", start_idx=m)
 
@@ -275,7 +283,7 @@ def main() -> int:
 
         results["P01"] = {
             "status": "PASS",
-            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; entity={el.strip()}; model={ml.strip()}; boss={boss_line.strip()}; diag+catalog OK",
+            "detail": f"Boot in {time.monotonic()-t0:.1f}s; build={b1}; entity={el.strip()}; model={ml.strip()}; audit={audit_line.strip()}; studio={studio_line.strip()}; boss={boss_line.strip()}; diag+catalog OK",
         }
         print("[E2E] P01 PASS:", results["P01"]["detail"])
 
@@ -434,8 +442,9 @@ def main() -> int:
         expected_api = ".".join(plugin_ver.split(".")[:2])
         if (not addon_enable or "models=1" not in addon_enable or "entities=" not in addon_enable
                 or "standaloneEngine=true" not in addon_enable or f"apiVersion={expected_api}" not in addon_enable
-                or "capStandalone=true" not in addon_enable):
-            raise AssertionError(f"SampleAddon snapshot missing expected fields (expected apiVersion={expected_api}): {addon_enable}")
+                or "capStandalone=true" not in addon_enable
+                or "lang=" not in addon_enable or "caps=" not in addon_enable):
+            raise AssertionError(f"SampleAddon snapshot missing expected fields (expected apiVersion={expected_api}, lang=, caps=): {addon_enable}")
         m = p4.mark()
         p4.send("ma reload")
         p4.wait_for(r"Registry reloaded:", timeout=30, start_idx=m)

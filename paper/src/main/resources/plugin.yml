@@ -18,7 +18,7 @@ softdepend:
 commands:
   ma:
     description: MythicAssets administration and player asset command
-    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|editor|emoji|hud|effect|boss|emote|wardrobe|pet|mount|model|entity|stats|author|perf|diag|catalog|playsound|repair|status|import|migrate>
+    usage: /ma <validate|conflicts|build|diff|apply|rollback|reload|list|give|inspect|rename|item|furniture|gui|editor|studio|emoji|hud|effect|boss|emote|wardrobe|pet|mount|model|entity|stats|author|perf|diag|catalog|playsound|repair|status|import|migrate>
     aliases:
       - mythicassets
     permission: mythicassets.use
