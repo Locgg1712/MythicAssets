@@ -128,7 +128,7 @@ public final class StandaloneModelEngine implements Listener {
                 String json = Files.readString(bbPath, StandardCharsets.UTF_8);
                 BbModelParser.ParseResult parsed = BbModelParser.parse(json, packDir, def.sourcePath());
                 if (parsed.isOk()) {
-                    BbModelCompiler.CompileOutput compiled = BbModelCompiler.compile(def.id(), parsed.document(), def.scale());
+                    BbModelCompiler.CompileOutput compiled = BbModelCompiler.compile(def.id(), parsed.document());
                     registerCompiledModel(def, parsed.document(), compiled);
                 }
             } catch (IOException ex) {
@@ -475,22 +475,8 @@ public final class StandaloneModelEngine implements Listener {
                 if (!display.isValid() || hostLocation.getWorld() == null) {
                     return;
                 }
-                double[] tr = pose.translationBlocks();
-                double[] rot = pose.rotationDegrees();
-                double[] sc = pose.visible() ? pose.scale() : new double[] {0.0, 0.0, 0.0};
-
                 display.teleport(hostLocation);
-                Quaternionf leftRot = new Quaternionf().rotateYXZ(
-                    (float) Math.toRadians(-hostLocation.getYaw() + rot[1]),
-                    (float) Math.toRadians(rot[0]),
-                    (float) Math.toRadians(rot[2])
-                );
-                Transformation tx = new Transformation(
-                    new Vector3f((float) (tr[0] * s), (float) (tr[1] * s), (float) (tr[2] * s)),
-                    leftRot,
-                    new Vector3f((float) (sc[0] * s), (float) (sc[1] * s), (float) (sc[2] * s)),
-                    new Quaternionf()
-                );
+                Transformation tx = computeDisplayTransformation(hostLocation, pose, s);
                 display.setTransformation(tx);
                 display.setBrightness(pose.emissive() ? new Display.Brightness(15, 15) : null);
             }
@@ -502,6 +488,27 @@ public final class StandaloneModelEngine implements Listener {
                 }
             }
         };
+    }
+
+    public static Transformation computeDisplayTransformation(
+        Location hostLocation,
+        BbAnimationEvaluator.BonePose pose,
+        double scale
+    ) {
+        double[] tr = pose.translationBlocks();
+        double[] rot = pose.rotationDegrees();
+        double[] sc = pose.visible() ? pose.scale() : new double[] {0.0, 0.0, 0.0};
+        Quaternionf leftRot = new Quaternionf().rotateYXZ(
+            (float) Math.toRadians(-hostLocation.getYaw() + rot[1]),
+            (float) Math.toRadians(rot[0]),
+            (float) Math.toRadians(rot[2])
+        );
+        return new Transformation(
+            new Vector3f((float) (tr[0] * scale), (float) (tr[1] * scale), (float) (tr[2] * scale)),
+            leftRot,
+            new Vector3f((float) (sc[0] * scale), (float) (sc[1] * scale), (float) (sc[2] * scale)),
+            new Quaternionf()
+        );
     }
 
     private static Map<String, Path> indexPackDirsByNamespace(Path packsDir) {

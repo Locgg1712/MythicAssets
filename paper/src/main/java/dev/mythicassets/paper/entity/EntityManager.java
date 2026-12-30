@@ -62,6 +62,16 @@ public final class EntityManager implements Listener {
         Optional<Entity> spawn(Location location, EntityDefinition def);
     }
 
+    @FunctionalInterface
+    public interface TaskHandle {
+        void cancel();
+    }
+
+    @FunctionalInterface
+    public interface TaskScheduler {
+        TaskHandle scheduleRepeating(Runnable task, long delayTicks, long periodTicks);
+    }
+
     private static final class SpawnedEntity {
         final EntityDefinition definition;
         final Entity entity;
@@ -83,9 +93,12 @@ public final class EntityManager implements Listener {
     private final Supplier<AssetRegistrySnapshot> snapshotSupplier;
     private final EntitySpawner spawner;
     private final LongSupplier clockMs;
+    private final TaskScheduler taskScheduler;
 
     private final Map<UUID, SpawnedEntity> spawned = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveDisguise> disguises = new ConcurrentHashMap<>();
+    private volatile TaskHandle propTickTask;
+    private final java.util.concurrent.atomic.AtomicLong propTickCount = new java.util.concurrent.atomic.AtomicLong();
 
     public EntityManager(
         Plugin plugin,
@@ -93,7 +106,8 @@ public final class EntityManager implements Listener {
         BetterModelHook betterModelHook,
         Supplier<AssetRegistrySnapshot> snapshotSupplier
     ) {
-        this(plugin, itemFactory, betterModelHook, snapshotSupplier, EntityManager::defaultSpawn, System::currentTimeMillis);
+        this(plugin, itemFactory, betterModelHook, snapshotSupplier,
+            EntityManager::defaultSpawn, System::currentTimeMillis, defaultScheduler(plugin));
     }
 
     public EntityManager(
@@ -104,12 +118,33 @@ public final class EntityManager implements Listener {
         EntitySpawner spawner,
         LongSupplier clockMs
     ) {
+        this(plugin, itemFactory, betterModelHook, snapshotSupplier, spawner, clockMs, defaultScheduler(plugin));
+    }
+
+    public EntityManager(
+        Plugin plugin,
+        PaperItemFactory itemFactory,
+        BetterModelHook betterModelHook,
+        Supplier<AssetRegistrySnapshot> snapshotSupplier,
+        EntitySpawner spawner,
+        LongSupplier clockMs,
+        TaskScheduler taskScheduler
+    ) {
         this.plugin = plugin;
         this.itemFactory = itemFactory;
         this.betterModelHook = betterModelHook;
         this.snapshotSupplier = snapshotSupplier;
         this.spawner = spawner != null ? spawner : EntityManager::defaultSpawn;
         this.clockMs = clockMs != null ? clockMs : System::currentTimeMillis;
+        this.taskScheduler = taskScheduler;
+    }
+
+    public boolean isPropTickTaskRunning() {
+        return propTickTask != null;
+    }
+
+    public long propTickCount() {
+        return propTickCount.get();
     }
 
     public int spawnedCount() {
@@ -154,6 +189,7 @@ public final class EntityManager implements Listener {
             ? PropStateMachine.defaultGate()
             : null;
         spawned.put(entity.getUniqueId(), new SpawnedEntity(def, entity, psm));
+        updatePropTickScheduling();
         return new ActionResult(true, "Đã triệu hồi " + def.displayName() + " (" + def.role() + ").", entity);
     }
 
@@ -169,6 +205,7 @@ public final class EntityManager implements Listener {
             betterModelHook.detachModel(se.entity);
         }
         se.entity.remove();
+        updatePropTickScheduling();
         return true;
     }
 
@@ -187,6 +224,7 @@ public final class EntityManager implements Listener {
             if (betterModelHook != null && anim != null) {
                 betterModelHook.playEntityAnimation(target, anim);
             }
+            updatePropTickScheduling();
             return new ActionResult(true, def.displayName() + " -> " + next + " (" + anim + ").", target);
         }
         if (def.role() == EntityDefinition.EntityRole.NPC) {
@@ -212,6 +250,8 @@ public final class EntityManager implements Listener {
 
     public void tickProps() {
         long now = clockMs.getAsLong();
+        propTickCount.incrementAndGet();
+        boolean anyNeedsTick = false;
         for (SpawnedEntity se : spawned.values()) {
             if (se.propState == null) {
                 continue;
@@ -221,7 +261,52 @@ public final class EntityManager implements Listener {
             if (before != after && betterModelHook != null) {
                 betterModelHook.playEntityAnimation(se.entity, se.propState.currentAnimation());
             }
+            if (se.propState.needsTick()) {
+                anyNeedsTick = true;
+            }
         }
+        if (!anyNeedsTick) {
+            stopPropTickTask();
+        }
+    }
+
+    private synchronized void updatePropTickScheduling() {
+        boolean anyNeedsTick = false;
+        for (SpawnedEntity se : spawned.values()) {
+            if (se.propState != null && se.propState.needsTick()) {
+                anyNeedsTick = true;
+                break;
+            }
+        }
+        if (anyNeedsTick && propTickTask == null && taskScheduler != null) {
+            propTickTask = taskScheduler.scheduleRepeating(this::tickProps, 2L, 2L);
+        } else if (!anyNeedsTick && propTickTask != null) {
+            stopPropTickTask();
+        }
+    }
+
+    private synchronized void stopPropTickTask() {
+        if (propTickTask != null) {
+            propTickTask.cancel();
+            propTickTask = null;
+        }
+    }
+
+    private static TaskScheduler defaultScheduler(Plugin plugin) {
+        if (plugin == null) {
+            return null;
+        }
+        return (task, delay, period) -> {
+            try {
+                if (Bukkit.getServer() == null) {
+                    return null;
+                }
+                var bukkitTask = Bukkit.getScheduler().runTaskTimer(plugin, task, delay, period);
+                return bukkitTask::cancel;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        };
     }
 
     public ActionResult applyDisguise(Player player, AssetId entityId) {
@@ -365,7 +450,24 @@ public final class EntityManager implements Listener {
         removeDisguise(event.getPlayer(), null);
     }
 
+    @EventHandler
+    public void onChunkUnload(org.bukkit.event.world.ChunkUnloadEvent event) {
+        if (event == null || event.getChunk() == null) {
+            return;
+        }
+        org.bukkit.entity.Entity[] entities = event.getChunk().getEntities();
+        if (entities == null) {
+            return;
+        }
+        for (Entity entity : entities) {
+            if (entity != null && entity.getUniqueId() != null && spawned.containsKey(entity.getUniqueId())) {
+                removeEntity(entity.getUniqueId());
+            }
+        }
+    }
+
     public void shutdown() {
+        stopPropTickTask();
         for (UUID id : new ArrayList<>(spawned.keySet())) {
             removeEntity(id);
         }

@@ -37,6 +37,10 @@ public final class BbModelCompiler {
     private BbModelCompiler() {
     }
 
+    public static CompileOutput compile(AssetId modelId, BbModelDocument doc) {
+        return compile(modelId, doc, 1.0);
+    }
+
     public static CompileOutput compile(AssetId modelId, BbModelDocument doc, double scale) {
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(doc, "doc");

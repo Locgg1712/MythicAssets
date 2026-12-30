@@ -448,13 +448,12 @@ class ItemsAdderImporterTest {
         Files.writeString(disNsDir.resolve("configs/blocks.yml"), itemYaml.replace("name: Ruby Block", "name: Ruby Block\n    enabled: false"));
         Path disOut = disRoot.resolve("packs");
         ItemsAdderImporter.ImportReport disApply = ItemsAdderImporter.apply(disIa, disOut);
-        assertTrue(disApply.applied());
+        assertFalse(disApply.applied());
+        assertEquals(java.util.List.of(ns), disApply.skippedEmptyNamespaces());
         assertEquals(java.util.List.of(ns + ":ruby_block"), disApply.disabledItems());
         assertTrue(disApply.warnings().stream().anyMatch(w -> w.contains("enabled: false")));
         assertTrue(disApply.formatSummary().contains("Disabled items (1)"));
-        var disBuild = builder.build(disOut, disRoot.resolve("imports"), "b-dis");
-        assertTrue(disBuild.success(), () -> disBuild.validation().formatReport());
-        assertEquals(0, disBuild.snapshot().items().size());
+        assertFalse(Files.exists(disOut.resolve(ns)));
     }
 
     @Test

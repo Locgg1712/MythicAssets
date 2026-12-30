@@ -859,6 +859,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return packsDir;
     }
 
+    public Path getDraftsDir() {
+        return getDataFolder().toPath().resolve("drafts");
+    }
+
+    public Path getBackupsDir() {
+        return getDataFolder().toPath().resolve("backups");
+    }
+
     public Path getImportsDir() {
         return importsDir;
     }

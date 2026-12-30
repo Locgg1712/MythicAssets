@@ -180,6 +180,11 @@ class EffectsV2PartnerEmoteAndChestLootPaperTest {
         assertTrue(mgr.getActiveEmote(aliceId).isEmpty());
         assertTrue(mgr.getActiveEmote(bobId).isEmpty());
 
+        // Cooldown enforced on BOTH players (MA-04): blocked at +999ms, allowed at +1000ms
+        clock.addAndGet(999L);
+        assertFalse(mgr.invitePartnerEmote(alice, bob, duoId).ok());
+        clock.addAndGet(1L);
+
         // Quit cancels partner and clears invites
         assertTrue(mgr.invitePartnerEmote(alice, bob, duoId).ok());
         assertTrue(mgr.acceptPartnerEmote(bob, alice).ok());

@@ -368,7 +368,7 @@ public final class DeterministicPackBuilder {
                         continue;
                     }
                     dev.mythicassets.core.bbmodel.BbModelCompiler.CompileOutput compiled =
-                        dev.mythicassets.core.bbmodel.BbModelCompiler.compile(model.id(), parsed.document(), model.scale());
+                        dev.mythicassets.core.bbmodel.BbModelCompiler.compile(model.id(), parsed.document());
                     for (Map.Entry<String, byte[]> ce : compiled.files().entrySet()) {
                         putEntry(files, fileSources, lowerCasePaths, ce.getKey(), ce.getValue(),
                             packLabel + ":" + model.sourcePath(), issues);

@@ -70,6 +70,11 @@ public final class ThemePaletteSwapper {
         }
     }
 
+    @FunctionalInterface
+    interface DirectoryMover {
+        void move(Path src, Path dest) throws IOException;
+    }
+
     public record RecolorResult(
         boolean success,
         Path outputDir,
@@ -78,6 +83,8 @@ public final class ThemePaletteSwapper {
         String message
     ) {
     }
+
+    private static final Pattern VALID_NAMESPACE = Pattern.compile("[a-z0-9_.-]+");
 
     private ThemePaletteSwapper() {
     }
@@ -114,6 +121,27 @@ public final class ThemePaletteSwapper {
         Map<String, String> colorMap,
         boolean overwrite
     ) {
+        return recolorPack(sourcePackDir, targetPackDir, colorMap, overwrite, null, ThemePaletteSwapper::defaultMove);
+    }
+
+    public static RecolorResult recolorPack(
+        Path sourcePackDir,
+        Path targetPackDir,
+        Map<String, String> colorMap,
+        boolean overwrite,
+        String targetNamespace
+    ) {
+        return recolorPack(sourcePackDir, targetPackDir, colorMap, overwrite, targetNamespace, ThemePaletteSwapper::defaultMove);
+    }
+
+    static RecolorResult recolorPack(
+        Path sourcePackDir,
+        Path targetPackDir,
+        Map<String, String> colorMap,
+        boolean overwrite,
+        String targetNamespace,
+        DirectoryMover mover
+    ) {
         if (sourcePackDir == null || targetPackDir == null) {
             return new RecolorResult(false, targetPackDir, 0, 0, "Thiếu đường dẫn pack nguồn hoặc đích.");
         }
@@ -122,6 +150,15 @@ public final class ThemePaletteSwapper {
         }
         if (colorMap == null || colorMap.isEmpty()) {
             return new RecolorResult(false, targetPackDir, 0, 0, "Bảng màu thay thế rỗng hoặc không hợp lệ.");
+        }
+
+        String normTargetNs = null;
+        if (targetNamespace != null && !targetNamespace.isBlank()) {
+            normTargetNs = targetNamespace.trim().toLowerCase(Locale.ROOT);
+            if (!VALID_NAMESPACE.matcher(normTargetNs).matches()) {
+                return new RecolorResult(false, targetPackDir, 0, 0,
+                    "Namespace đích không hợp lệ (chỉ dùng [a-z0-9_.-]+): " + targetNamespace);
+            }
         }
 
         Map<String, String> normalizedMap = new LinkedHashMap<>();
@@ -137,9 +174,20 @@ public final class ThemePaletteSwapper {
 
         Path normSrc = sourcePackDir.toAbsolutePath().normalize();
         Path normDst = targetPackDir.toAbsolutePath().normalize();
-        if (normDst.equals(normSrc) || normDst.startsWith(normSrc)) {
+        if (normDst.equals(normSrc) || normDst.startsWith(normSrc) || normSrc.startsWith(normDst)) {
             return new RecolorResult(false, normDst, 0, 0,
-                "Thư mục đích không được trùng hoặc nằm bên trong thư mục nguồn.");
+                "Thư mục đích không được trùng, nằm bên trong hoặc chứa thư mục nguồn.");
+        }
+        if (Files.exists(normDst) && Files.isRegularFile(normDst)) {
+            return new RecolorResult(false, normDst, 0, 0,
+                "Đường dẫn đích đang là tệp tin, không thể ghi pack.");
+        }
+        Path srcParent = normSrc.getParent();
+        Path dstParent = normDst.getParent();
+        if (normTargetNs == null && srcParent != null && srcParent.equals(dstParent)) {
+            return new RecolorResult(false, normDst, 0, 0,
+                "Không thể xuất biến thể giữ nguyên namespace cạnh pack nguồn (tránh lỗi E_ID_DUPLICATE). "
+                    + "Hãy xuất vào thư mục nháp khác hoặc truyền --namespace <tenMoi>.");
         }
         if (Files.exists(normDst) && !overwrite) {
             return new RecolorResult(false, normDst, 0, 0,
@@ -148,26 +196,43 @@ public final class ThemePaletteSwapper {
 
         int filesCopied = 0;
         int replacements = 0;
+        Path stageDir = null;
+        Path backupDir = null;
+        DirectoryMover activeMover = mover != null ? mover : ThemePaletteSwapper::defaultMove;
         try {
-            if (Files.exists(normDst)) {
-                deleteRecursively(normDst);
+            Path parent = normDst.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
             }
-            Files.createDirectories(normDst);
+            stageDir = (parent != null ? parent : normDst).resolve(".recolor-staging-" + System.nanoTime());
+            Files.createDirectories(stageDir);
+
+            String origContent = Files.readString(normSrc.resolve("pack.yml"), StandardCharsets.UTF_8);
+            String oldNs = extractNamespace(origContent);
+            if (normTargetNs != null && oldNs != null && oldNs.equalsIgnoreCase(normTargetNs)
+                && srcParent != null && srcParent.equals(dstParent)) {
+                return new RecolorResult(false, normDst, 0, 0,
+                    "Namespace đích trùng pack nguồn '" + oldNs + "' trong cùng thư mục packs (tránh E_ID_DUPLICATE).");
+            }
+
             try (Stream<Path> walk = Files.walk(normSrc)) {
                 for (Path p : walk.toList()) {
                     Path rel = normSrc.relativize(p);
-                    Path dst = normDst.resolve(rel);
+                    Path dst = stageDir.resolve(rel);
                     if (Files.isDirectory(p)) {
                         Files.createDirectories(dst);
                     } else if (Files.isRegularFile(p)) {
-                        Path parent = dst.getParent();
-                        if (parent != null) {
-                            Files.createDirectories(parent);
+                        Path dstFileParent = dst.getParent();
+                        if (dstFileParent != null) {
+                            Files.createDirectories(dstFileParent);
                         }
                         if (rel.toString().equals("pack.yml")) {
-                            String original = Files.readString(p, StandardCharsets.UTF_8);
-                            ReplaceOutcome outcome = replaceColors(original, normalizedMap);
-                            Files.writeString(dst, outcome.text(), StandardCharsets.UTF_8);
+                            ReplaceOutcome outcome = replaceColors(origContent, normalizedMap);
+                            String outText = outcome.text();
+                            if (normTargetNs != null && oldNs != null && !oldNs.equalsIgnoreCase(normTargetNs)) {
+                                outText = rewriteNamespace(outText, oldNs, normTargetNs);
+                            }
+                            Files.writeString(dst, outText, StandardCharsets.UTF_8);
                             replacements = outcome.count();
                         } else {
                             Files.copy(p, dst);
@@ -176,11 +241,151 @@ public final class ThemePaletteSwapper {
                     }
                 }
             }
+
+            if (Files.exists(normDst)) {
+                backupDir = (parent != null ? parent : normDst).resolve(".recolor-backup-" + System.nanoTime());
+                activeMover.move(normDst, backupDir);
+            }
+            activeMover.move(stageDir, normDst);
+            stageDir = null;
+            if (backupDir != null) {
+                deleteQuietly(backupDir);
+                backupDir = null;
+            }
+            String nsNote = normTargetNs != null ? " (namespace=" + normTargetNs + ")" : "";
             return new RecolorResult(true, normDst, filesCopied, replacements,
-                "Đã đổi bảng màu " + filesCopied + " tệp (" + replacements + " màu thay thế) tại " + normDst.getFileName() + ".");
-        } catch (IOException ex) {
+                "Đã đổi bảng màu " + filesCopied + " tệp (" + replacements + " màu thay thế)" + nsNote + " tại " + normDst.getFileName() + ".");
+        } catch (IOException | RuntimeException ex) {
+            if (backupDir != null && Files.exists(backupDir) && !Files.exists(normDst)) {
+                try {
+                    defaultMove(backupDir, normDst);
+                } catch (IOException ignored) {
+                }
+            }
             return new RecolorResult(false, normDst, filesCopied, replacements,
-                "Lỗi khi sao chép/đổi màu pack: " + ex.getMessage());
+                "Lỗi khi sao chép/đổi màu pack (đã giữ nguyên bản gốc): " + ex.getMessage());
+        } finally {
+            deleteQuietly(stageDir);
+            deleteQuietly(backupDir);
+        }
+    }
+
+    public static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot) {
+        return activateDraft(draftDir, activePackDir, backupRoot, ThemePaletteSwapper::defaultMove);
+    }
+
+    static RecolorResult activateDraft(Path draftDir, Path activePackDir, Path backupRoot, DirectoryMover mover) {
+        if (draftDir == null || activePackDir == null || backupRoot == null) {
+            return new RecolorResult(false, activePackDir, 0, 0, "Thiếu đường dẫn draft, pack đích hoặc backup.");
+        }
+        Path normDraft = draftDir.toAbsolutePath().normalize();
+        Path normActive = activePackDir.toAbsolutePath().normalize();
+        Path normBackupRoot = backupRoot.toAbsolutePath().normalize();
+        if (!Files.isDirectory(normDraft) || !Files.isRegularFile(normDraft.resolve("pack.yml"))) {
+            return new RecolorResult(false, normActive, 0, 0, "Bản nháp không hợp lệ (thiếu pack.yml): " + draftDir);
+        }
+        if (normDraft.equals(normActive) || normDraft.startsWith(normActive) || normActive.startsWith(normDraft)) {
+            return new RecolorResult(false, normActive, 0, 0, "Đường dẫn nháp và pack đang dùng không được chồng lấn.");
+        }
+        Path stageParent = normActive.getParent();
+        Path stageCopy = null;
+        Path backupPath = null;
+        DirectoryMover activeMover = mover != null ? mover : ThemePaletteSwapper::defaultMove;
+        try {
+            if (stageParent != null) {
+                Files.createDirectories(stageParent);
+            }
+            stageCopy = (stageParent != null ? stageParent : normActive).resolve(".activate-staging-" + System.nanoTime());
+            copyDirectory(normDraft, stageCopy);
+
+            // Validate staged draft in isolation before replacing active pack
+            Path validationRoot = (stageParent != null ? stageParent : normActive).resolve(".activate-validate-" + System.nanoTime());
+            try {
+                Files.createDirectories(validationRoot);
+                Path valTarget = validationRoot.resolve(normActive.getFileName());
+                copyDirectory(stageCopy, valTarget);
+                var outcome = new dev.mythicassets.core.loader.PackLoader(name -> name != null && !name.isBlank()).loadAll(validationRoot);
+                var errs = outcome.issues().stream()
+                    .filter(i -> i.severity() == dev.mythicassets.core.model.ValidationIssue.Severity.ERROR)
+                    .toList();
+                if (!errs.isEmpty()) {
+                    return new RecolorResult(false, normActive, 0, 0,
+                        "Bản nháp có " + errs.size() + " lỗi xác thực (ví dụ: " + errs.getFirst().code() + " — " + errs.getFirst().message() + "). Pack đang dùng được giữ nguyên.");
+                }
+            } finally {
+                deleteQuietly(validationRoot);
+            }
+
+            if (Files.exists(normActive)) {
+                Files.createDirectories(normBackupRoot);
+                String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
+                    .withZone(java.time.ZoneOffset.UTC)
+                    .format(java.time.Instant.now());
+                backupPath = normBackupRoot.resolve("recolor-" + normActive.getFileName() + "-" + stamp);
+                int idx = 1;
+                while (Files.exists(backupPath)) {
+                    backupPath = normBackupRoot.resolve("recolor-" + normActive.getFileName() + "-" + stamp + "-" + idx++);
+                }
+                activeMover.move(normActive, backupPath);
+            }
+            activeMover.move(stageCopy, normActive);
+            stageCopy = null;
+            String bkMsg = backupPath != null ? " (backup: " + backupPath.getFileName() + ")" : "";
+            return new RecolorResult(true, normActive, 0, 0,
+                "Đã kích hoạt bản nháp " + normDraft.getFileName() + " vào " + normActive.getFileName() + bkMsg + ".");
+        } catch (IOException | RuntimeException ex) {
+            if (backupPath != null && Files.exists(backupPath) && !Files.exists(normActive)) {
+                try {
+                    defaultMove(backupPath, normActive);
+                } catch (IOException ignored) {
+                }
+            }
+            return new RecolorResult(false, normActive, 0, 0,
+                "Kích hoạt thất bại (đã giữ nguyên/khôi phục pack gốc): " + ex.getMessage());
+        } finally {
+            deleteQuietly(stageCopy);
+        }
+    }
+
+    public static RecolorResult restoreBackup(Path backupDir, Path activePackDir) {
+        if (backupDir == null || activePackDir == null || !Files.isDirectory(backupDir) || !Files.isRegularFile(backupDir.resolve("pack.yml"))) {
+            return new RecolorResult(false, activePackDir, 0, 0, "Thư mục backup không hợp lệ (thiếu pack.yml).");
+        }
+        Path normBackup = backupDir.toAbsolutePath().normalize();
+        Path normActive = activePackDir.toAbsolutePath().normalize();
+        if (normBackup.equals(normActive) || normBackup.startsWith(normActive) || normActive.startsWith(normBackup)) {
+            return new RecolorResult(false, normActive, 0, 0, "Đường dẫn backup và pack đích không được chồng lấn.");
+        }
+        Path parent = normActive.getParent();
+        Path stageCopy = null;
+        Path oldSwap = null;
+        try {
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            stageCopy = (parent != null ? parent : normActive).resolve(".restore-staging-" + System.nanoTime());
+            copyDirectory(normBackup, stageCopy);
+            if (Files.exists(normActive)) {
+                oldSwap = (parent != null ? parent : normActive).resolve(".restore-prev-" + System.nanoTime());
+                defaultMove(normActive, oldSwap);
+            }
+            defaultMove(stageCopy, normActive);
+            stageCopy = null;
+            deleteQuietly(oldSwap);
+            oldSwap = null;
+            return new RecolorResult(true, normActive, 0, 0,
+                "Đã khôi phục pack " + normActive.getFileName() + " từ backup " + normBackup.getFileName() + ".");
+        } catch (IOException | RuntimeException ex) {
+            if (oldSwap != null && Files.exists(oldSwap) && !Files.exists(normActive)) {
+                try {
+                    defaultMove(oldSwap, normActive);
+                } catch (IOException ignored) {
+                }
+            }
+            return new RecolorResult(false, normActive, 0, 0, "Khôi phục thất bại: " + ex.getMessage());
+        } finally {
+            deleteQuietly(stageCopy);
+            deleteQuietly(oldSwap);
         }
     }
 
@@ -205,6 +410,21 @@ public final class ThemePaletteSwapper {
         return new ReplaceOutcome(sb.toString(), count);
     }
 
+    private static String extractNamespace(String yamlContent) {
+        Matcher m = Pattern.compile("(?m)^namespace:\\s*['\"]?([a-zA-Z0-9_.-]+)['\"]?\\s*$").matcher(yamlContent);
+        return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static String rewriteNamespace(String yamlContent, String oldNs, String newNs) {
+        String updated = yamlContent.replaceFirst(
+            "(?m)^namespace:\\s*['\"]?" + Pattern.quote(oldNs) + "['\"]?\\s*$",
+            Matcher.quoteReplacement("namespace: " + newNs)
+        );
+        // Rewrite internal namespaced ID references (e.g. oldns:item_id) without touching URLs
+        return updated.replaceAll("(?<![a-zA-Z0-9_.-])" + Pattern.quote(oldNs) + ":(?=[a-zA-Z0-9_./-]+)",
+            Matcher.quoteReplacement(newNs + ":"));
+    }
+
     private static String normalizeHex(String value) {
         if (value == null) {
             return null;
@@ -213,12 +433,43 @@ public final class ThemePaletteSwapper {
         return HEX_COLOR.matcher(trimmed).matches() ? trimmed : null;
     }
 
-    private static void deleteRecursively(Path dir) throws IOException {
+    private static void defaultMove(Path src, Path dest) throws IOException {
+        try {
+            Files.move(src, dest, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+            Files.move(src, dest);
+        }
+    }
+
+    private static void copyDirectory(Path src, Path dst) throws IOException {
+        Files.createDirectories(dst);
+        try (Stream<Path> walk = Files.walk(src)) {
+            for (Path p : walk.toList()) {
+                Path rel = src.relativize(p);
+                Path target = dst.resolve(rel);
+                if (Files.isDirectory(p)) {
+                    Files.createDirectories(target);
+                } else if (Files.isRegularFile(p)) {
+                    Path parent = target.getParent();
+                    if (parent != null) {
+                        Files.createDirectories(parent);
+                    }
+                    Files.copy(p, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static void deleteQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
         try (Stream<Path> walk = Files.walk(dir)) {
             var paths = walk.sorted((a, b) -> b.compareTo(a)).toList();
             for (Path p : paths) {
                 Files.deleteIfExists(p);
             }
+        } catch (IOException ignored) {
         }
     }
 

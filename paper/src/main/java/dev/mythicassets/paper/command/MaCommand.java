@@ -1067,7 +1067,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if ("recolor".equals(action)) {
             if (args.length < 5) {
-                sender.sendMessage("Cú pháp: /ma author recolor <sourcePack> <targetPack> <ice|solar|emerald|#from=#to> [--overwrite]");
+                sender.sendMessage("Cú pháp: /ma author recolor <sourcePack> <targetDraft> <ice|solar|emerald|#from=#to> [--overwrite] [--namespace <newNs>]");
                 return true;
             }
             var colorMap = dev.mythicassets.core.author.ThemePaletteSwapper.parseMappingSpec(args[4]);
@@ -1075,15 +1075,52 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("[MythicAssets] Bảng màu không hợp lệ. Dùng ice, solar, emerald, hoặc #RRGGBB=#RRGGBB.");
                 return true;
             }
-            boolean overwrite = args.length >= 6 && "--overwrite".equalsIgnoreCase(args[5]);
-            Path packsRoot = plugin.getPacksDir();
+            boolean overwrite = false;
+            String targetNs = null;
+            for (int i = 5; i < args.length; i++) {
+                if ("--overwrite".equalsIgnoreCase(args[i])) {
+                    overwrite = true;
+                } else if ("--namespace".equalsIgnoreCase(args[i]) && i + 1 < args.length) {
+                    targetNs = args[++i];
+                }
+            }
+            Path srcDir = plugin.getPacksDir().resolve(args[2]);
+            Path dstRoot = (targetNs != null && !targetNs.isBlank()) ? plugin.getPacksDir() : plugin.getDraftsDir();
             var res = dev.mythicassets.core.author.ThemePaletteSwapper.recolorPack(
-                packsRoot.resolve(args[2]), packsRoot.resolve(args[3]), colorMap, overwrite
+                srcDir, dstRoot.resolve(args[3]), colorMap, overwrite, targetNs
+            );
+            String hint = res.success() && targetNs == null
+                ? " Dùng /ma author activate " + args[3] + " " + args[2] + " để kích hoạt."
+                : "";
+            sender.sendMessage("[MythicAssets] " + res.message() + hint);
+            return true;
+        }
+        if ("activate".equals(action)) {
+            if (args.length < 4) {
+                sender.sendMessage("Cú pháp: /ma author activate <draftName> <targetPack>");
+                return true;
+            }
+            var res = dev.mythicassets.core.author.ThemePaletteSwapper.activateDraft(
+                plugin.getDraftsDir().resolve(args[2]),
+                plugin.getPacksDir().resolve(args[3]),
+                plugin.getBackupsDir()
             );
             sender.sendMessage("[MythicAssets] " + res.message());
             return true;
         }
-        sender.sendMessage("Cú pháp: /ma author <scaffold|review|recolor>");
+        if ("restore".equals(action)) {
+            if (args.length < 4) {
+                sender.sendMessage("Cú pháp: /ma author restore <backupName> <targetPack>");
+                return true;
+            }
+            var res = dev.mythicassets.core.author.ThemePaletteSwapper.restoreBackup(
+                plugin.getBackupsDir().resolve(args[2]),
+                plugin.getPacksDir().resolve(args[3])
+            );
+            sender.sendMessage("[MythicAssets] " + res.message());
+            return true;
+        }
+        sender.sendMessage("Cú pháp: /ma author <scaffold|review|recolor|activate|restore>");
         return true;
     }
 
@@ -1457,13 +1494,14 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length < 2 || !"itemsadder".equalsIgnoreCase(args[1])) {
-            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite] [--strict]");
+            sender.sendMessage("Cú pháp: /ma import itemsadder [path] [--apply] [--overwrite] [--strict] [--force-partial]");
             return true;
         }
         Path iaRoot = plugin.getDataFolder().toPath().getParent().resolve("ItemsAdder");
         boolean apply = false;
         boolean overwrite = false;
         boolean strict = false;
+        boolean forcePartial = false;
         for (int i = 2; i < args.length; i++) {
             String token = args[i];
             if ("--apply".equalsIgnoreCase(token)) {
@@ -1472,6 +1510,8 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                 overwrite = true;
             } else if ("--strict".equalsIgnoreCase(token)) {
                 strict = true;
+            } else if ("--force-partial".equalsIgnoreCase(token)) {
+                forcePartial = true;
             } else {
                 iaRoot = Path.of(token);
             }
@@ -1479,7 +1519,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         Path resolvedIaRoot = iaRoot;
         boolean doApply = apply;
         ItemsAdderImporter.ImportOptions options = new ItemsAdderImporter.ImportOptions(
-            overwrite, strict, plugin.getMigrationAliases()
+            overwrite, strict, plugin.getMigrationAliases(), forcePartial
         );
         long gen = plugin.getLifecycleEpoch();
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -1789,7 +1829,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && "author".equals(sub)) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            return List.of("scaffold", "review", "recolor").stream().filter(s -> s.startsWith(prefix)).toList();
+            return List.of("scaffold", "review", "recolor", "activate", "restore").stream().filter(s -> s.startsWith(prefix)).toList();
         }
         if (args.length == 5 && "author".equals(sub) && "recolor".equalsIgnoreCase(args[1])) {
             String prefix = args[4].toLowerCase(Locale.ROOT);

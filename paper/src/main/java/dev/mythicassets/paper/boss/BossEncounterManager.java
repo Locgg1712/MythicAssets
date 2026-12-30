@@ -96,12 +96,25 @@ public final class BossEncounterManager implements Listener {
         Optional<Entity> spawnFallback(Location location, String fallbackMobType);
     }
 
+    @FunctionalInterface
+    public interface TaskHandle {
+        void cancel();
+    }
+
+    @FunctionalInterface
+    public interface AiTaskScheduler {
+        TaskHandle scheduleRepeating(Runnable task, long delayTicks, long periodTicks);
+    }
+
     private final class ActiveEncounter {
         final BossEncounterStateMachine sm;
         final Location altarLocation;
         Entity bossEntity;
         BossBar bossBar;
         BukkitTask pendingStrikeTask;
+        TaskHandle standaloneAiTask;
+        long nextStandaloneAiAttackAtMs;
+        int standaloneAttackCursor;
         boolean usingFallback;
 
         ActiveEncounter(BossEncounterStateMachine sm, Location altarLocation, boolean usingFallback) {
@@ -123,6 +136,7 @@ public final class BossEncounterManager implements Listener {
     private final Consumer<RewardGrant> unlockCallback;
     private final EntitySpawner fallbackSpawner;
     private final LongSupplier clockMs;
+    private final AiTaskScheduler aiTaskScheduler;
 
     private final Map<String, ActiveEncounter> activeByAltar = new ConcurrentHashMap<>();
     private final Map<UUID, String> altarByEntityId = new ConcurrentHashMap<>();
@@ -144,7 +158,7 @@ public final class BossEncounterManager implements Listener {
     ) {
         this(plugin, itemFactory, customBlockManager, effectManager, betterModelHook, mythicMobsHook,
             rewardLedger, snapshotSupplier, emojiSupplier, unlockCallback,
-            BossEncounterManager::defaultFallbackSpawn, System::currentTimeMillis);
+            BossEncounterManager::defaultFallbackSpawn, System::currentTimeMillis, defaultAiScheduler(plugin));
     }
 
     public BossEncounterManager(
@@ -161,6 +175,26 @@ public final class BossEncounterManager implements Listener {
         EntitySpawner fallbackSpawner,
         LongSupplier clockMs
     ) {
+        this(plugin, itemFactory, customBlockManager, effectManager, betterModelHook, mythicMobsHook,
+            rewardLedger, snapshotSupplier, emojiSupplier, unlockCallback,
+            fallbackSpawner, clockMs, defaultAiScheduler(plugin));
+    }
+
+    public BossEncounterManager(
+        Plugin plugin,
+        PaperItemFactory itemFactory,
+        CustomBlockManager customBlockManager,
+        EffectManager effectManager,
+        BetterModelHook betterModelHook,
+        MythicMobsHook mythicMobsHook,
+        RewardLedger rewardLedger,
+        Supplier<AssetRegistrySnapshot> snapshotSupplier,
+        Supplier<EmojiReplacer> emojiSupplier,
+        Consumer<RewardGrant> unlockCallback,
+        EntitySpawner fallbackSpawner,
+        LongSupplier clockMs,
+        AiTaskScheduler aiTaskScheduler
+    ) {
         this.plugin = plugin;
         this.itemFactory = itemFactory;
         this.customBlockManager = customBlockManager;
@@ -173,6 +207,17 @@ public final class BossEncounterManager implements Listener {
         this.unlockCallback = unlockCallback;
         this.fallbackSpawner = fallbackSpawner != null ? fallbackSpawner : BossEncounterManager::defaultFallbackSpawn;
         this.clockMs = clockMs != null ? clockMs : System::currentTimeMillis;
+        this.aiTaskScheduler = aiTaskScheduler;
+    }
+
+    public int activeStandaloneAiTaskCount() {
+        int count = 0;
+        for (ActiveEncounter ae : activeByAltar.values()) {
+            if (ae.standaloneAiTask != null) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public void setDefaultCooldownSeconds(long seconds) {
@@ -353,6 +398,15 @@ public final class BossEncounterManager implements Listener {
         }
 
         sm.activate();
+        if (ae.usingFallback && !boss.attacks().isEmpty() && aiTaskScheduler != null) {
+            String encKey = key;
+            ae.standaloneAiTask = aiTaskScheduler.scheduleRepeating(() -> {
+                Collection<? extends Player> players = (ae.bossEntity != null && ae.bossEntity.getWorld() != null)
+                    ? ae.bossEntity.getWorld().getPlayers()
+                    : (spawnLoc.getWorld() != null ? spawnLoc.getWorld().getPlayers() : List.of());
+                tickStandaloneBossAi(encKey, players, true);
+            }, 10L, 10L);
+        }
         String msg = ae.usingFallback
             ? "Đã triệu hồi " + boss.displayName() + " (chế độ thay thế: " + boss.fallbackMobType() + ")."
             : "Đã triệu hồi " + boss.displayName() + "!";
@@ -414,11 +468,19 @@ public final class BossEncounterManager implements Listener {
      * MythicMobs (§13 "Giới hạn cam kết"). Returns {@code true} if a telegraph attack was triggered.
      */
     public boolean tickStandaloneBossAi(String altarKey, Collection<? extends Player> players) {
+        return tickStandaloneBossAi(altarKey, players, false);
+    }
+
+    public boolean tickStandaloneBossAi(String altarKey, Collection<? extends Player> players, boolean scheduleStrike) {
         ActiveEncounter ae = activeByAltar.get(altarKey);
         if (ae == null || !ae.usingFallback || ae.bossEntity == null || ae.sm.boss().attacks().isEmpty()) {
             return false;
         }
         if (ae.sm.activeTelegraph().isPresent() || players == null || players.isEmpty()) {
+            return false;
+        }
+        long now = clockMs.getAsLong();
+        if (now < ae.nextStandaloneAiAttackAtMs) {
             return false;
         }
         Location bossLoc = ae.bossEntity.getLocation();
@@ -449,8 +511,14 @@ public final class BossEncounterManager implements Listener {
         double dx = tLoc.getX() - bossLoc.getX();
         double dz = tLoc.getZ() - bossLoc.getZ();
         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-        BossDefinition.TelegraphAttackSpec attack = ae.sm.boss().attacks().get(0);
-        return triggerTelegraph(altarKey, attack.id(), bossLoc, yaw, players, false);
+        List<BossDefinition.TelegraphAttackSpec> attacks = ae.sm.boss().attacks();
+        int idx = Math.floorMod(ae.standaloneAttackCursor++, attacks.size());
+        BossDefinition.TelegraphAttackSpec attack = attacks.get(idx);
+        boolean triggered = triggerTelegraph(altarKey, attack.id(), bossLoc, yaw, players, scheduleStrike);
+        if (triggered) {
+            ae.nextStandaloneAiAttackAtMs = now + Math.max(2000L, attack.telegraphTicks() * 50L + 1500L);
+        }
+        return triggered;
     }
 
     /**
@@ -715,6 +783,10 @@ public final class BossEncounterManager implements Listener {
     }
 
     private void cleanupEncounterVisuals(ActiveEncounter ae) {
+        if (ae.standaloneAiTask != null) {
+            ae.standaloneAiTask.cancel();
+            ae.standaloneAiTask = null;
+        }
         if (ae.pendingStrikeTask != null) {
             ae.pendingStrikeTask.cancel();
             ae.pendingStrikeTask = null;
@@ -728,6 +800,23 @@ public final class BossEncounterManager implements Listener {
         if (ae.bossBar != null) {
             ae.bossBar.removeAll();
         }
+    }
+
+    private static AiTaskScheduler defaultAiScheduler(Plugin plugin) {
+        if (plugin == null) {
+            return null;
+        }
+        return (task, delay, period) -> {
+            try {
+                if (Bukkit.getServer() == null) {
+                    return null;
+                }
+                BukkitTask bt = Bukkit.getScheduler().runTaskTimer(plugin, task, delay, period);
+                return bt::cancel;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        };
     }
 
     private int renderTelegraphPoints(

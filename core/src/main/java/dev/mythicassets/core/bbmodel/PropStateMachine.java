@@ -70,6 +70,12 @@ public final class PropStateMachine {
         return state;
     }
 
+    public boolean needsTick() {
+        return state == PropState.OPENING
+            || state == PropState.CLOSING
+            || (state == PropState.OPEN && autoCloseHoldMs > 0L);
+    }
+
     public PropState tick(long nowMs) {
         long elapsed = Math.max(0L, nowMs - stateEnteredAtMs);
         if (state == PropState.OPENING && elapsed >= openDurationMs) {
