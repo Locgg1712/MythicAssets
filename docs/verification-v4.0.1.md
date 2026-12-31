@@ -34,6 +34,10 @@ Số ca nhanh đã nằm trong tổng số ca đạt.
 
 PIT chỉ kiểm tra các lớp được chọn. Sau khi chạy Gradle, báo cáo HTML của bộ chính nằm ở `core/build/reports` và `paper/build/reports`. Bộ độc lập chạy riêng trong gói kiểm tra cục bộ.
 
+## Xác minh bản phát hành
+
+[CI](https://github.com/Locgg1712/MythicAssets/actions/runs/52910672185) đạt cả 5 cấu hình Paper API tại commit `e0f4095`. [Workflow Release](https://github.com/Locgg1712/MythicAssets/actions/runs/52911409385) đã tạo [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1). Sau khi tải lại, cả bốn JAR khớp với `SHA256SUMS.txt`. JAR plugin Paper 26.x dùng Java 25. Plugin Paper 1.21.4+, Core và API dùng Java 21.
+
 ## Giới hạn
 
-Chưa chạy trực tiếp máy chủ Paper P01–P09, client Minecraft, đồng thời nhiều plugin hoặc ma trận năm bản Paper trên mã v4.0.1. Các phép thử editor và model dùng người chơi, entity, display mô phỏng. Kiểm tra trên máy chủ thử nghiệm trước khi thay JAR đang chạy. Khi reload, animation của rig được gắn lại có thể phát lại từ đầu.
+Chưa chạy trực tiếp máy chủ Paper P01–P09, client Minecraft, hoặc đồng thời nhiều plugin trên mã v4.0.1. Các phép thử editor và model dùng người chơi, entity, display mô phỏng. Kiểm tra trên máy chủ thử nghiệm trước khi thay JAR đang chạy. Khi reload, animation của rig được gắn lại có thể phát lại từ đầu.

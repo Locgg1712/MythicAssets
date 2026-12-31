@@ -1,11 +1,17 @@
 # Roadmap
 
-## Bản vá hiện tại · [v4.0.1](KE-HOACH-CAI-TIEN-V4.0.1.md)
+## Kế hoạch tiếp theo · [v4.0.2](KE-HOACH-CAI-TIEN-V4.0.2.md)
+
+- [x] Thử đọc `info.dictionary-lang` trên [nhánh riêng](https://github.com/Locgg1712/MythicAssets/tree/fix/itemsadder-dictionary-lang) và đối chiếu 999 giá trị của 9 ngôn ngữ.
+- [ ] Kiểm tra tình huống đích thay đổi giữa preview và apply, cách phục hồi và báo cáo các mục bị bỏ qua.
+- [ ] Kiểm thử tích hợp và xem xét gộp bản vá. Phiên bản phát hành hiện tại vẫn là [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1).
+
+## [v4.0.1 đã phát hành](KE-HOACH-CAI-TIEN-V4.0.1.md)
 
 - [x] V4-01–03 · Bảo vệ bản nháp trước xung đột và lỗi ghi, mở lại đúng trạng thái.
 - [x] V4-04–05 · Chặn đóng gói sai và tạo đè lên bản nháp.
 - [x] V4-06–07 · Làm mới model và thống nhất quyết định gửi hạt.
-- [ ] Nghiệm thu trên Paper với hai tài khoản và client thật trước khi phát hành.
+- [ ] Nghiệm thu trên Paper với hai tài khoản và client thật trước khi triển khai rộng.
 
 Mỗi kế hoạch chỉ xét một phiên bản kế tiếp. Bản vá tăng một đơn vị ở số cuối. Bản bổ sung tính năng tăng một đơn vị ở số giữa rồi đặt số cuối về 0.
 

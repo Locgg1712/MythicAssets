@@ -1,6 +1,6 @@
 # MythicAssets v4.0.1 · Bản vá cho bảy lỗi của v4.0.0
 
-**Trạng thái** — Bản thử nghiệm cục bộ dựa trên [v4.0.0, commit 4bf1b72](https://github.com/Locgg1712/MythicAssets/tree/4bf1b72). Chưa phát hành. Mục tiêu là bảo vệ công việc của tác giả, loại bỏ pack không hợp lệ và hiển thị đúng nội dung sau khi thay build.
+**Trạng thái** — [Đã phát hành v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1) ngày 31/12/2026. Xem [kết quả kiểm thử](verification-v4.0.1.md). Mục tiêu là bảo vệ công việc của tác giả, loại bỏ pack không hợp lệ và hiển thị đúng nội dung sau khi thay build.
 
 | Phạm vi | Quyết định |
 |---|---|
@@ -105,6 +105,6 @@ python3 tools/refactor_guard.py report
 - [ ] Chạy lại P01–P09 trên Paper cho đúng JAR vừa build. Kết quả của v4.0.0 chỉ dùng làm mốc so sánh.
 - [ ] Hai tài khoản thử xung đột, lưu lại, khởi động lại, mở nháp cũ và kiểm tra màu bằng client thật.
 - [ ] Đổi model, reload, rollback và quan sát animation, display còn sót và cảnh báo của boss ở chế độ giảm hạt.
-- [ ] Chạy ma trận Paper của CI trước khi công bố hỗ trợ trên toàn bộ dải phiên bản.
+- [x] [CI đạt cả 5 cấu hình Paper](https://github.com/Locgg1712/MythicAssets/actions/runs/52910672185).
 
 Nếu có mất dữ liệu hoặc hiển thị cảnh báo chiến đấu sai, dừng máy chủ, giữ bản sao hiện trạng cùng log và phục hồi đồng bộ JAR với thư mục dữ liệu trước nâng cấp. Lệnh rollback resource pack không phục hồi bản nháp hay dữ liệu người chơi.

@@ -3,7 +3,7 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
-## Chưa phát hành · v4.0.1
+## 2026-12-31 — [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1)
 
 - [fix] Editor giữ revision lúc mở, báo xung đột, chỉ xác nhận sau khi ghi thành công và khôi phục sáu trường khi mở lại.
 - [fix] Studio từ chối đóng gói thư mục thiếu `pack.yml` hoặc không được loader nạp. Tạo nháp trùng tệp không làm mất nội dung.
