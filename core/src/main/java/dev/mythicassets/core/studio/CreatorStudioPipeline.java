@@ -20,6 +20,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -95,7 +96,7 @@ public final class CreatorStudioPipeline {
             + "  version: \"1.0.0\"\n"
             + "  uninstall_notes: \"Created by MythicAssets Creator Studio\"\n";
         Path out = packDir.resolve("pack.yml");
-        Files.writeString(out, packYml, StandardCharsets.UTF_8);
+        Files.writeString(out, packYml, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
         return packDir;
     }
 
@@ -110,6 +111,12 @@ public final class CreatorStudioPipeline {
             return new AuditReport(packId, false, 1, 0, List.of(err));
         }
 
+        if (!Files.isRegularFile(packDir.resolve("pack.yml"))) {
+            ValidationIssue err = ValidationIssue.error("STUDIO_MISSING_MANIFEST", packId, "pack.yml",
+                "Không tìm thấy pack.yml trong gói '" + packId + "'.");
+            return new AuditReport(packId, false, 1, 0, List.of(err));
+        }
+
         PackLoader loader = new PackLoader(DefaultMaterialCatalog.INSTANCE);
         List<ValidationIssue> allIssues = new ArrayList<>();
         PackLoader.LoadOutcome outcome = loader.loadAll(packsRoot);
@@ -120,7 +127,7 @@ public final class CreatorStudioPipeline {
         for (ValidationIssue issue : outcome.issues()) {
             String src = issue.sourcePath() == null ? "" : issue.sourcePath().replace('\\', '/');
             if (src.isEmpty() || src.equals(packId) || src.startsWith(normPackPrefix)
-                || src.startsWith(packsPrefixed) || src.startsWith(normPackDirStr)) {
+                || src.startsWith(packsPrefixed) || src.equals(normPackDirStr) || src.startsWith(normPackDirStr + "/")) {
                 allIssues.add(issue);
             }
         }
@@ -132,7 +139,12 @@ public final class CreatorStudioPipeline {
                 break;
             }
         }
-        if (targetPack != null) {
+        if (targetPack == null) {
+            if (allIssues.stream().noneMatch(i -> i.severity() == ValidationIssue.Severity.ERROR)) {
+                allIssues.add(ValidationIssue.error("STUDIO_PACK_NOT_LOADED", packId, "pack.yml",
+                    "Không nạp được gói '" + packId + "'."));
+            }
+        } else {
             for (BbModelDefinition def : targetPack.models().values()) {
                 Path bbPath = PackLoader.resolveSafe(packDir, def.sourcePath());
                 if (bbPath == null || !Files.isRegularFile(bbPath)) {

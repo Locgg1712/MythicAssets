@@ -8,7 +8,7 @@ import dev.mythicassets.core.MythicAssetsCore;
  */
 public final class FormatCompatibilityMatrix {
 
-    public static final String PLUGIN_VERSION = "4.0.0";
+    public static final String PLUGIN_VERSION = "4.0.1";
     public static final String API_VERSION = "4.0";
     public static final int PACK_SCHEMA_VERSION = MythicAssetsCore.SCHEMA_VERSION;
     public static final int DATA_FORMAT_VERSION = 3;

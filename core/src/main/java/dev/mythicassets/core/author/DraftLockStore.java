@@ -2,6 +2,7 @@ package dev.mythicassets.core.author;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.IOException;
@@ -69,42 +70,73 @@ public final class DraftLockStore {
     }
 
     public synchronized void load() throws IOException {
+        if (persistenceFile == null || Files.notExists(persistenceFile)) {
+            drafts.clear();
+            return;
+        }
+        Map<String, DraftRecord> parsed;
+        try {
+            parsed = GSON.fromJson(Files.readString(persistenceFile, StandardCharsets.UTF_8), MAP_TYPE);
+        } catch (JsonParseException ex) {
+            throw new IOException("JSON không hợp lệ trong " + persistenceFile, ex);
+        }
+        if (parsed == null || parsed.entrySet().stream().anyMatch(e -> e.getValue() == null
+            || !e.getKey().equals(e.getValue().draftId()) || e.getValue().revision() < 1
+            || e.getValue().content() == null)) {
+            throw new IOException("Dữ liệu nháp không hợp lệ trong " + persistenceFile);
+        }
         drafts.clear();
-        if (persistenceFile == null || !Files.isRegularFile(persistenceFile)) {
-            return;
-        }
-        String raw = Files.readString(persistenceFile, StandardCharsets.UTF_8);
-        if (raw.isBlank()) {
-            return;
-        }
-        Map<String, DraftRecord> parsed = GSON.fromJson(raw, MAP_TYPE);
-        if (parsed != null) {
-            for (Map.Entry<String, DraftRecord> e : parsed.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null) {
-                    drafts.put(e.getKey(), e.getValue());
-                }
-            }
-        }
+        drafts.putAll(parsed);
     }
 
     public synchronized void save() throws IOException {
+        persist(drafts);
+    }
+
+    private void persist(Map<String, DraftRecord> snapshot) throws IOException {
         if (persistenceFile == null) {
             return;
         }
         Path parent = persistenceFile.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        if (parent == null) {
+            throw new IOException("Đường dẫn tệp nháp không hợp lệ: " + persistenceFile);
         }
-        Path tmp = persistenceFile.resolveSibling(persistenceFile.getFileName().toString() + ".tmp");
-        Files.writeString(tmp, GSON.toJson(new LinkedHashMap<>(drafts)), StandardCharsets.UTF_8);
+        Files.createDirectories(parent);
+        Path tmp = Files.createTempFile(parent, "draft-locks-", ".tmp");
         try {
-            Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException ignored) {
-            Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(tmp, GSON.toJson(snapshot), StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp, persistenceFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
         }
     }
 
     public synchronized DraftSaveResult saveDraft(String draftId, String author, long expectedRevision, String content) {
+        DraftSaveResult result = prepare(draftId, author, expectedRevision, content);
+        if (result.saved()) {
+            drafts.put(draftId, result.current());
+        }
+        return result;
+    }
+
+    /** Hold the revision lock until the new snapshot is on disk. A failed write is safe to retry. */
+    public synchronized DraftSaveResult saveAndPersist(String draftId, String author, long expectedRevision,
+                                                       String content) throws IOException {
+        DraftSaveResult result = prepare(draftId, author, expectedRevision, content);
+        if (result.saved()) {
+            Map<String, DraftRecord> snapshot = new LinkedHashMap<>(drafts);
+            snapshot.put(draftId, result.current());
+            persist(snapshot);
+            drafts.put(draftId, result.current());
+        }
+        return result;
+    }
+
+    private DraftSaveResult prepare(String draftId, String author, long expectedRevision, String content) {
         Objects.requireNonNull(draftId, "draftId");
         Objects.requireNonNull(author, "author");
         String safeContent = content == null ? "" : content;
@@ -120,7 +152,6 @@ public final class DraftLockStore {
             );
         }
         DraftRecord next = new DraftRecord(draftId, currentRevision + 1L, author, safeContent, clockMs.getAsLong(), sha256(safeContent));
-        drafts.put(draftId, next);
         return new DraftSaveResult(true, false, next, "Đã lưu nháp '" + draftId + "' rev " + next.revision() + ".");
     }
 
@@ -133,7 +164,7 @@ public final class DraftLockStore {
         return expected.equalsIgnoreCase(sha256(currentDiskContent == null ? "" : currentDiskContent));
     }
 
-    public Optional<DraftRecord> getDraft(String draftId) {
+    public synchronized Optional<DraftRecord> getDraft(String draftId) {
         return draftId == null ? Optional.empty() : Optional.ofNullable(drafts.get(draftId));
     }
 

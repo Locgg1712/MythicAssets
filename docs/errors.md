@@ -46,3 +46,6 @@
   - `BB_UNSUPPORTED_FEATURE` (`WARNING`): tính năng Blockbench chưa hỗ trợ đầy đủ.
   - `BB_NO_ANCHORS` (`WARNING`): model chưa khai báo `anchors`.
 - **Mã audit Creator Studio (v4.0.0, `CreatorStudioPipeline` / `/ma studio audit`)**: `STUDIO_INVALID_INPUT`, `STUDIO_PACK_NOT_FOUND`, `BB_READ_ERROR`.
+- `STUDIO_MISSING_MANIFEST` (v4.0.1) — Kiểm tra `packs/<tên>/pack.yml` là tệp thường. Giải nén đúng cấp thư mục rồi chạy lại `/ma studio audit <tên>`.
+- `STUDIO_PACK_NOT_LOADED` (v4.0.1) — Có mô tả nhưng loader bỏ qua gói. Kiểm tra tên thư mục có dấu chấm đầu tên và vị trí thư mục con trực tiếp của `packs/`.
+- Nếu Editor báo lỗi ghi, giữ phiên mở, kiểm tra log và quyền ghi `draft-locks.json`, sau đó thử lưu lại. Nếu tệp JSON hỏng khi khởi động, sao lưu tệp và phục hồi bản tốt trước khi khởi động lại.

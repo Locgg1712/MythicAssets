@@ -285,6 +285,13 @@ class V201RegressionAndCommandPaperTest {
         assertTrue(cmd.onCommand(guest, bukkitCmd, "ma", new String[] {"author", "recolor", "demo", "ice", "ice"}));
         assertFalse(java.nio.file.Files.exists(drafts.resolve("ice")));
 
+        // A failed draft store load must not silently disable conflict checking.
+        assertTrue(cmd.onCommand(op, bukkitCmd, "ma", new String[] {"author", "recolor", "demo", "ice", "ice"}));
+        assertFalse(java.nio.file.Files.exists(drafts.resolve("ice")));
+        when(plugin.getDraftLockStore()).thenReturn(new dev.mythicassets.core.author.DraftLockStore(
+            tmp.resolve("draft-locks.json"), System::currentTimeMillis));
+        when(op.getName()).thenReturn("Admin");
+
         // OP recolor -> drafts/ice (keeps active pack clean), activate -> packs/demo, restore -> original
         assertTrue(cmd.onCommand(op, bukkitCmd, "ma", new String[] {"author", "recolor", "demo", "ice", "ice"}));
         assertTrue(java.nio.file.Files.isRegularFile(drafts.resolve("ice/pack.yml")));

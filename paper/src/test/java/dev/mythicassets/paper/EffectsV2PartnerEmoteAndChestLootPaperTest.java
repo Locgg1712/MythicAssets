@@ -92,15 +92,15 @@ class EffectsV2PartnerEmoteAndChestLootPaperTest {
         int redFarCount = mgr.renderFrame(nearViewer, origin, new Vector(0, 0, 1), aura, 0.5, false, List.of(nearViewer, farViewer));
         assertTrue(redFarCount > 20 && redFarCount < 40, "Expected near full + far reduced, got " + redFarCount);
 
-        // Push tracker to COMBAT_ONLY (p95 ~ 12ms): far decorative AURA is shed, RING still renders for both!
+        // Push tracker to COMBAT_ONLY (p95 ~ 12ms): decorative AURA is shed for both viewers, RING still renders for both!
         for (int i = 0; i < 20; i++) {
             tracker.recordNanos(12_000_000L);
         }
         assertEquals(TickMetricsTracker.AdaptiveLod.COMBAT_ONLY, tracker.recommendedLod());
         int shedBefore = (int) tracker.snapshot().decorativeFramesShed();
         int auraCombatOnly = mgr.renderFrame(nearViewer, origin, new Vector(0, 0, 1), aura, 0.5, false, List.of(nearViewer, farViewer));
-        assertTrue(auraCombatOnly <= 8, "Expected far decorative AURA shed, near reduced");
-        assertEquals(shedBefore + 1, tracker.snapshot().decorativeFramesShed());
+        assertEquals(0, auraCombatOnly, "COMBAT_ONLY must shed decorative AURA even for near viewers");
+        assertEquals(shedBefore + 2, tracker.snapshot().decorativeFramesShed());
 
         int ringCombatOnly = mgr.renderFrame(nearViewer, origin, new Vector(0, 0, 1), ring, 0.5, false, List.of(nearViewer, farViewer));
         assertTrue(ringCombatOnly >= 12, "Expected RING combat telegraph visible to BOTH viewers in COMBAT_ONLY");

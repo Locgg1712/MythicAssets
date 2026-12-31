@@ -148,6 +148,7 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         try {
             draftLockStore.load();
         } catch (IOException ex) {
+            this.draftLockStore = null;
             getLogger().warning("[DraftLockStore] Không thể nạp draft-locks.json: " + ex.getMessage());
         }
 

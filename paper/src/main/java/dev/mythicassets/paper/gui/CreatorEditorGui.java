@@ -15,6 +15,7 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -76,7 +77,11 @@ public final class CreatorEditorGui implements Listener {
         UUID playerId = player.getUniqueId();
         String playerName = player.getName();
         String safeType = (targetType == null || targetType.isBlank()) ? "effect" : targetType.toLowerCase(Locale.ROOT);
-        VisualEditorSession session = new VisualEditorSession(draftId, playerName, initialState);
+        DraftLockStore store = draftStoreSupplier == null ? null : draftStoreSupplier.get();
+        if (store == null) {
+            throw new IllegalArgumentException("Không thể mở bản nháp. Hãy kiểm tra draft-locks.json.");
+        }
+        VisualEditorSession session = VisualEditorSession.open(draftId, playerName, safeType, initialState, store);
         sessions.put(playerId, session);
         sessionTypes.put(playerId, safeType);
 
@@ -159,18 +164,13 @@ public final class CreatorEditorGui implements Listener {
                 if (store == null) {
                     yield "[MythicAssets] DraftLockStore chưa sẵn sàng.";
                 }
-                long expectedRev = store.getDraft(session.draftId())
-                    .map(DraftLockStore.DraftRecord::revision)
-                    .orElse(0L);
-                DraftLockStore.DraftSaveResult res = session.saveToDraft(store, expectedRev);
-                if (res.saved()) {
-                    try {
-                        store.save();
-                    } catch (Exception ignored) {
-                    }
-                    yield "[MythicAssets] " + res.message();
+                try {
+                    yield "[MythicAssets] " + session.persist(store).message();
+                } catch (IOException ex) {
+                    java.util.logging.Logger.getLogger(CreatorEditorGui.class.getName()).log(
+                        java.util.logging.Level.WARNING, "[MythicAssets] Không ghi được draft-locks.json cho " + session.draftId(), ex);
+                    yield "[MythicAssets] Chưa lưu được bản nháp. Hãy kiểm tra draft-locks.json rồi thử lưu lại.";
                 }
-                yield "[MythicAssets] " + res.message();
             }
             case STOP_ALL -> "";
         };

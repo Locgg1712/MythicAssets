@@ -4,6 +4,7 @@ import dev.mythicassets.core.effect.EffectSamplePlanner;
 import dev.mythicassets.core.emoji.EmojiReplacer;
 import dev.mythicassets.core.model.AssetId;
 import dev.mythicassets.core.model.EffectDefinition;
+import dev.mythicassets.core.perf.PerformanceBudgetGuard;
 import dev.mythicassets.core.perf.TickMetricsTracker;
 import dev.mythicassets.paper.item.TextFormatter;
 import org.bukkit.Bukkit;
@@ -90,11 +91,11 @@ public final class EffectManager implements Listener {
     public boolean shouldRenderForViewer(boolean isCombatTelegraph, double distanceBlocks) {
         TickMetricsTracker tracker = this.metricsTracker;
         TickMetricsTracker.AdaptiveLod lod = tracker != null ? tracker.recommendedLod() : TickMetricsTracker.AdaptiveLod.FULL;
-        return dev.mythicassets.core.perf.PerformanceBudgetGuard.shouldEmitEffect(
-            isCombatTelegraph,
-            dev.mythicassets.core.perf.PerformanceBudgetGuard.classifyDistance(distanceBlocks),
-            lod
-        );
+        return shouldRender(isCombatTelegraph, distanceBlocks, lod);
+    }
+
+    private static boolean shouldRender(boolean combat, double distance, TickMetricsTracker.AdaptiveLod lod) {
+        return PerformanceBudgetGuard.shouldEmitEffect(combat, PerformanceBudgetGuard.classifyDistance(distance), lod);
     }
 
     public boolean isShakeDisabled(UUID playerId) {
@@ -299,23 +300,20 @@ public final class EffectManager implements Listener {
         if (viewers.isEmpty()) {
             return 0;
         }
-        double halfDistSq = (def.viewDistance() * 0.5) * (def.viewDistance() * 0.5);
+        boolean combat = def.type() == EffectDefinition.EffectType.RING;
         int spawned = 0;
         for (Player viewer : viewers) {
             Location vLoc = viewer.getLocation();
-            boolean isFar = vLoc != null && vLoc.distanceSquared(origin) > halfDistSq;
-            boolean reduced = forceReduced || getQuality(viewer.getUniqueId()) == QualityMode.REDUCED;
-            if (lod == TickMetricsTracker.AdaptiveLod.REDUCED_FAR && isFar) {
-                reduced = true;
-            } else if (lod == TickMetricsTracker.AdaptiveLod.COMBAT_ONLY) {
-                if (def.type() != EffectDefinition.EffectType.RING && isFar) {
-                    if (tracker != null) {
-                        tracker.recordDecorativeFrameShed();
-                    }
-                    continue;
+            double distance = vLoc == null ? 0.0 : vLoc.distance(origin);
+            if (!shouldRender(combat, distance, lod)) {
+                if (tracker != null) {
+                    tracker.recordDecorativeFrameShed();
                 }
-                reduced = true;
+                continue;
             }
+            boolean reduced = forceReduced || getQuality(viewer.getUniqueId()) == QualityMode.REDUCED
+                || lod == TickMetricsTracker.AdaptiveLod.COMBAT_ONLY
+                || (lod == TickMetricsTracker.AdaptiveLod.REDUCED_FAR && distance > def.viewDistance() * 0.5);
             Particle particle = resolveParticle(def.effectiveParticle(reduced));
             Object dustData = buildParticleData(particle, def.colorHex(), def.thickness());
             List<EffectSamplePlanner.Point3D> points = EffectSamplePlanner.sample(def, dx, dy, dz, progress01, reduced);

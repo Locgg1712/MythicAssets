@@ -63,12 +63,12 @@ Supported top-level sections:
 
 See `fixtures/packs/shadowmancer_full/pack.yml`, `fixtures/showcase_packs/`, [docs/pack-delivery.md](pack-delivery.md), and [docs/importer.md](importer.md) for full details.
 
-## Bổ sung v2.4 – v4.0.0
+## Bổ sung v2.4 – v4.0.1
 
-- **`schema: 1`**: phiên bản pack schema duy nhất được `PackLoader`, `MythicAssetsCore.SCHEMA_VERSION` và `MythicAssetsApi.schemaVersion()` công bố/chấp nhận (`v4.0.0`, API `4.0`).
+- **`schema: 1`**: phiên bản pack schema duy nhất được `PackLoader`, `MythicAssetsCore.SCHEMA_VERSION` và `MythicAssetsApi.schemaVersion()` công bố/chấp nhận (`v4.0.1`, API `4.0`).
 - **`messages.language`** (`config.yml`): `"vi"` (mặc định) hoặc `"en"`, fallback về `en` rồi `[missing:<key>]`.
 - **`build.cache`** (`config.yml`): `enabled: false` (mặc định tắt để benchmark), `max-entries: 8`, `max-mb: 64`.
-- **`data/format-meta.json`** (`DataMigrationDryRunner`): sidecar JSON ghi `formatVersion` (`3`, số nguyên chính xác), `pluginVersion` (`"4.0.0"`), và metadata từng kho (`wardrobe.json`, `pets.json`, `mounts.json`, `player-stats.json`, `boss-rewards.json`) gồm `recordCount` và `sha256`. Từ chối số thập phân, phiên bản `> 3` ở cấp gốc hoặc cấp kho (`stores.<file>.formatVersion`), mâu thuẫn `storeVer > rootVer`, và chỉ mở khóa ghi sau khi kiểm tra + nạp lại sạch cả 5 kho từ đĩa.
+- **`data/format-meta.json`** (`DataMigrationDryRunner`): sidecar JSON ghi `formatVersion` (`3`, số nguyên chính xác), `pluginVersion` (`"4.0.1"`), và metadata từng kho (`wardrobe.json`, `pets.json`, `mounts.json`, `player-stats.json`, `boss-rewards.json`) gồm `recordCount` và `sha256`. Từ chối số thập phân, phiên bản `> 3` ở cấp gốc hoặc cấp kho (`stores.<file>.formatVersion`), mâu thuẫn `storeVer > rootVer`, và chỉ mở khóa ghi sau khi kiểm tra + nạp lại sạch cả 5 kho từ đĩa.
 - **`catalog.json`** (`PackCatalogIndex`): mảng các `CatalogEntry` (`id`, `version`, `author`, `license`, `dependencies`, `namespaces`, `requiredRenderers`, `sha256`, `previewPath`, `uninstallNotes`, `revoked`). Xác thực chặt bằng `loadValidated` (bắt JSON lỗi/rỗng/ID trùng). Không cho phép tệp thực thi (`.class`, `.jar`, `.sh`, `.bat`, `.exe`, `.ps1`) trong gói nội dung.
 - **`studio-dist/<pack>-<version>.manifest.json`** (`CatalogBundleSigner` / `CreatorStudioPipeline`): manifest ký `HmacSHA256` gồm `packId`, `version`, `sha256`, `keyId`, `algorithm`, `signatureHex`, `signedAtEpochMs`. Khóa bí mật cục bộ lưu tại `plugins/MythicAssets/studio-signing.key` (không in ra log/command).
 - **ItemsAdder HUD tĩnh (v3.4)**: `ItemsAdderImporter` chuyển các mục `huds.<id>` tĩnh có `template`/`text`/`display_text` sang schema v1 (`type`, `template`, `color`, `overlay`, `update_ticks`, `enabled`); giữ HUD rỗng, thiếu template hoặc HUD động/scripted trong `unsupportedFields`.

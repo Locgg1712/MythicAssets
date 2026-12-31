@@ -1,10 +1,18 @@
 package dev.mythicassets.core.author;
 
+import com.google.gson.JsonPrimitive;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
+
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -62,6 +70,8 @@ public final class VisualEditorSession {
     private final String author;
     private final EditorState initialState;
     private EditorState currentState;
+    private long revision;
+    private String targetType;
     private final Deque<EditorState> undoStack = new ArrayDeque<>();
 
     public VisualEditorSession(String draftId, String author, EditorState initialState) {
@@ -72,6 +82,52 @@ public final class VisualEditorSession {
         this.author = (author == null || author.isBlank()) ? "unknown" : author.trim();
         this.initialState = initialState == null ? EditorState.defaults() : initialState;
         this.currentState = this.initialState;
+    }
+
+    /** The editor state and the revision must come from the same record. */
+    public static VisualEditorSession open(String draftId, String author, String type, EditorState fallback,
+                                           DraftLockStore store) {
+        var record = store.getDraft(draftId.trim()).orElse(null);
+        EditorState state = record == null ? fallback : readState(record, type);
+        var session = new VisualEditorSession(draftId, author, state);
+        session.revision = record == null ? 0L : record.revision();
+        session.targetType = type;
+        return session;
+    }
+
+    private static EditorState readState(DraftLockStore.DraftRecord record, String type) {
+        LoaderOptions options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        try {
+            Object root = new Yaml(new SafeConstructor(options)).load(record.content());
+            if (root instanceof Map<?, ?> doc && doc.get("editor_draft") instanceof Map<?, ?> draft
+                && record.draftId().equals(draft.get("id"))
+                // Drafts written by 4.0.0 have no target_type.
+                && (!draft.containsKey("target_type") || type.equals(draft.get("target_type")))
+                && draft.get("color_hex") instanceof String color && color.matches("#[0-9a-fA-F]{6}")
+                && draft.get("particle") instanceof String particle && !particle.isBlank()
+                && draft.get("duration_ticks") instanceof Integer ticks && ticks >= 1 && ticks <= 1200
+                && draft.get("sound_volume") instanceof Number volume && inRange(volume, 0, 2)
+                && draft.get("anchor_offset_y") instanceof Number anchor && inRange(anchor, -4, 8)
+                && draft.get("hitbox_scale") instanceof Number scale && inRange(scale, 0.1, 8)) {
+                return new EditorState(color, ticks, particle, volume.doubleValue(), anchor.doubleValue(), scale.doubleValue());
+            }
+        } catch (YAMLException ex) {
+            throw new IllegalArgumentException("Không đọc được YAML của bản nháp '" + record.draftId() + "'.", ex);
+        }
+        throw new IllegalArgumentException("Bản nháp '" + record.draftId() + "' sai loại hoặc thiếu dữ liệu. Đã giữ bản gốc.");
+    }
+
+    public synchronized DraftLockStore.DraftSaveResult persist(DraftLockStore store) throws IOException {
+        var result = store.saveAndPersist(draftId, author, revision, toYamlSnippet());
+        if (result.saved()) {
+            revision = result.current().revision();
+        }
+        return result;
+    }
+
+    private static boolean inRange(Number value, double min, double max) {
+        return value.doubleValue() >= min && value.doubleValue() <= max;
     }
 
     public String draftId() {
@@ -156,14 +212,15 @@ public final class VisualEditorSession {
 
     public synchronized String toYamlSnippet() {
         return "editor_draft:\n"
-            + "  id: \"" + draftId + "\"\n"
-            + "  author: \"" + author + "\"\n"
+            + "  id: " + new JsonPrimitive(draftId) + "\n"
+            + "  author: " + new JsonPrimitive(author) + "\n"
+            + (targetType == null ? "" : "  target_type: " + new JsonPrimitive(targetType) + "\n")
             + "  color_hex: \"" + currentState.colorHex() + "\"\n"
             + "  duration_ticks: " + currentState.durationTicks() + "\n"
-            + "  particle: \"" + currentState.particle() + "\"\n"
-            + "  sound_volume: " + fmt(currentState.soundVolume()) + "\n"
-            + "  anchor_offset_y: " + fmt(currentState.anchorOffsetY()) + "\n"
-            + "  hitbox_scale: " + fmt(currentState.hitboxScale()) + "\n";
+            + "  particle: " + new JsonPrimitive(currentState.particle()) + "\n"
+            + "  sound_volume: " + currentState.soundVolume() + "\n"
+            + "  anchor_offset_y: " + currentState.anchorOffsetY() + "\n"
+            + "  hitbox_scale: " + currentState.hitboxScale() + "\n";
     }
 
     public synchronized DraftLockStore.DraftSaveResult saveToDraft(DraftLockStore store, long expectedRevision) {

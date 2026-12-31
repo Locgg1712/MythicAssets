@@ -118,7 +118,9 @@ public final class StandaloneModelEngine implements Listener {
 
     public void reloadFromPacks(Path packsDir, AssetRegistrySnapshot snapshot) {
         models.clear();
+        poseCache.clear();
         if (packsDir == null || snapshot == null || snapshot.models().isEmpty()) {
+            refreshRigs(null);
             return;
         }
         Map<String, Path> packDirsByNs = indexPackDirsByNamespace(packsDir);
@@ -144,6 +146,25 @@ public final class StandaloneModelEngine implements Listener {
                 }
             }
         }
+        refreshRigs(null);
+    }
+
+    /** Rebind live displays as well, so an old rig cannot repopulate the shared pose cache. */
+    private void refreshRigs(String changedId) {
+        for (ActiveRig old : List.copyOf(activeRigs.values())) {
+            String id = old.model.definition().id().asString();
+            if (changedId != null && !id.equals(changedId)) {
+                continue;
+            }
+            detachById(old.hostId);
+            if (models.containsKey(id) && old.host.isValid() && attachModel(old.host, id)) {
+                if (old.currentAnimation == null) {
+                    stopAnimation(old.host);
+                } else {
+                    playAnimation(old.host, old.currentAnimation, old.currentPriority, 0.0);
+                }
+            }
+        }
     }
 
     public void registerCompiledModel(
@@ -154,7 +175,11 @@ public final class StandaloneModelEngine implements Listener {
         if (definition == null || document == null || compiled == null) {
             return;
         }
-        models.put(definition.id().asString(), new CompiledModel(definition, document, compiled));
+        String id = definition.id().asString();
+        if (models.put(id, new CompiledModel(definition, document, compiled)) != null) {
+            poseCache.clear();
+            refreshRigs(id);
+        }
     }
 
     public boolean hasModel(String modelKey) {

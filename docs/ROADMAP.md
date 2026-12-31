@@ -1,5 +1,16 @@
 # Roadmap
 
+## Bản vá hiện tại · [v4.0.1](KE-HOACH-CAI-TIEN-V4.0.1.md)
+
+- [x] V4-01–03 · Bảo vệ bản nháp trước xung đột và lỗi ghi, mở lại đúng trạng thái.
+- [x] V4-04–05 · Chặn đóng gói sai và tạo đè lên bản nháp.
+- [x] V4-06–07 · Làm mới model và thống nhất quyết định gửi hạt.
+- [ ] Nghiệm thu trên Paper với hai tài khoản và client thật trước khi phát hành.
+
+Mỗi kế hoạch chỉ xét một phiên bản kế tiếp. Bản vá tăng một đơn vị ở số cuối. Bản bổ sung tính năng tăng một đơn vị ở số giữa rồi đặt số cuối về 0.
+
+## Các mốc đã triển khai
+
 [Kế hoạch v3.1](KE-HOACH-CAI-TIEN-V3.1.md) tổng hợp tám vấn đề của v3.0.0, thứ tự sửa, kiểm thử tích hợp và điều kiện phát hành.
 
 Xem [kế hoạch phát triển và kiểm thử v2.0.1–v3.0](KE-HOACH-CAI-TIEN-V2-V3.md) để theo dõi các mốc sau v2.0.0.
@@ -58,7 +69,7 @@ Các mốc dưới đây phản ánh trạng thái hiện tại ở **v2.0.0** �
 | 3.2 | `PoseCache` & `PerformanceBudgetGuard` | **Hoàn tất (`243350e`):** Bounded LRU `PoseCache` (512 mục) trong `StandaloneModelEngine`, `PerformanceBudgetGuard` bảo toàn telegraph trong `EffectManager`, stress test 50 rig. |
 | 3.3 | Creator Editor GUI & Offline `.bbmodel` Validator | **Hoàn tất (`909048a`):** `VisualEditorSession`, `CreatorEditorGui` (`/ma editor`), `BbModelExportValidator` (`/ma model audit`). |
 | 3.4 | IA HUD Migration Expansion & SDK v4 Discovery | **Hoàn tất (`ee70780`):** `convertHuds` bảo thủ + `formatMigrationChecklist`, default discovery APIs trên `MythicAssetsApi`, `SampleAddon` lắng nghe `MythicNpcInteractEvent`. |
-| 4.0.0 | Creator Studio, Signed Pack Catalog & Ecosystem SDK v4 | **Hoàn tất (local verified — chưa push tag):** `CatalogBundleSigner` (`HmacSHA256`), `CreatorStudioPipeline`, `/ma studio <status\|audit\|package>`, API `4.0` (giữ `schema: 1`, `dataFormat: 3`), xem [verification-v4.0.0.md](verification-v4.0.0.md). *(Nghiệm thu đồ họa client thật để lại cho người dùng.)* |
+| 4.0.0 | Creator Studio, Signed Pack Catalog & Ecosystem SDK v4 | **[Đã phát hành](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.0)** `CatalogBundleSigner` (`HmacSHA256`), `CreatorStudioPipeline`, `/ma studio <status\|audit\|package>`, API `4.0` (giữ `schema: 1`, `dataFormat: 3`), xem [verification-v4.0.0.md](verification-v4.0.0.md). *(Nghiệm thu đồ họa client thật để lại cho người dùng.)* |
 
 ## Trạng thái v0.4.0
 

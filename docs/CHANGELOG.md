@@ -3,7 +3,12 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
-## Chưa phát hành
+## Chưa phát hành · v4.0.1
+
+- [fix] Editor giữ revision lúc mở, báo xung đột, chỉ xác nhận sau khi ghi thành công và khôi phục sáu trường khi mở lại.
+- [fix] Studio từ chối đóng gói thư mục thiếu `pack.yml` hoặc không được loader nạp. Tạo nháp trùng tệp không làm mất nội dung.
+- [fix] Model cập nhật tư thế và display khi thay build. AURA trang trí tuân theo cùng chính sách giảm tải khi kiểm tra và khi hiển thị.
+- [test] Thêm chín ca hồi quy cho [bảy vấn đề của v4.0.0](KE-HOACH-CAI-TIEN-V4.0.1.md). Giữ API 4.0, schema pack 1 và định dạng dữ liệu 3.
 
 ## 2026-12-30 — v4.0.0 (Creator Studio, Signed Pack Catalog & Ecosystem SDK v4)
 

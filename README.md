@@ -32,13 +32,13 @@ repositories {
 }
 
 dependencies {
-    compileOnly("dev.mythicassets:mythicassets-api:4.0.0")
+    compileOnly("dev.mythicassets:mythicassets-api:4.0.1")
     // or for pure pack-building/importing tools (no Bukkit/Paper dependency):
-    implementation("dev.mythicassets:mythicassets-core:4.0.0")
+    implementation("dev.mythicassets:mythicassets-core:4.0.1")
 }
 ```
 
-Or drop `mythicassets-api-4.0.0.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-4.0.0.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager`, `MythicAssetsRegistryReloadEvent`, and `MythicNpcInteractEvent`.
+Or drop `mythicassets-api-4.0.1.jar` directly into your project's `libs/` folder as `compileOnly(files("libs/mythicassets-api-4.0.1.jar"))`. See [`examples/sample-addon/`](examples/sample-addon/) for a minimal consumer plugin using `ServicesManager`, `MythicAssetsRegistryReloadEvent`, and `MythicNpcInteractEvent`.
 
 > Local-only / commercial JARs (e.g. `target.jar`) go in [`local-libs/`](local-libs/README.md) (gitignored — never committed or included in releases).
 

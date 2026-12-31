@@ -1101,21 +1101,27 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     targetNs = args[++i];
                 }
             }
+            var lockStore = plugin.getDraftLockStore();
+            if (targetNs == null && lockStore == null) {
+                sender.sendMessage("[MythicAssets] Không thể tạo bản nháp. Hãy kiểm tra draft-locks.json.");
+                return true;
+            }
             Path srcDir = plugin.getPacksDir().resolve(args[2]);
             Path dstRoot = (targetNs != null && !targetNs.isBlank()) ? plugin.getPacksDir() : plugin.getDraftsDir();
             Path dstDir = dstRoot.resolve(args[3]);
             var res = dev.mythicassets.core.author.ThemePaletteSwapper.recolorPack(
                 srcDir, dstDir, colorMap, overwrite, targetNs
             );
-            if (res.success() && targetNs == null && plugin.getDraftLockStore() != null) {
+            if (res.success() && targetNs == null) {
                 try {
                     Path draftYaml = dstDir.resolve("pack.yml");
                     String content = java.nio.file.Files.isRegularFile(draftYaml)
                         ? java.nio.file.Files.readString(draftYaml, java.nio.charset.StandardCharsets.UTF_8) : "";
-                    var lockStore = plugin.getDraftLockStore();
                     long curRev = lockStore.getDraft(args[3]).map(dev.mythicassets.core.author.DraftLockStore.DraftRecord::revision).orElse(0L);
-                    lockStore.saveDraft(args[3], sender.getName(), curRev, content);
-                    lockStore.save();
+                    var saved = lockStore.saveAndPersist(args[3], sender.getName(), curRev, content);
+                    if (!saved.saved()) {
+                        sender.sendMessage("[MythicAssets] " + saved.message());
+                    }
                 } catch (Exception ex) {
                     sender.sendMessage("[MythicAssets] Cảnh báo lưu draft lock: " + ex.getMessage());
                 }
@@ -1133,7 +1139,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             }
             boolean force = args.length >= 5 && "--force".equalsIgnoreCase(args[4]);
             Path draftDir = plugin.getDraftsDir().resolve(args[2]);
-            if (!force && plugin.getDraftLockStore() != null) {
+            if (!force) {
+                if (plugin.getDraftLockStore() == null) {
+                    sender.sendMessage("[MythicAssets] Không thể kiểm tra bản nháp. Hãy kiểm tra draft-locks.json.");
+                    return true;
+                }
                 Path draftYaml = draftDir.resolve("pack.yml");
                 if (java.nio.file.Files.isRegularFile(draftYaml)) {
                     try {
@@ -1144,7 +1154,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                                 args[2], rec == null ? "?" : rec.revision(), "external-edit"));
                             return true;
                         }
-                    } catch (java.io.IOException ignored) {
+                    } catch (java.io.IOException ex) {
+                        sender.sendMessage("[MythicAssets] Không đọc được bản nháp: " + ex.getMessage());
+                        return true;
                     }
                 }
             }
@@ -1339,7 +1351,13 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         String draftId = args.length >= 3 ? args[2] : (mode + "_draft_" + player.getName().toLowerCase(Locale.ROOT));
-        var session = gui.openSession(player, draftId, mode, dev.mythicassets.core.author.VisualEditorSession.EditorState.defaults());
+        dev.mythicassets.core.author.VisualEditorSession session;
+        try {
+            session = gui.openSession(player, draftId, mode, dev.mythicassets.core.author.VisualEditorSession.EditorState.defaults());
+        } catch (IllegalArgumentException ex) {
+            sender.sendMessage("[MythicAssets] " + ex.getMessage());
+            return true;
+        }
         sender.sendMessage("[MythicAssets] Đã mở Creator Editor [" + mode + "] cho draft '" + session.draftId() + "'.");
         return true;
     }

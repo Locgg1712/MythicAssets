@@ -1,5 +1,7 @@
 # MythicAssets v3.1.2 → v4.0.0 · Kế hoạch cải tiến, Creator Studio và xác minh
 
+> Xem [bản vá v4.0.1](KE-HOACH-CAI-TIEN-V4.0.1.md) để theo dõi bảy vấn đề phát hiện sau phát hành. Phần dưới lưu lại lộ trình v4.0.0.
+
 **Mốc xuất phát:** [`v3.1.1` tại `4e82257`](https://github.com/Locgg1712/MythicAssets/tree/4e82257) (đã vá toàn bộ 4 lỗ hổng trong đánh giá độc lập `v3.1.0` `1b525cf` và cải tiến lấy mẫu MSPT `I05`).
 
 **Nguyên tắc bất biến:**
