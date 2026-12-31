@@ -190,7 +190,7 @@ class V31FixesAndHardeningCoreTest {
     void a03SchemaVersionUnifiedWithLoaderAndClearRemediation(@TempDir Path tmp) throws IOException {
         assertEquals(MythicAssetsCore.SCHEMA_VERSION, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
         assertEquals(1, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
-        assertEquals("4.0.1", FormatCompatibilityMatrix.PLUGIN_VERSION);
+        assertEquals("4.0.2", FormatCompatibilityMatrix.PLUGIN_VERSION);
         assertEquals("4.0", FormatCompatibilityMatrix.API_VERSION);
 
         PackLoader loader = new PackLoader(DefaultMaterialCatalog.INSTANCE);

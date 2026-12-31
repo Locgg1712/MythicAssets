@@ -11,7 +11,6 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 JARS = {"core": "mythicassets-core-*.jar", "paper": "MythicAssets-*.jar"}
-OPTIONAL = "dev.mythicassets.paper.LocalClasspathTest::localTargetJarIsLoadableWhenPresent()"
 
 
 def junit(directory):
@@ -25,8 +24,6 @@ def junit(directory):
             skip = case.find("skipped")
             if skip is None:
                 passed.append(name)
-            elif name == OPTIONAL and "target.jar not present" in skip.get("message", ""):
-                skipped.append(name)
             else:
                 raise SystemExit(f"Unexpected skipped test: {name}")
     if not passed:
@@ -77,8 +74,6 @@ def report(data):
               f"| {scores['LINE']:.2%} | {scores['BRANCH']:.2%} "
               f"| {mutations.get('KILLED', 0)}/{sum(mutations.values())} ({scores['PIT']:.2%}) |")
     print("\nQuick tests are included in Passed. PIT covers selected classes only.")
-    if data["paper"]["skipped"]:
-        print("The optional local ItemsAdder API test requires local-libs/target.jar.")
 
 
 def compare(before, after):
@@ -86,8 +81,7 @@ def compare(before, after):
     for module in JARS:
         old, new = before[module], after[module]
         for key in ("tests", "quick", "skipped"):
-            # The optional JAR may be installed locally after saving a baseline.
-            current = new[key] if key != "skipped" else new["skipped"] + new["tests"]
+            current = new[key]
             for name in Counter(old[key]) - Counter(current):
                 print(f"{module} missing or renamed {key}: {name}")
                 failed = True

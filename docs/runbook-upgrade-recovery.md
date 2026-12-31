@@ -1,10 +1,10 @@
-# Runbook: Cài đặt, Nâng cấp theo mùa và Phục hồi (MythicAssets v4.0.1)
+# Runbook: Cài đặt, Nâng cấp theo mùa và Phục hồi (MythicAssets v4.0.2)
 
-> Tài liệu này tách biệt rõ hai quy trình khôi phục theo [`KE-HOACH-CAI-TIEN.md` §5](KE-HOACH-CAI-TIEN.md): **(A) Khôi phục resource pack/registry** và **(B) Phục hồi dữ liệu thế giới/túi đồ**. Không cam kết khôi phục tất cả bằng một nút duy nhất. Ở **v4.0.1**, plugin từ chối ghi nếu `data/format-meta.json` (hoặc từng mục `stores.<file>.formatVersion`) báo `formatVersion > 3` hoặc sai kiểu số nguyên (`REFUSE_WRITE_TOO_NEW`).
+> Tài liệu này tách biệt rõ hai quy trình khôi phục theo [`KE-HOACH-CAI-TIEN.md` §5](KE-HOACH-CAI-TIEN.md): **(A) Khôi phục resource pack/registry** và **(B) Phục hồi dữ liệu thế giới/túi đồ**. Không cam kết khôi phục tất cả bằng một nút duy nhất. Ở **v4.0.2**, plugin từ chối ghi nếu `data/format-meta.json` (hoặc từng mục `stores.<file>.formatVersion`) báo `formatVersion > 3` hoặc sai kiểu số nguyên (`REFUSE_WRITE_TOO_NEW`).
 
 ## 1. Cài đặt gói mẫu `shadowmancer_full` và kiểm tra sẵn sàng
 
-1. Đặt `MythicAssets-4.0.1.jar` (biên dịch tương ứng Paper 26.x hoặc Paper 1.21.4–1.21.11) vào `plugins/`.
+1. Đặt `MythicAssets-4.0.2.jar` (biên dịch tương ứng Paper 26.x hoặc Paper 1.21.4–1.21.11) vào `plugins/`.
 2. Chép `fixtures/packs/shadowmancer_full` (hoặc các gói `fixtures/showcase_packs/*`) vào `plugins/MythicAssets/packs/`.
 3. Khởi động server và kiểm tra:
    - `/ma status` — xác nhận phiên bản MC, dải `packFormat`, số lượng `Items`, `Effects`, `Bosses`, `Entities`, `Emotes`, `Cosmetics`, `Pets`, `Mounts`, `Models`, trạng thái `MythicMobs Hook`, `BetterModel Hook`, `Standalone Model Engine`, `Tracked Stats Players`.

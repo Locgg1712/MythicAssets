@@ -3,12 +3,12 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
-## Chưa phát hành — chuẩn bị v4.0.2 (ItemsAdder translation fixes)
+## 2026-12-31 — [v4.0.2](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.2)
 
 - [fix] (importer,IA-01): hỗ trợ từ điển phẳng ItemsAdder qua `info.dictionary-lang` (cherry-pick từ `409b1ac`), giữ nguyên số 0 ở đầu/dấu tiếng Việt/placeholder, không tự suy ngôn ngữ từ tên tệp, kiểm tra chặt mã locale & giá trị chuỗi cho cả dạng phẳng lẫn dạng lồng, giữ riêng biến thể `pt-br` và `pt_br` kèm cảnh báo.
 - [fix] (importer,IA-02): liệt kê chính xác tệp bản dịch sẽ thay và tệp sibling được giữ khi preview ghi đè; giữ nguyên tệp do tác giả tự viết khi `--overwrite`; từ chối vô điều kiện mọi `confirmedPlanToken` không khớp kể cả khi chỉ tệp dịch đích đổi sau preview; kiểm chứng rollback toàn bộ cây thư mục pack + bản dịch khi lỗi giữa chừng có backup sẵn.
 - [fix] (importer,IA-03): tách bộ đếm `dictionary_read`, `dictionary_planned`, `dictionary_written`, `dictionary_duplicates`, `dictionary_skipped` trong `formatSummary()` và `formatMigrationChecklist()`; không lộ giá trị bản dịch trong cảnh báo trùng khóa; báo rõ lý do cho `minecraft_lang_overwrite`, HUD động và từ điển lỗi.
-- [test] (core): mở rộng `ItemsAdderDictionaryLangTest` cho `D01–D08` (gồm mẫu tổng hợp 9 ngôn ngữ × 111 khóa = 999 giá trị, 7 item, 27 font image, 1 HUD động, 2 `minecraft_lang_overwrite`, và strict mode). Giữ `PLUGIN_VERSION = "4.0.1"`, API `4.0`, schema `1`, định dạng dữ liệu `3`. Xem [verification-v4.0.2.md](verification-v4.0.2.md).
+- [test] (core,paper): mở rộng `ItemsAdderDictionaryLangTest` cho `D01–D08`; gỡ bỏ test tùy chọn `LocalClasspathTest#localTargetJarIsLoadableWhenPresent` (`local-libs/target.jar`) và ngoại lệ skip tương ứng trong `tools/refactor_guard.py` để toàn bộ suite chạy 0 skip. Giữ API `4.0`, schema `1`, định dạng dữ liệu `3`. Xem [verification-v4.0.2.md](verification-v4.0.2.md).
 
 ## 2026-12-31 — [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1)
 

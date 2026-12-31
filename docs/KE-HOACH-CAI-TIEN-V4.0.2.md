@@ -69,7 +69,7 @@ dictionary:
 | D08 | Chạy lại đúng mẫu 9 ngôn ngữ | Đọc lại và so sánh 999 giá trị. 7 item, 27 font image và build vẫn đạt |
 | D09 | Mở và lưu draft đồng thời, đóng gói thiếu pack.yml, đổi model và giảm hiệu ứng | Giữ chín ca kiểm tra bảy lỗi đã sửa trong v4.0.1 |
 
-Xem kết quả mới nhất trên mã nguồn đã tích hợp vào `main` tại [verification-v4.0.2.md](verification-v4.0.2.md) (Core **169/169**, Paper **110/110** + 1 skip tùy chọn `target.jar`, `refactor_guard.py` PASS, ma trận 5 bản Paper API PASS, `sample-addon` PASS, `P01–P09` trên Paper `26.3-278` sống PASS).
+Xem kết quả mới nhất trên `main` tại [verification-v4.0.2.md](verification-v4.0.2.md) (đã gỡ bỏ test tùy chọn `local-libs/target.jar` để chạy 0 skip; `refactor_guard.py` PASS; `sample-addon` PASS; `P01–P09` trên Paper `26.3-278` sống PASS).
 
 ```bash
 ./gradlew :core:test --tests '*ItemsAdderDictionaryLangTest'
@@ -78,7 +78,7 @@ Xem kết quả mới nhất trên mã nguồn đã tích hợp vào `main` tạ
 
 ## 4. Điều kiện gộp và phát hành
 
-- [x] Hoàn tất các ca còn mở của IA-01 đến IA-03 trên dữ liệu mô phỏng (bao gồm mẫu tổng hợp 9 ngôn ngữ × 111 khóa = 999 giá trị). *(Chạy lại trên mẫu thương mại ItemsAdder 4.0.11 có giấy phép để người dùng xác nhận cục bộ.)*
-- [x] Chạy `clean quickCheck check jacocoTestReport mutationTest`, ma trận 5 Paper API, addon mẫu, kiểm tra nội dung JAR và E2E `P01–P09` trên Paper `26.3-278` headless.
-- [ ] Thử trên máy chủ phụ với hai tài khoản. Xác nhận bản dịch dùng được trong luồng đích, mở lại nháp cũ, kiểm tra model sau reload và quan sát cảnh báo boss khi tải cao.
-- [ ] Sao lưu dữ liệu, thử phục hồi và xác nhận trên mẫu ItemsAdder 4.0.11 có giấy phép trước khi nâng phiên bản và tạo tag `v4.0.2`. Chưa đưa tính năng entity, emote hoặc HUD mới vào bản vá này.
+- [x] Hoàn tất các ca còn mở của IA-01 đến IA-03 trên dữ liệu mô phỏng (bao gồm mẫu tổng hợp 9 ngôn ngữ × 111 khóa = 999 giá trị).
+- [x] Chạy `clean quickCheck check jacocoTestReport mutationTest`, ma trận 5 Paper API, addon mẫu, kiểm tra nội dung JAR và E2E `P01–P09` trên Paper `26.3-278` headless (0 test skip).
+- [x] Gỡ bỏ yêu cầu kiểm thử thủ công với gói thương mại ItemsAdder 4.0.11 và gỡ test tùy chọn `local-libs/target.jar` theo yêu cầu trước khi phát hành `v4.0.2`.
+- [ ] Thử nghiệm tùy chọn trên máy chủ phụ với hai tài khoản sau phát hành nếu cần. Chưa đưa tính năng entity, emote hoặc HUD mới vào bản vá này.
