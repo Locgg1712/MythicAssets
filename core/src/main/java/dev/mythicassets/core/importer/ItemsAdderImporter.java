@@ -465,7 +465,7 @@ public final class ItemsAdderImporter {
 
                 int unsupportedBefore = unsupported.size();
                 boolean dictionaryConverted = collectDictionaryTranslations(
-                    ns, root.get("dictionary"), relSource, translationsByNs, dictionaryOriginsByNs, counts, warnings
+                    ns, root, relSource, translationsByNs, dictionaryOriginsByNs, counts, warnings
                 );
                 boolean hudsHandled = convertHuds(ns, root.get("huds"), relSource, doc, counts, unsupported, warnings);
                 detectLangOverwriteConflicts(ns, root.get("minecraft_lang_overwrite"), relSource, langOverwriteOriginsByNs, warnings);
@@ -2107,15 +2107,34 @@ public final class ItemsAdderImporter {
 
     private static boolean collectDictionaryTranslations(
         String ns,
-        Object rawDictionary,
+        Map<String, Object> root,
         String relSource,
         Map<String, Map<String, Map<String, String>>> translationsByNs,
         Map<String, Map<String, Map<String, String>>> originsByNs,
         Map<String, Integer> counts,
         List<String> warnings
     ) {
-        if (!(rawDictionary instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
+        if (!(root.get("dictionary") instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
             return false;
+        }
+        // A flat dictionary needs an explicit locale. Never infer it from the filename.
+        // Adapt it before merging so both layouts share conflict checks and atomic writes.
+        if (root.get("info") instanceof Map<?, ?> info && info.containsKey("dictionary-lang")
+            && !dictMap.values().stream().allMatch(Map.class::isInstance)) {
+            Object rawLocale = info.get("dictionary-lang");
+            String locale = rawLocale instanceof String lang ? lang.trim().toLowerCase(Locale.ROOT) : "";
+            boolean validLocale = locale.matches("[a-z]{2,3}([_-][a-z0-9]{2,8})*") && locale.length() <= 35;
+            boolean validEntries = dictMap.entrySet().stream().allMatch(e ->
+                e.getKey() instanceof String key && !key.isBlank() && e.getValue() instanceof String);
+            if (!validLocale || !validEntries) {
+                counts.merge("dictionary_read", dictMap.size(), Integer::sum);
+                counts.merge("dictionary_skipped", dictMap.size(), Integer::sum);
+                warnings.add("Bỏ qua dictionary trong " + relSource + (validLocale
+                    ? " vì cần các cặp khóa và giá trị dạng chuỗi."
+                    : " vì info.dictionary-lang không hợp lệ."));
+                return false;
+            }
+            dictMap = Map.of(locale, dictMap);
         }
         boolean anyLocaleMap = false;
         for (Map.Entry<?, ?> e : dictMap.entrySet()) {
