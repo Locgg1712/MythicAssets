@@ -39,21 +39,21 @@ dictionary:
 - [x] Dùng ngôn ngữ được khai báo và namespace trong `info`, ghi vào `translations-import/demo/vi_vn.yml`. Giữ chuỗi có số 0 ở đầu, dấu tiếng Việt, màu và placeholder.
 - [x] Dùng chung luồng xử lý trùng khóa, ghi tệp tạm và khôi phục của từ điển lồng. Không suy ngôn ngữ từ tên tệp.
 - [x] Bỏ qua từ điển phẳng thiếu mã ngôn ngữ. Khi mã sai hoặc tệp có kiểu dữ liệu lẫn lộn, báo tệp nguồn để sửa.
-- [ ] Xác nhận quy tắc cho ngôn ngữ có dấu gạch ngang và gạch dưới. Khi cùng tồn tại `pt-br` và `pt_br`, giữ riêng cho đến khi người quản trị xác nhận cách ánh xạ.
+- [x] Xác nhận quy tắc cho ngôn ngữ có dấu gạch ngang và gạch dưới. Khi cùng tồn tại `pt-br` và `pt_br`, giữ riêng cho đến khi người quản trị xác nhận cách ánh xạ (kèm cảnh báo rõ).
 
 ### IA-02 · P1 · Tránh mất tệp khi nhập lại
 
-- [ ] Tạo thư mục đích có tệp do tác giả tự viết và một tệp cùng locale. Kiểm tra preview chỉ ra đúng tệp sẽ thay. Chưa xác nhận thì không thay đổi đích.
-- [ ] Sửa riêng tệp dịch đích sau preview, thử dùng lại mã xác nhận cũ. Nếu nội dung đích đã đổi, yêu cầu preview lại trước khi thay thế.
-- [ ] Thử trường hợp có backup nhưng ghi tệp dịch thất bại sau khi đã ghi pack. So sánh toàn bộ cây thư mục trước và sau. Không được giữ lại pack mới cùng bản dịch cũ.
-- [ ] Thử phục hồi backup rồi khởi động lại. Giữ nguyên cả khóa mới thêm bằng tay và các tệp ngôn ngữ khác trong cùng namespace.
+- [x] Tạo thư mục đích có tệp do tác giả tự viết và một tệp cùng locale. Kiểm tra preview chỉ ra đúng tệp sẽ thay. Chưa xác nhận thì không thay đổi đích.
+- [x] Sửa riêng tệp dịch đích sau preview, thử dùng lại mã xác nhận cũ. Nếu nội dung đích đã đổi, yêu cầu preview lại trước khi thay thế.
+- [x] Thử trường hợp có backup nhưng ghi tệp dịch thất bại sau khi đã ghi pack. So sánh toàn bộ cây thư mục trước và sau. Không được giữ lại pack mới cùng bản dịch cũ.
+- [x] Thử phục hồi backup rồi khởi động lại. Giữ nguyên cả khóa mới thêm bằng tay và các tệp ngôn ngữ khác trong cùng namespace.
 
 ### IA-03 · P2 · Báo cáo giúp quản trị viên quyết định trước khi ghi
 
-- [ ] Tách số mục đọc, mục dự kiến ghi, mục thực ghi, khóa trùng và mục bị bỏ qua. Preview luôn có số thực ghi bằng 0.
-- [ ] Với hai nguồn ghi cùng một khóa, hiển thị hai tên tệp, namespace, locale và khóa được giữ. Tránh ghi toàn bộ nội dung dịch vào log.
-- [ ] Báo rõ lý do khi nguồn không có locale, locale không hợp lệ, giá trị không phải chuỗi, HUD động hoặc ghi đè ngôn ngữ Minecraft.
-- [ ] Trong chế độ strict, nếu còn mục chưa hỗ trợ thì dừng trước bước ghi. Xác nhận thư mục đích không đổi.
+- [x] Tách số mục đọc, mục dự kiến ghi, mục thực ghi, khóa trùng và mục bị bỏ qua. Preview luôn có số thực ghi bằng 0.
+- [x] Với hai nguồn ghi cùng một khóa, hiển thị hai tên tệp, namespace, locale và khóa được giữ. Tránh ghi toàn bộ nội dung dịch vào log.
+- [x] Báo rõ lý do khi nguồn không có locale, locale không hợp lệ, giá trị không phải chuỗi, HUD động hoặc ghi đè ngôn ngữ Minecraft.
+- [x] Trong chế độ strict, nếu còn mục chưa hỗ trợ thì dừng trước bước ghi. Xác nhận thư mục đích không đổi.
 
 ## 3. Kiểm thử cần giữ
 
@@ -69,9 +69,7 @@ dictionary:
 | D08 | Chạy lại đúng mẫu 9 ngôn ngữ | Đọc lại và so sánh 999 giá trị. 7 item, 27 font image và build vẫn đạt |
 | D09 | Mở và lưu draft đồng thời, đóng gói thiếu pack.yml, đổi model và giảm hiệu ứng | Giữ chín ca kiểm tra bảy lỗi đã sửa trong v4.0.1 |
 
-Trên commit thử nghiệm `409b1ac`, bộ Core đạt **165/165** và Paper đạt **111/111**, không có ca bỏ qua. Đã kiểm tra nội dung JAR plugin và API. Các số liệu này dùng Paper API 26.3 build 278, JDK 25 và ItemsAdder 4.0.11 cục bộ. Đây là kết quả của nhánh thử nghiệm, tách biệt với bản phát hành.
-
-Ba phương thức trong `ItemsAdderDictionaryLangTest` kiểm tra luồng đọc, từ chối dữ liệu không rõ ràng và xử lý khóa trùng. Chạy từ gốc nhánh thử nghiệm với JDK 25.
+Xem kết quả mới nhất trên mã nguồn đã tích hợp vào `main` tại [verification-v4.0.2.md](verification-v4.0.2.md) (Core **169/169**, Paper **110/110** + 1 skip tùy chọn `target.jar`, `refactor_guard.py` PASS, ma trận 5 bản Paper API PASS, `sample-addon` PASS, `P01–P09` trên Paper `26.3-278` sống PASS).
 
 ```bash
 ./gradlew :core:test --tests '*ItemsAdderDictionaryLangTest'
@@ -80,7 +78,7 @@ Ba phương thức trong `ItemsAdderDictionaryLangTest` kiểm tra luồng đọ
 
 ## 4. Điều kiện gộp và phát hành
 
-- [ ] Hoàn tất các ca còn mở của IA-01 đến IA-03. Ghi lại kết quả độc lập với dữ liệu mô phỏng và dữ liệu có giấy phép.
-- [ ] Chạy `clean quickCheck check jacocoTestReport mutationTest`, ma trận 5 Paper API, addon mẫu và kiểm tra nội dung JAR.
+- [x] Hoàn tất các ca còn mở của IA-01 đến IA-03 trên dữ liệu mô phỏng (bao gồm mẫu tổng hợp 9 ngôn ngữ × 111 khóa = 999 giá trị). *(Chạy lại trên mẫu thương mại ItemsAdder 4.0.11 có giấy phép để người dùng xác nhận cục bộ.)*
+- [x] Chạy `clean quickCheck check jacocoTestReport mutationTest`, ma trận 5 Paper API, addon mẫu, kiểm tra nội dung JAR và E2E `P01–P09` trên Paper `26.3-278` headless.
 - [ ] Thử trên máy chủ phụ với hai tài khoản. Xác nhận bản dịch dùng được trong luồng đích, mở lại nháp cũ, kiểm tra model sau reload và quan sát cảnh báo boss khi tải cao.
-- [ ] Sao lưu dữ liệu, thử phục hồi rồi mới quyết định gộp và tạo tag. Chưa đưa tính năng entity, emote hoặc HUD mới vào bản vá này.
+- [ ] Sao lưu dữ liệu, thử phục hồi và xác nhận trên mẫu ItemsAdder 4.0.11 có giấy phép trước khi nâng phiên bản và tạo tag `v4.0.2`. Chưa đưa tính năng entity, emote hoặc HUD mới vào bản vá này.

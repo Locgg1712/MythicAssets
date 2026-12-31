@@ -2,9 +2,9 @@
 
 ## Kế hoạch tiếp theo · [v4.0.2](KE-HOACH-CAI-TIEN-V4.0.2.md)
 
-- [x] Thử đọc `info.dictionary-lang` trên [nhánh riêng](https://github.com/Locgg1712/MythicAssets/tree/fix/itemsadder-dictionary-lang) và đối chiếu 999 giá trị của 9 ngôn ngữ.
-- [ ] Kiểm tra tình huống đích thay đổi giữa preview và apply, cách phục hồi và báo cáo các mục bị bỏ qua.
-- [ ] Kiểm thử tích hợp và xem xét gộp bản vá. Phiên bản phát hành hiện tại vẫn là [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1).
+- [x] Tích hợp `info.dictionary-lang` (`409b1ac`), tách riêng `pt-br`/`pt_br` kèm cảnh báo (`IA-01`), và đối chiếu mẫu tổng hợp 999 giá trị / 9 ngôn ngữ.
+- [x] Bảo vệ ghi đè đích (`filesToReplace` + giữ nguyên tệp sibling, từ chối mã xác nhận cũ cho cả bản dịch, khôi phục toàn bộ cây thư mục khi lỗi giữa chừng — `IA-02`) và tách số `read`/`planned`/`written`/`duplicates`/`skipped`, không lộ nội dung dịch, báo rõ lý do `minecraft_lang_overwrite` & HUD động (`IA-03`). Xem [verification-v4.0.2.md](verification-v4.0.2.md).
+- [ ] Nghiệm thu trên máy chủ phụ với 2 tài khoản, mẫu ItemsAdder 4.0.11 có giấy phép, và tăng version/tạo tag `v4.0.2`. Phiên bản phát hành hiện tại vẫn là [v4.0.1](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.1).
 
 ## [v4.0.1 đã phát hành](KE-HOACH-CAI-TIEN-V4.0.1.md)
 

@@ -231,10 +231,14 @@ public final class ItemsAdderImporter {
                 sb.append("Plan token: ").append(planFingerprint).append('\n');
             }
             if (convertedCounts.getOrDefault("dictionary_read", 0) > 0
+                || convertedCounts.getOrDefault("dictionary_planned", 0) > 0
                 || convertedCounts.getOrDefault("dictionary_written", 0) > 0
+                || convertedCounts.getOrDefault("dictionary_duplicates", 0) > 0
                 || convertedCounts.getOrDefault("dictionary_skipped", 0) > 0) {
                 sb.append("Dictionary: read=").append(convertedCounts.getOrDefault("dictionary_read", 0))
+                    .append(", planned=").append(convertedCounts.getOrDefault("dictionary_planned", 0))
                     .append(", written=").append(convertedCounts.getOrDefault("dictionary_written", 0))
+                    .append(", duplicates=").append(convertedCounts.getOrDefault("dictionary_duplicates", 0))
                     .append(", skipped=").append(convertedCounts.getOrDefault("dictionary_skipped", 0)).append('\n');
             }
             if (!skippedEmptyNamespaces.isEmpty()) {
@@ -396,7 +400,9 @@ public final class ItemsAdderImporter {
         counts.put("sounds", 0);
         counts.put("dictionary", 0);
         counts.put("dictionary_read", 0);
+        counts.put("dictionary_planned", 0);
         counts.put("dictionary_written", 0);
+        counts.put("dictionary_duplicates", 0);
         counts.put("dictionary_skipped", 0);
 
         List<UnsupportedField> unsupported = new ArrayList<>();
@@ -465,7 +471,7 @@ public final class ItemsAdderImporter {
 
                 int unsupportedBefore = unsupported.size();
                 boolean dictionaryConverted = collectDictionaryTranslations(
-                    ns, root.get("dictionary"), relSource, translationsByNs, dictionaryOriginsByNs, counts, warnings
+                    ns, root, relSource, translationsByNs, dictionaryOriginsByNs, counts, unsupported, warnings
                 );
                 boolean hudsHandled = convertHuds(ns, root.get("huds"), relSource, doc, counts, unsupported, warnings);
                 detectLangOverwriteConflicts(ns, root.get("minecraft_lang_overwrite"), relSource, langOverwriteOriginsByNs, warnings);
@@ -478,7 +484,10 @@ public final class ItemsAdderImporter {
                         continue;
                     }
                     if (!SUPPORTED_TOP_SECTIONS.contains(key)) {
-                        unsupported.add(new UnsupportedField(relSource, key, "Section chưa được hỗ trợ tự động"));
+                        String reason = "minecraft_lang_overwrite".equals(key)
+                            ? "Ghi đè ngôn ngữ vanilla Minecraft (minecraft_lang_overwrite) cần xử lý thủ công"
+                            : "Section chưa được hỗ trợ tự động";
+                        unsupported.add(new UnsupportedField(relSource, key, reason));
                     }
                 }
 
@@ -543,6 +552,28 @@ public final class ItemsAdderImporter {
                                 warnings.add("Đường dẫn đích bản dịch đã tồn tại nhưng không phải thư mục: " + nsTransDir);
                             } else if (directoryHasFiles(nsTransDir)) {
                                 conflictingNamespaces.add("translations:" + ns);
+                                Set<String> incomingFiles = new java.util.TreeSet<>();
+                                for (String loc : nsTranslations.keySet()) {
+                                    incomingFiles.add(sanitizeIdSegment(loc) + ".yml");
+                                }
+                                List<String> filesToReplace = new ArrayList<>();
+                                List<String> preservedSiblings = new ArrayList<>();
+                                try (Stream<Path> walk = Files.walk(nsTransDir)) {
+                                    walk.filter(Files::isRegularFile)
+                                        .sorted()
+                                        .forEach(f -> {
+                                            String rel = nsTransDir.relativize(f).toString().replace('\\', '/');
+                                            if (incomingFiles.contains(rel)) {
+                                                filesToReplace.add("translations-import/" + ns + "/" + rel);
+                                            } else {
+                                                preservedSiblings.add("translations-import/" + ns + "/" + rel);
+                                            }
+                                        });
+                                }
+                                if (!filesToReplace.isEmpty()) {
+                                    warnings.add("Tệp bản dịch sẽ được thay khi dùng --overwrite: " + filesToReplace
+                                        + (preservedSiblings.isEmpty() ? "" : " (giữ nguyên: " + preservedSiblings + ")") + ".");
+                                }
                                 if (!apply || !overwriteExisting) {
                                     warnings.add("Bản dịch translations-import/" + ns + " đã tồn tại tại " + nsTransDir
                                         + " (dùng --overwrite để sao lưu và thay thế).");
@@ -599,6 +630,41 @@ public final class ItemsAdderImporter {
             }
         }
 
+        // Warn when dash and underscore locale variants coexist (e.g. pt-br and pt_br) — keep them separate
+        for (Map.Entry<String, Map<String, Map<String, String>>> nsEntry : translationsByNs.entrySet()) {
+            String ns = nsEntry.getKey();
+            Map<String, List<String>> byCanonical = new LinkedHashMap<>();
+            for (String loc : nsEntry.getValue().keySet()) {
+                byCanonical.computeIfAbsent(loc.replace('-', '_'), k -> new ArrayList<>()).add(loc);
+            }
+            for (List<String> variants : byCanonical.values()) {
+                if (variants.size() > 1) {
+                    warnings.add("Phát hiện biến thể locale dùng '-' và '_' trong namespace '" + ns + "': "
+                        + variants + ". Giữ riêng từng tệp cho đến khi quản trị viên xác nhận quy tắc ánh xạ.");
+                }
+            }
+        }
+
+        // Compute exact unique planned dictionary entries across packs + translation-only exports
+        int plannedDictionary = 0;
+        for (String ns : previews.keySet()) {
+            Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+            if (nsTranslations != null) {
+                for (Map<String, String> entries : nsTranslations.values()) {
+                    plannedDictionary += entries.size();
+                }
+            }
+        }
+        for (String ns : translationOnlyNamespaces) {
+            Map<String, Map<String, String>> nsTranslations = translationsByNs.get(ns);
+            if (nsTranslations != null) {
+                for (Map<String, String> entries : nsTranslations.values()) {
+                    plannedDictionary += entries.size();
+                }
+            }
+        }
+        counts.put("dictionary_planned", plannedDictionary);
+
         String planFingerprint = computePlanFingerprint(
             iaRoot, outputPacksDir, parsedYamlFiles, copyOpsByNs, previews,
             droppedExistingIds, unreadableTargetNamespaces, translationOnlyNamespaces
@@ -653,20 +719,18 @@ public final class ItemsAdderImporter {
             return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
                 backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
-        if (allowPartialOverwrite && !droppedExistingIds.isEmpty()) {
-            if (options.confirmedPlanToken().isEmpty()) {
-                warnings.add("Hủy import: thao tác làm mất ID hiện có " + droppedExistingIds
-                    + " bắt buộc phải kèm mã xác nhận từ preview (--force-partial --confirm " + planFingerprint + ").");
-                return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                    backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
-            }
-            if (!options.confirmedPlanToken().equals(planFingerprint)) {
-                warnings.add("Hủy import: mã xác nhận kế hoạch không khớp (đã nhận=" + options.confirmedPlanToken()
-                    + ", hiện tại=" + planFingerprint
-                    + "). YAML hoặc tệp tài nguyên nguồn/đích đã thay đổi sau khi preview, vui lòng chạy lại preview.");
-                return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
-                    backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
-            }
+        if (!options.confirmedPlanToken().isEmpty() && !options.confirmedPlanToken().equals(planFingerprint)) {
+            warnings.add("Hủy import: mã xác nhận kế hoạch không khớp (đã nhận=" + options.confirmedPlanToken()
+                + ", hiện tại=" + planFingerprint
+                + "). YAML hoặc tệp pack/bản dịch nguồn/đích đã thay đổi sau khi preview, vui lòng chạy lại preview.");
+            return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
+        }
+        if (allowPartialOverwrite && !droppedExistingIds.isEmpty() && options.confirmedPlanToken().isEmpty()) {
+            warnings.add("Hủy import: thao tác làm mất ID hiện có " + droppedExistingIds
+                + " bắt buộc phải kèm mã xác nhận từ preview (--force-partial --confirm " + planFingerprint + ").");
+            return buildReport(false, counts, unsupported, warnings, previews, missingAssets, conflictingNamespaces,
+                backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
         }
 
         Files.createDirectories(outputPacksDir);
@@ -766,6 +830,10 @@ public final class ItemsAdderImporter {
                             backupDirs, disabledItems, skippedEmptyNamespaces, droppedExistingIds, planFingerprint);
                     }
                     Files.createDirectories(stagedNsTrans);
+                    Path existingNsTrans = PackLoader.resolveSafe(transImportRoot, ns);
+                    if (existingNsTrans != null && Files.isDirectory(existingNsTrans)) {
+                        copyDirectoryTree(existingNsTrans, stagedNsTrans);
+                    }
                     for (Map.Entry<String, Map<String, String>> locEntry : nsTranslations.entrySet()) {
                         String safeLocale = sanitizeIdSegment(locEntry.getKey());
                         Files.writeString(stagedNsTrans.resolve(safeLocale + ".yml"), dumper.dump(locEntry.getValue()), StandardCharsets.UTF_8);
@@ -2105,23 +2173,84 @@ public final class ItemsAdderImporter {
         return raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_");
     }
 
+    private static final java.util.regex.Pattern VALID_LOCALE_PATTERN =
+        java.util.regex.Pattern.compile("[a-z]{2,3}([_-][a-z0-9]{2,8})*");
+
+    private static boolean isValidLocaleCode(String locale) {
+        return locale != null && locale.length() <= 35 && VALID_LOCALE_PATTERN.matcher(locale).matches();
+    }
+
     private static boolean collectDictionaryTranslations(
         String ns,
-        Object rawDictionary,
+        Map<String, Object> root,
         String relSource,
         Map<String, Map<String, Map<String, String>>> translationsByNs,
         Map<String, Map<String, Map<String, String>>> originsByNs,
         Map<String, Integer> counts,
+        List<UnsupportedField> unsupported,
         List<String> warnings
     ) {
-        if (!(rawDictionary instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
+        if (!(root.get("dictionary") instanceof Map<?, ?> dictMap) || dictMap.isEmpty()) {
             return false;
         }
-        boolean anyLocaleMap = false;
+        boolean allNestedMaps = dictMap.values().stream().allMatch(Map.class::isInstance);
+        // A flat dictionary needs an explicit locale. Never infer it from the filename.
+        // Adapt it before merging so both layouts share conflict checks and atomic writes.
+        if (!allNestedMaps) {
+            boolean hasDeclaredLang = root.get("info") instanceof Map<?, ?> info && info.containsKey("dictionary-lang");
+            if (!hasDeclaredLang) {
+                counts.merge("dictionary_read", dictMap.size(), Integer::sum);
+                counts.merge("dictionary_skipped", dictMap.size(), Integer::sum);
+                String reason = "Dictionary phẳng thiếu info.dictionary-lang — không tự suy ngôn ngữ từ tên tệp";
+                unsupported.add(new UnsupportedField(relSource, "dictionary", reason));
+                warnings.add("Bỏ qua dictionary phẳng trong " + relSource + " vì thiếu info.dictionary-lang (không tự suy ngôn ngữ từ tên tệp).");
+                return true;
+            }
+            Object rawLocale = ((Map<?, ?>) root.get("info")).get("dictionary-lang");
+            String locale = rawLocale instanceof String lang ? lang.trim().toLowerCase(Locale.ROOT) : "";
+            boolean validLocale = isValidLocaleCode(locale);
+            boolean validEntries = dictMap.entrySet().stream().allMatch(e ->
+                e.getKey() instanceof String key && !key.isBlank() && e.getValue() instanceof String);
+            if (!validLocale || !validEntries) {
+                counts.merge("dictionary_read", dictMap.size(), Integer::sum);
+                counts.merge("dictionary_skipped", dictMap.size(), Integer::sum);
+                String reason = validLocale
+                    ? "Dictionary phẳng chứa khóa rỗng hoặc giá trị không phải chuỗi"
+                    : "info.dictionary-lang không hợp lệ";
+                unsupported.add(new UnsupportedField(relSource, "dictionary", reason));
+                warnings.add("Bỏ qua dictionary trong " + relSource + (validLocale
+                    ? " vì cần các cặp khóa và giá trị dạng chuỗi."
+                    : " vì info.dictionary-lang không hợp lệ."));
+                return true;
+            }
+            dictMap = Map.of(locale, dictMap);
+        }
+        boolean anyHandled = false;
         for (Map.Entry<?, ?> e : dictMap.entrySet()) {
+            String rawLocale = String.valueOf(e.getKey());
+            String locale = rawLocale.trim().toLowerCase(Locale.ROOT);
             if (e.getValue() instanceof Map<?, ?> entries && !entries.isEmpty()) {
-                anyLocaleMap = true;
-                String locale = sanitizeIdSegment(String.valueOf(e.getKey()));
+                if (!isValidLocaleCode(locale)) {
+                    counts.merge("dictionary_read", entries.size(), Integer::sum);
+                    counts.merge("dictionary_skipped", entries.size(), Integer::sum);
+                    String reason = "Mã ngôn ngữ không hợp lệ: " + rawLocale;
+                    unsupported.add(new UnsupportedField(relSource, "dictionary." + rawLocale, reason));
+                    warnings.add("Bỏ qua dictionary." + rawLocale + " trong " + relSource + " vì mã ngôn ngữ không hợp lệ.");
+                    anyHandled = true;
+                    continue;
+                }
+                boolean validEntries = entries.entrySet().stream().allMatch(kv ->
+                    kv.getKey() instanceof String key && !key.isBlank() && kv.getValue() instanceof String);
+                if (!validEntries) {
+                    counts.merge("dictionary_read", entries.size(), Integer::sum);
+                    counts.merge("dictionary_skipped", entries.size(), Integer::sum);
+                    String reason = "Dictionary chứa khóa rỗng hoặc giá trị không phải chuỗi";
+                    unsupported.add(new UnsupportedField(relSource, "dictionary." + rawLocale, reason));
+                    warnings.add("Bỏ qua dictionary." + rawLocale + " trong " + relSource + " vì cần các cặp khóa và giá trị dạng chuỗi.");
+                    anyHandled = true;
+                    continue;
+                }
+                anyHandled = true;
                 Map<String, String> target = translationsByNs
                     .computeIfAbsent(ns, k -> new TreeMap<>())
                     .computeIfAbsent(locale, k -> new LinkedHashMap<>());
@@ -2129,14 +2258,17 @@ public final class ItemsAdderImporter {
                     .computeIfAbsent(ns, k -> new LinkedHashMap<>())
                     .computeIfAbsent(locale, k -> new LinkedHashMap<>());
                 for (Map.Entry<?, ?> kv : entries.entrySet()) {
-                    String key = String.valueOf(kv.getKey());
-                    String val = kv.getValue() == null ? "" : String.valueOf(kv.getValue());
+                    String key = (String) kv.getKey();
+                    String val = (String) kv.getValue();
                     counts.merge("dictionary_read", 1, Integer::sum);
-                    String prevSource = origins.putIfAbsent(key, relSource);
-                    if (prevSource != null && !prevSource.equals(relSource)) {
-                        warnings.add("Trùng khóa dictionary '" + locale + "." + key
-                            + "' trong namespace '" + ns + "' giữa " + prevSource + " và " + relSource
-                            + " (giữ giá trị mới nhất; kiểm tra lại để chọn ưu tiên).");
+                    String prevSource = origins.put(key, relSource);
+                    if (prevSource != null) {
+                        counts.merge("dictionary_duplicates", 1, Integer::sum);
+                        if (!prevSource.equals(relSource)) {
+                            warnings.add("Trùng khóa dictionary '" + locale + "." + key
+                                + "' trong namespace '" + ns + "' giữa " + prevSource + " và " + relSource
+                                + " (giữ khóa từ " + relSource + "; kiểm tra lại để chọn ưu tiên).");
+                        }
                     }
                     target.put(key, val);
                     counts.merge("dictionary", 1, Integer::sum);
@@ -2146,7 +2278,7 @@ public final class ItemsAdderImporter {
                 counts.merge("dictionary_skipped", 1, Integer::sum);
             }
         }
-        return anyLocaleMap;
+        return anyHandled;
     }
 
     private static void detectLangOverwriteConflicts(
@@ -2284,11 +2416,24 @@ public final class ItemsAdderImporter {
 
         List<String> countParts = new ArrayList<>();
         for (Map.Entry<String, Integer> e : report.convertedCounts().entrySet()) {
-            if (e.getValue() != null && e.getValue() > 0) {
+            if (!e.getKey().startsWith("dictionary") && e.getValue() != null && e.getValue() > 0) {
                 countParts.add(e.getKey() + "=" + e.getValue());
             }
         }
         sb.append("- Đã chuyển đổi: ").append(countParts.isEmpty() ? "(không có)" : String.join(", ", countParts)).append('\n');
+
+        int dictRead = report.convertedCounts().getOrDefault("dictionary_read", 0);
+        int dictPlanned = report.convertedCounts().getOrDefault("dictionary_planned", 0);
+        int dictWritten = report.convertedCounts().getOrDefault("dictionary_written", 0);
+        int dictDuplicates = report.convertedCounts().getOrDefault("dictionary_duplicates", 0);
+        int dictSkipped = report.convertedCounts().getOrDefault("dictionary_skipped", 0);
+        if (dictRead > 0 || dictPlanned > 0 || dictWritten > 0 || dictDuplicates > 0 || dictSkipped > 0) {
+            sb.append("- Từ điển: read=").append(dictRead)
+                .append(", planned=").append(dictPlanned)
+                .append(", written=").append(dictWritten)
+                .append(", duplicates=").append(dictDuplicates)
+                .append(", skipped=").append(dictSkipped).append('\n');
+        }
 
         if (!report.conflictingNamespaces().isEmpty()) {
             sb.append("- [BLOCKED] Xung đột namespace: ").append(report.conflictingNamespaces())
