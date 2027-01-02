@@ -215,6 +215,9 @@ public final class DeterministicPackBuilder {
         Map<String, dev.mythicassets.core.model.BbModelDefinition> allModels = new TreeMap<>();
         Map<String, dev.mythicassets.core.model.EntityDefinition> allEntities = new TreeMap<>();
         Map<String, dev.mythicassets.core.model.PackMeta> allPackMeta = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.TtfFontDefinition> allTtfFonts = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.CropDefinition> allCrops = new TreeMap<>();
+        Map<String, dev.mythicassets.core.model.WorldGenPopulatorDefinition> allWorldGen = new TreeMap<>();
         List<PackOverlaySpec> allOverlays = new ArrayList<>();
 
         List<FontImageDefinition> fontList = new ArrayList<>();
@@ -455,6 +458,23 @@ public final class DeterministicPackBuilder {
                         files, fileSources, lowerCasePaths, issues, true);
                 }
             }
+            for (dev.mythicassets.core.model.TtfFontDefinition ttf : pack.ttfFonts().values()) {
+                allTtfFonts.put(ttf.id().asString(), ttf);
+                dev.mythicassets.core.emoji.TtfFontPackager.packageFont(
+                    ttf, packDir, dev.mythicassets.core.emoji.TtfFontPackager.DEFAULT_MAX_FONT_BYTES, issues
+                ).ifPresent(packaged -> {
+                    putEntry(files, fileSources, lowerCasePaths, packaged.binaryAssetPath(),
+                        packaged.binaryBytes(), packLabel + ":" + ttf.file(), issues);
+                    putEntry(files, fileSources, lowerCasePaths, packaged.fontJsonPath(),
+                        packaged.fontJsonBytes(), "generated:ttf_font:" + ttf.id().asString(), issues);
+                });
+            }
+            for (dev.mythicassets.core.model.CropDefinition crop : pack.crops().values()) {
+                allCrops.put(crop.id().asString(), crop);
+            }
+            for (dev.mythicassets.core.model.WorldGenPopulatorDefinition wg : pack.worldgen().values()) {
+                allWorldGen.put(wg.id().asString(), wg);
+            }
         }
 
         // Cross-reference validation for equipment and effect refs on items
@@ -477,6 +497,7 @@ public final class DeterministicPackBuilder {
             }
         }
         validateBossEmoteCosmeticRefs(allBosses, allEmotes, allCosmetics, allPets, allMounts, allItems, allBlocks, allEffects, issues);
+        validateCropAndWorldGenRefs(allCrops, allWorldGen, allItems, allBlocks, issues);
 
         int minFormat = formatConfig.resolvedMinFormat().orElse(DEFAULT_FALLBACK_MIN_FORMAT);
         int maxFormat = Math.max(minFormat, formatConfig.resolvedMaxFormat().orElse(DEFAULT_FALLBACK_MAX_FORMAT));
@@ -614,9 +635,80 @@ public final class DeterministicPackBuilder {
             allMounts,
             allModels,
             allEntities,
-            allPackMeta
+            allPackMeta,
+            allTtfFonts,
+            allCrops,
+            allWorldGen
         );
         return new BuildResult(true, validation, manifest, snapshot, zipBytes);
+    }
+
+    private static void validateCropAndWorldGenRefs(
+        Map<String, dev.mythicassets.core.model.CropDefinition> allCrops,
+        Map<String, dev.mythicassets.core.model.WorldGenPopulatorDefinition> allWorldGen,
+        Map<String, ItemDefinition> allItems,
+        Map<String, CustomBlockDefinition> allBlocks,
+        List<ValidationIssue> issues
+    ) {
+        for (dev.mythicassets.core.model.CropDefinition crop : allCrops.values()) {
+            String base = "crops." + crop.id().path();
+            String seedKey = crop.seedItemId().asString();
+            if (!allItems.containsKey(seedKey)) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_CROP_INVALID, crop.sourceFile(), base + ".seed_item",
+                    "Crop " + crop.id().asString() + " tham chiếu seed item không tồn tại: " + seedKey
+                ));
+            }
+            for (int i = 0; i < crop.stages().size(); i++) {
+                String stageItem = crop.stages().get(i).displayItemId().asString();
+                if (!allItems.containsKey(stageItem)) {
+                    issues.add(ValidationIssue.error(
+                        ErrorCodes.E_CROP_INVALID, crop.sourceFile(), base + ".stages[" + i + "].item",
+                        "Crop " + crop.id().asString() + " tham chiếu stage item không tồn tại: " + stageItem
+                    ));
+                }
+            }
+            validateCropDropRefs(crop, base + ".mature_drops", crop.matureDrops(), allItems, issues);
+            validateCropDropRefs(crop, base + ".immature_drops", crop.immatureDrops(), allItems, issues);
+        }
+        for (dev.mythicassets.core.model.WorldGenPopulatorDefinition wg : allWorldGen.values()) {
+            String base = "worldgen." + wg.id().path();
+            String blockKey = wg.blockId().asString();
+            if (!allBlocks.containsKey(blockKey)) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_WORLDGEN_INVALID, wg.sourceFile(), base + ".block",
+                    "WorldGen " + wg.id().asString() + " tham chiếu custom block không tồn tại: " + blockKey
+                ));
+            }
+            if (wg.secondaryBlockId() != null && !allBlocks.containsKey(wg.secondaryBlockId().asString())) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_WORLDGEN_INVALID, wg.sourceFile(), base + ".secondary_block",
+                    "WorldGen " + wg.id().asString() + " tham chiếu secondary_block không tồn tại: " + wg.secondaryBlockId().asString()
+                ));
+            }
+        }
+    }
+
+    private static void validateCropDropRefs(
+        dev.mythicassets.core.model.CropDefinition crop,
+        String field,
+        List<dev.mythicassets.core.model.BlockDropSpec> drops,
+        Map<String, ItemDefinition> allItems,
+        List<ValidationIssue> issues
+    ) {
+        for (int i = 0; i < drops.size(); i++) {
+            String ref = drops.get(i).item();
+            if (ref == null || !ref.contains(":")) {
+                continue;
+            }
+            String norm = ref.trim().toLowerCase(Locale.ROOT);
+            if (!norm.startsWith("minecraft:") && !allItems.containsKey(norm)) {
+                issues.add(ValidationIssue.error(
+                    ErrorCodes.E_CROP_INVALID, crop.sourceFile(), field + "[" + i + "].item",
+                    "Crop " + crop.id().asString() + " tham chiếu drop item không tồn tại: " + norm
+                ));
+            }
+        }
     }
 
     private static void validateBehaviorEffectRef(

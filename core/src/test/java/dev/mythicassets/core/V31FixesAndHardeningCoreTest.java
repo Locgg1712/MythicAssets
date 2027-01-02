@@ -190,8 +190,8 @@ class V31FixesAndHardeningCoreTest {
     void a03SchemaVersionUnifiedWithLoaderAndClearRemediation(@TempDir Path tmp) throws IOException {
         assertEquals(MythicAssetsCore.SCHEMA_VERSION, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
         assertEquals(1, FormatCompatibilityMatrix.PACK_SCHEMA_VERSION);
-        assertEquals("4.0.2", FormatCompatibilityMatrix.PLUGIN_VERSION);
-        assertEquals("4.0", FormatCompatibilityMatrix.API_VERSION);
+        assertEquals("4.1.0", FormatCompatibilityMatrix.PLUGIN_VERSION);
+        assertEquals("4.1", FormatCompatibilityMatrix.API_VERSION);
 
         PackLoader loader = new PackLoader(DefaultMaterialCatalog.INSTANCE);
         for (String badSchema : List.of("schema: 2", "schema: 3", "schema: abc", "# missing schema")) {

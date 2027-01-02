@@ -45,7 +45,7 @@ public final class ItemsAdderImporter {
     private static final List<String> ALL_REGISTRY_SECTIONS = List.of(
         "items", "blocks", "furniture", "recipes", "equipment", "loots", "sounds",
         "font_images", "huds", "effects", "bosses", "emotes", "cosmetics",
-        "pets", "mounts", "models", "entities"
+        "pets", "mounts", "models", "entities", "ttf_fonts", "crops", "worldgen"
     );
 
     public record UnsupportedField(String sourceFile, String fieldPath, String reason) {

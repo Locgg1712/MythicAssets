@@ -34,6 +34,9 @@ public final class AssetRegistrySnapshot {
     private final Map<String, BbModelDefinition> models;
     private final Map<String, EntityDefinition> entities;
     private final Map<String, PackMeta> packMeta;
+    private final Map<String, TtfFontDefinition> ttfFonts;
+    private final Map<String, CropDefinition> crops;
+    private final Map<String, WorldGenPopulatorDefinition> worldgen;
 
     public AssetRegistrySnapshot(
         BuildManifest manifest,
@@ -48,7 +51,8 @@ public final class AssetRegistrySnapshot {
         Map<String, String> fontGlyphs
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -65,7 +69,8 @@ public final class AssetRegistrySnapshot {
         Map<String, LootTableDefinition> loots
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+            loots, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -83,7 +88,8 @@ public final class AssetRegistrySnapshot {
         Map<String, EffectDefinition> effects
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, effects, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+            loots, effects, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -104,7 +110,8 @@ public final class AssetRegistrySnapshot {
         Map<String, CosmeticDefinition> cosmetics
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, effects, bosses, emotes, cosmetics, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+            loots, effects, bosses, emotes, cosmetics, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -127,7 +134,8 @@ public final class AssetRegistrySnapshot {
         Map<String, MountDefinition> mounts
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, effects, bosses, emotes, cosmetics, pets, mounts, Map.of(), Map.of(), Map.of());
+            loots, effects, bosses, emotes, cosmetics, pets, mounts, Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -151,7 +159,8 @@ public final class AssetRegistrySnapshot {
         Map<String, BbModelDefinition> models
     ) {
         this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
-            loots, effects, bosses, emotes, cosmetics, pets, mounts, models, Map.of(), Map.of());
+            loots, effects, bosses, emotes, cosmetics, pets, mounts, models, Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of());
     }
 
     public AssetRegistrySnapshot(
@@ -176,6 +185,36 @@ public final class AssetRegistrySnapshot {
         Map<String, EntityDefinition> entities,
         Map<String, PackMeta> packMeta
     ) {
+        this(manifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes, fontGlyphs,
+            loots, effects, bosses, emotes, cosmetics, pets, mounts, models, entities, packMeta,
+            Map.of(), Map.of(), Map.of());
+    }
+
+    public AssetRegistrySnapshot(
+        BuildManifest manifest,
+        Map<String, ItemDefinition> items,
+        Map<String, FontImageDefinition> fontImages,
+        Map<String, HudDefinition> huds,
+        Map<String, SoundDefinition> sounds,
+        Map<String, EquipmentDefinition> equipment,
+        Map<String, CustomBlockDefinition> blocks,
+        Map<String, FurnitureDefinition> furniture,
+        Map<String, RecipeDefinition> recipes,
+        Map<String, String> fontGlyphs,
+        Map<String, LootTableDefinition> loots,
+        Map<String, EffectDefinition> effects,
+        Map<String, BossDefinition> bosses,
+        Map<String, EmoteDefinition> emotes,
+        Map<String, CosmeticDefinition> cosmetics,
+        Map<String, PetDefinition> pets,
+        Map<String, MountDefinition> mounts,
+        Map<String, BbModelDefinition> models,
+        Map<String, EntityDefinition> entities,
+        Map<String, PackMeta> packMeta,
+        Map<String, TtfFontDefinition> ttfFonts,
+        Map<String, CropDefinition> crops,
+        Map<String, WorldGenPopulatorDefinition> worldgen
+    ) {
         this.manifest = manifest;
         this.items = copyMap(items);
         this.fontImages = copyMap(fontImages);
@@ -196,6 +235,9 @@ public final class AssetRegistrySnapshot {
         this.models = copyMap(models);
         this.entities = copyMap(entities);
         this.packMeta = copyMap(packMeta);
+        this.ttfFonts = copyMap(ttfFonts);
+        this.crops = copyMap(crops);
+        this.worldgen = copyMap(worldgen);
     }
 
     public static AssetRegistrySnapshot empty() {
@@ -206,7 +248,8 @@ public final class AssetRegistrySnapshot {
             Map.of(), Map.of(), Map.of(),
             Map.of(), Map.of(), Map.of(),
             Map.of(), Map.of(), Map.of(),
-            Map.of(), Map.of()
+            Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of()
         );
     }
 
@@ -290,10 +333,23 @@ public final class AssetRegistrySnapshot {
         return packMeta;
     }
 
+    public Map<String, TtfFontDefinition> ttfFonts() {
+        return ttfFonts;
+    }
+
+    public Map<String, CropDefinition> crops() {
+        return crops;
+    }
+
+    public Map<String, WorldGenPopulatorDefinition> worldgen() {
+        return worldgen;
+    }
+
     public AssetRegistrySnapshot withManifest(BuildManifest newManifest) {
         return new AssetRegistrySnapshot(
             newManifest, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
-            fontGlyphs, loots, effects, bosses, emotes, cosmetics, pets, mounts, models, entities, packMeta
+            fontGlyphs, loots, effects, bosses, emotes, cosmetics, pets, mounts, models, entities, packMeta,
+            ttfFonts, crops, worldgen
         );
     }
 
@@ -313,6 +369,18 @@ public final class AssetRegistrySnapshot {
     public FurnitureDefinition findFurnitureByItem(AssetId itemId) {
         for (FurnitureDefinition def : furniture.values()) {
             if (def.itemId().equals(itemId)) {
+                return def;
+            }
+        }
+        return null;
+    }
+
+    public CropDefinition findCropBySeed(AssetId seedItemId) {
+        if (seedItemId == null) {
+            return null;
+        }
+        for (CropDefinition def : crops.values()) {
+            if (def.seedItemId().equals(seedItemId)) {
                 return def;
             }
         }
@@ -339,7 +407,7 @@ public final class AssetRegistrySnapshot {
             "items", "fontImages", "huds", "sounds", "equipment",
             "blocks", "furniture", "recipes", "fontGlyphs", "loots", "effects",
             "bosses", "emotes", "cosmetics", "pets", "mounts", "models",
-            "entities", "packMeta"
+            "entities", "packMeta", "ttfFonts", "crops", "worldgen"
         };
         boolean hasKnownField = obj.has("manifest");
         if (obj.has("manifest") && !obj.get("manifest").isJsonNull() && !obj.get("manifest").isJsonObject()) {
@@ -381,7 +449,10 @@ public final class AssetRegistrySnapshot {
             raw.mounts,
             raw.models,
             raw.entities,
-            raw.packMeta
+            raw.packMeta,
+            raw.ttfFonts,
+            raw.crops,
+            raw.worldgen
         );
     }
 

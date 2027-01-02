@@ -30,8 +30,11 @@ import dev.mythicassets.core.model.PackOverlaySpec;
 import dev.mythicassets.core.model.PetDefinition;
 import dev.mythicassets.core.model.PotionSpec;
 import dev.mythicassets.core.model.RecipeDefinition;
+import dev.mythicassets.core.model.CropDefinition;
 import dev.mythicassets.core.model.SoundDefinition;
+import dev.mythicassets.core.model.TtfFontDefinition;
 import dev.mythicassets.core.model.ValidationIssue;
+import dev.mythicassets.core.model.WorldGenPopulatorDefinition;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.DuplicateKeyException;
@@ -46,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -61,7 +65,7 @@ public final class PackLoader {
         "schema", "namespace", "meta", "items", "font_images", "huds",
         "sounds", "equipment", "blocks", "furniture", "recipes",
         "loots", "overlays", "effects", "bosses", "emotes", "cosmetics",
-        "pets", "mounts", "models", "entities"
+        "pets", "mounts", "models", "entities", "ttf_fonts", "crops", "worldgen"
     );
     private static final Set<String> META_KEYS = Set.of(
         "author", "license", "version", "dependencies", "standalone_ready", "uninstall_notes", "renderer"
@@ -165,6 +169,21 @@ public final class PackLoader {
         "type", "target", "drop_only_first", "ignore_spawner", "worlds", "biomes", "drops"
     );
     private static final Set<String> OVERLAY_KEYS = Set.of("directory", "min_format", "max_format");
+    private static final Set<String> TTF_FONT_KEYS = Set.of(
+        "file", "size", "oversample", "shift_x", "shift_y", "skip", "default_fallback"
+    );
+    private static final Set<String> CROP_KEYS = Set.of(
+        "seed_item", "stages", "soil", "min_light", "grow_interval_ticks", "grow_chance",
+        "bone_meal", "bone_meal_min_steps", "bone_meal_max_steps",
+        "harvest_replants", "replant_stage", "mature_drops", "immature_drops",
+        "enabled_worlds", "disabled_worlds"
+    );
+    private static final Set<String> CROP_STAGE_KEYS = Set.of("item", "scale");
+    private static final Set<String> WORLDGEN_KEYS = Set.of(
+        "kind", "block", "secondary_block", "min_y", "max_y", "vein_size",
+        "attempts_per_chunk", "chance", "replace_materials", "surface_materials",
+        "biomes", "enabled_worlds", "disabled_worlds", "salt"
+    );
 
     public record LoadOutcome(List<PackDefinition> packs, List<ValidationIssue> issues) {
     }
@@ -210,6 +229,9 @@ public final class PackLoader {
         Map<String, String> seenMountIds = new LinkedHashMap<>();
         Map<String, String> seenModelIds = new LinkedHashMap<>();
         Map<String, String> seenEntityIds = new LinkedHashMap<>();
+        Map<String, String> seenTtfFontIds = new LinkedHashMap<>();
+        Map<String, String> seenCropIds = new LinkedHashMap<>();
+        Map<String, String> seenWorldGenIds = new LinkedHashMap<>();
 
         for (Path dir : packDirs) {
             Path packYml = dir.resolve("pack.yml");
@@ -221,7 +243,8 @@ public final class PackLoader {
                 dir, packYml, sourceLabel, issues,
                 seenItemIds, seenFontIds, seenSoundIds, seenEquipmentIds,
                 seenBlockIds, seenFurnitureIds, seenRecipeIds, seenEffectIds,
-                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds, seenModelIds, seenEntityIds
+                seenBossIds, seenEmoteIds, seenCosmeticIds, seenPetIds, seenMountIds, seenModelIds, seenEntityIds,
+                seenTtfFontIds, seenCropIds, seenWorldGenIds
             );
             if (def != null) {
                 packs.add(def);
@@ -251,7 +274,10 @@ public final class PackLoader {
         Map<String, String> seenPetIds,
         Map<String, String> seenMountIds,
         Map<String, String> seenModelIds,
-        Map<String, String> seenEntityIds
+        Map<String, String> seenEntityIds,
+        Map<String, String> seenTtfFontIds,
+        Map<String, String> seenCropIds,
+        Map<String, String> seenWorldGenIds
     ) {
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(packYml)) {
@@ -323,11 +349,17 @@ public final class PackLoader {
             parseModels(packDir, namespace, source, root.get("models"), meta.defaultRenderer(), issues, seenModelIds);
         Map<AssetId, dev.mythicassets.core.model.EntityDefinition> entities =
             parseEntities(namespace, source, root.get("entities"), issues, seenEntityIds);
+        Map<AssetId, TtfFontDefinition> ttfFonts =
+            parseTtfFonts(namespace, source, root.get("ttf_fonts"), issues, seenTtfFontIds);
+        Map<AssetId, CropDefinition> crops =
+            parseCrops(namespace, source, root.get("crops"), issues, seenCropIds);
+        Map<AssetId, WorldGenPopulatorDefinition> worldgen =
+            parseWorldGen(namespace, source, root.get("worldgen"), issues, seenWorldGenIds);
 
         return new PackDefinition(
             schema, namespace, packDir, items, fonts, huds, sounds, equipment,
             blocks, furniture, recipes, loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models,
-            meta, entities
+            meta, entities, ttfFonts, crops, worldgen
         );
     }
 
@@ -2114,6 +2146,261 @@ public final class PackLoader {
                 asString(m.get("ready_message"))
             ));
             idx++;
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, TtfFontDefinition> parseTtfFonts(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, TtfFontDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "ttf_fonts", "Mục ttf_fonts phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "ttf_fonts." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_TTF_FONT_INVALID, source, field, "Định nghĩa ttf_font phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, TTF_FONT_KEYS, source, field, issues);
+            String file = asString(entry.get("file"));
+            if (file == null || file.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_TTF_FONT_INVALID, source, field + ".file", "Thiếu trường file cho ttf_font."));
+                continue;
+            }
+            double size = entry.containsKey("size") ? asDouble(entry.get("size"), -1.0) : 11.0;
+            if (!Double.isFinite(size) || size <= 0.0 || size > 128.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_TTF_FONT_INVALID, source, field + ".size", "size phải nằm trong (0, 128]: " + size));
+                size = 11.0;
+            }
+            double oversample = entry.containsKey("oversample") ? asDouble(entry.get("oversample"), -1.0) : 2.0;
+            if (!Double.isFinite(oversample) || oversample < 1.0 || oversample > 16.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_TTF_FONT_INVALID, source, field + ".oversample", "oversample phải nằm trong [1, 16]: " + oversample));
+                oversample = 2.0;
+            }
+            double shiftX = entry.containsKey("shift_x") ? asDouble(entry.get("shift_x"), Double.NaN) : 0.0;
+            double shiftY = entry.containsKey("shift_y") ? asDouble(entry.get("shift_y"), Double.NaN) : 0.0;
+            if (!Double.isFinite(shiftX) || !Double.isFinite(shiftY)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_TTF_FONT_INVALID, source, field, "shift_x/shift_y phải là số hữu hạn."));
+                shiftX = Double.isFinite(shiftX) ? shiftX : 0.0;
+                shiftY = Double.isFinite(shiftY) ? shiftY : 0.0;
+            }
+            String skip = asString(entry.get("skip"));
+            boolean defaultFallback = asBoolean(entry.get("default_fallback"), true);
+            out.put(id, new TtfFontDefinition(id, file.trim(), size, oversample, shiftX, shiftY, skip, defaultFallback, source));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, CropDefinition> parseCrops(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, CropDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "crops", "Mục crops phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "crops." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field, "Định nghĩa crop phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, CROP_KEYS, source, field, issues);
+            String seedRaw = asString(entry.get("seed_item"));
+            if (seedRaw == null || seedRaw.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".seed_item", "Thiếu trường seed_item cho crop."));
+                continue;
+            }
+            AssetId seedId = parseRefId(namespace, seedRaw, source, field + ".seed_item", issues);
+            if (seedId == null) {
+                continue;
+            }
+            Object stagesRaw = entry.get("stages");
+            List<CropDefinition.CropStageSpec> stages = new ArrayList<>();
+            if (!(stagesRaw instanceof List<?> stageList) || stageList.size() < 2) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".stages", "Crop phải có ít nhất 2 stage."));
+                continue;
+            }
+            for (int i = 0; i < stageList.size(); i++) {
+                String sf = field + ".stages[" + i + "]";
+                if (!(stageList.get(i) instanceof Map<?, ?> smRaw)) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, sf, "Mỗi stage phải là mapping."));
+                    continue;
+                }
+                Map<String, Object> sm = (Map<String, Object>) smRaw;
+                checkUnknownKeys(sm, CROP_STAGE_KEYS, source, sf, issues);
+                String itemRaw = asString(sm.get("item"));
+                if (itemRaw == null || itemRaw.isBlank()) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, sf + ".item", "Thiếu item hiển thị cho stage."));
+                    continue;
+                }
+                AssetId stageItem = parseRefId(namespace, itemRaw, source, sf + ".item", issues);
+                if (stageItem == null) {
+                    continue;
+                }
+                double scale = sm.containsKey("scale") ? asDouble(sm.get("scale"), -1.0) : 1.0;
+                if (!Double.isFinite(scale) || scale <= 0.0 || scale > 8.0) {
+                    issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, sf + ".scale", "scale phải nằm trong (0, 8]: " + scale));
+                    scale = 1.0;
+                }
+                stages.add(new CropDefinition.CropStageSpec(stageItem, scale));
+            }
+            if (stages.size() < 2) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".stages", "Crop không đủ 2 stage hợp lệ."));
+                continue;
+            }
+            List<String> soil = asStringList(entry.get("soil"));
+            int minLight = entry.containsKey("min_light") ? asInt(entry.get("min_light"), -1) : 9;
+            if (minLight < 0 || minLight > 15) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".min_light", "min_light phải nằm trong [0, 15]: " + minLight));
+                minLight = Math.max(0, Math.min(15, minLight));
+            }
+            int intervalTicks = entry.containsKey("grow_interval_ticks") ? asInt(entry.get("grow_interval_ticks"), 600) : 600;
+            if (intervalTicks < 20) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".grow_interval_ticks", "grow_interval_ticks phải >= 20."));
+                intervalTicks = 20;
+            }
+            double growChance = entry.containsKey("grow_chance") ? asDouble(entry.get("grow_chance"), -1.0) : 0.35;
+            if (!Double.isFinite(growChance) || growChance <= 0.0 || growChance > 1.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".grow_chance", "grow_chance phải nằm trong (0, 1]: " + growChance));
+                growChance = 0.35;
+            }
+            boolean boneMeal = asBoolean(entry.get("bone_meal"), true);
+            int bmMin = entry.containsKey("bone_meal_min_steps") ? asInt(entry.get("bone_meal_min_steps"), 1) : 1;
+            int bmMax = entry.containsKey("bone_meal_max_steps") ? asInt(entry.get("bone_meal_max_steps"), Math.max(1, bmMin)) : Math.max(2, bmMin);
+            if (bmMin < 1 || bmMax < bmMin) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field, "bone_meal_min_steps/max_steps không hợp lệ (1 <= min <= max)."));
+                bmMin = Math.max(1, bmMin);
+                bmMax = Math.max(bmMin, bmMax);
+            }
+            boolean replants = asBoolean(entry.get("harvest_replants"), false);
+            int replantStage = entry.containsKey("replant_stage") ? asInt(entry.get("replant_stage"), 0) : 0;
+            if (replantStage < 0 || replantStage >= stages.size()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_CROP_INVALID, source, field + ".replant_stage", "replant_stage vượt số stage."));
+                replantStage = 0;
+            }
+            List<BlockDropSpec> matureDrops = parseBlockDrops(entry.get("mature_drops"), source, field + ".mature_drops", issues);
+            List<BlockDropSpec> immatureDrops = parseBlockDrops(entry.get("immature_drops"), source, field + ".immature_drops", issues);
+            List<String> enabledWorlds = asStringList(entry.get("enabled_worlds"));
+            List<String> disabledWorlds = asStringList(entry.get("disabled_worlds"));
+            out.put(id, new CropDefinition(
+                id, seedId, stages, soil, minLight, intervalTicks, growChance,
+                boneMeal, bmMin, bmMax, replants, replantStage,
+                matureDrops, immatureDrops, enabledWorlds, disabledWorlds, source
+            ));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<AssetId, WorldGenPopulatorDefinition> parseWorldGen(
+        String namespace, String source, Object raw,
+        List<ValidationIssue> issues, Map<String, String> seenIds
+    ) {
+        Map<AssetId, WorldGenPopulatorDefinition> out = new LinkedHashMap<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof Map<?, ?> section)) {
+            issues.add(ValidationIssue.error(ErrorCodes.E_SCHEMA_INVALID, source, "worldgen", "Mục worldgen phải là mapping."));
+            return out;
+        }
+        for (String key : sortedKeys(section)) {
+            String field = "worldgen." + key;
+            AssetId id = safeId(namespace, key, source, field, issues);
+            if (id == null || !checkUniqueId(seenIds, id, source, field, issues)) {
+                continue;
+            }
+            if (!(section.get(key) instanceof Map<?, ?> entryRaw)) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field, "Định nghĩa worldgen phải là mapping."));
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryRaw;
+            checkUnknownKeys(entry, WORLDGEN_KEYS, source, field, issues);
+            String kindRaw = asString(entry.get("kind"));
+            WorldGenPopulatorDefinition.PopulatorKind kind;
+            try {
+                kind = kindRaw == null
+                    ? WorldGenPopulatorDefinition.PopulatorKind.ORE
+                    : WorldGenPopulatorDefinition.PopulatorKind.valueOf(kindRaw.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field + ".kind",
+                    "Loại worldgen không hợp lệ: " + kindRaw + " (ORE|SURFACE|CAVE|TREE)"));
+                continue;
+            }
+            String blockRaw = asString(entry.get("block"));
+            if (blockRaw == null || blockRaw.isBlank()) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field + ".block", "Thiếu trường block cho worldgen."));
+                continue;
+            }
+            AssetId blockId = parseRefId(namespace, blockRaw, source, field + ".block", issues);
+            if (blockId == null) {
+                continue;
+            }
+            AssetId secondaryBlockId = null;
+            String secRaw = asString(entry.get("secondary_block"));
+            if (secRaw != null && !secRaw.isBlank()) {
+                secondaryBlockId = parseRefId(namespace, secRaw, source, field + ".secondary_block", issues);
+                if (secondaryBlockId == null) {
+                    continue;
+                }
+            }
+            int minY = entry.containsKey("min_y") ? asInt(entry.get("min_y"), -32) : -32;
+            int maxY = entry.containsKey("max_y") ? asInt(entry.get("max_y"), 64) : 64;
+            if (minY < -64 || maxY > 320 || minY > maxY) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field,
+                    "Khoảng min_y..max_y không hợp lệ ([-64, 320] và min_y <= max_y): " + minY + ".." + maxY));
+                minY = Math.max(-64, Math.min(minY, maxY));
+                maxY = Math.min(320, Math.max(minY, maxY));
+            }
+            int veinSize = entry.containsKey("vein_size") ? asInt(entry.get("vein_size"), 4) : 4;
+            if (veinSize < 1 || veinSize > 32) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field + ".vein_size", "vein_size phải nằm trong [1, 32]: " + veinSize));
+                veinSize = Math.max(1, Math.min(32, veinSize));
+            }
+            int attempts = entry.containsKey("attempts_per_chunk") ? asInt(entry.get("attempts_per_chunk"), 2) : 2;
+            if (attempts < 1 || attempts > 32) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field + ".attempts_per_chunk", "attempts_per_chunk phải nằm trong [1, 32]: " + attempts));
+                attempts = Math.max(1, Math.min(32, attempts));
+            }
+            double chance = entry.containsKey("chance") ? asDouble(entry.get("chance"), -1.0) : 1.0;
+            if (!Double.isFinite(chance) || chance <= 0.0 || chance > 1.0) {
+                issues.add(ValidationIssue.error(ErrorCodes.E_WORLDGEN_INVALID, source, field + ".chance", "chance phải nằm trong (0, 1]: " + chance));
+                chance = 1.0;
+            }
+            List<String> replaceMats = asStringList(entry.get("replace_materials"));
+            List<String> surfaceMats = asStringList(entry.get("surface_materials"));
+            List<String> biomes = asStringList(entry.get("biomes"));
+            List<String> enabledWorlds = asStringList(entry.get("enabled_worlds"));
+            List<String> disabledWorlds = asStringList(entry.get("disabled_worlds"));
+            long salt = asLong(entry.get("salt"), 0L);
+            out.put(id, new WorldGenPopulatorDefinition(
+                id, kind, blockId, secondaryBlockId, minY, maxY, veinSize, attempts, chance,
+                replaceMats, surfaceMats, biomes, enabledWorlds, disabledWorlds, salt, source
+            ));
         }
         return out;
     }

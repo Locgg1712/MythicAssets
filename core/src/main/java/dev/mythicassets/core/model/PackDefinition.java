@@ -30,7 +30,10 @@ public record PackDefinition(
     Map<AssetId, MountDefinition> mounts,
     Map<AssetId, BbModelDefinition> models,
     PackMeta meta,
-    Map<AssetId, EntityDefinition> entities
+    Map<AssetId, EntityDefinition> entities,
+    Map<AssetId, TtfFontDefinition> ttfFonts,
+    Map<AssetId, CropDefinition> crops,
+    Map<AssetId, WorldGenPopulatorDefinition> worldgen
 ) {
     public PackDefinition(
         int schema,
@@ -47,7 +50,7 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             Map.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -67,7 +70,7 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             loots, overlays, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -88,7 +91,7 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             loots, overlays, effects, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -112,7 +115,7 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             loots, overlays, effects, bosses, emotes, cosmetics, Map.of(), Map.of(), Map.of(),
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -138,7 +141,7 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, Map.of(),
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition(
@@ -165,7 +168,36 @@ public record PackDefinition(
     ) {
         this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
             loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models,
-            PackMeta.EMPTY, Map.of());
+            PackMeta.EMPTY, Map.of(), Map.of(), Map.of(), Map.of());
+    }
+
+    public PackDefinition(
+        int schema,
+        String namespace,
+        Path packDir,
+        Map<AssetId, ItemDefinition> items,
+        Map<AssetId, FontImageDefinition> fontImages,
+        Map<AssetId, HudDefinition> huds,
+        Map<AssetId, SoundDefinition> sounds,
+        Map<AssetId, EquipmentDefinition> equipment,
+        Map<AssetId, CustomBlockDefinition> blocks,
+        Map<AssetId, FurnitureDefinition> furniture,
+        Map<AssetId, RecipeDefinition> recipes,
+        Map<AssetId, LootTableDefinition> loots,
+        List<PackOverlaySpec> overlays,
+        Map<AssetId, EffectDefinition> effects,
+        Map<AssetId, BossDefinition> bosses,
+        Map<AssetId, EmoteDefinition> emotes,
+        Map<AssetId, CosmeticDefinition> cosmetics,
+        Map<AssetId, PetDefinition> pets,
+        Map<AssetId, MountDefinition> mounts,
+        Map<AssetId, BbModelDefinition> models,
+        PackMeta meta,
+        Map<AssetId, EntityDefinition> entities
+    ) {
+        this(schema, namespace, packDir, items, fontImages, huds, sounds, equipment, blocks, furniture, recipes,
+            loots, overlays, effects, bosses, emotes, cosmetics, pets, mounts, models,
+            meta, entities, Map.of(), Map.of(), Map.of());
     }
 
     public PackDefinition {
@@ -190,5 +222,8 @@ public record PackDefinition(
         models = models == null ? Map.of() : Map.copyOf(models);
         meta = meta == null ? PackMeta.EMPTY : meta;
         entities = entities == null ? Map.of() : Map.copyOf(entities);
+        ttfFonts = ttfFonts == null ? Map.of() : Map.copyOf(ttfFonts);
+        crops = crops == null ? Map.of() : Map.copyOf(crops);
+        worldgen = worldgen == null ? Map.of() : Map.copyOf(worldgen);
     }
 }

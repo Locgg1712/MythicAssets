@@ -204,14 +204,17 @@ class V40CreatorStudioAndEcosystemCoreTest {
         Files.writeString(catalog, "{broken", StandardCharsets.UTF_8);
         assertFalse(CreatorStudioPipeline.publishToCatalog(catalog, entry1, zipBytes, defPkg.manifest(), SECRET, null).ok());
 
-        // Valid publish + replace existing entry v1.0.0 -> v1.1.0
+        // Valid publish + replace existing entry v1.0.0 -> v1.1.0 (properly re-signed for 1.1.0)
         Files.delete(catalog);
         assertTrue(CreatorStudioPipeline.publishToCatalog(catalog, entry1, zipBytes, defPkg.manifest(), SECRET, null).ok());
+        var defPkg2 = CreatorStudioPipeline.packageAndSign(packs, dist, "def_ver", "1.1.0", "k1", SECRET, 200L);
+        assertTrue(defPkg2.ok());
+        byte[] zipBytes2 = Files.readAllBytes(defPkg2.archivePath());
         var entry2 = new PackCatalogIndex.CatalogEntry(
             "def_ver", "1.1.0", "Tester", "MIT", List.of(), List.of("def_ver"), List.of(),
-            defPkg.manifest().sha256(), "", "", false
+            defPkg2.manifest().sha256(), "", "", false
         );
-        var replaced = CreatorStudioPipeline.publishToCatalog(catalog, entry2, zipBytes, defPkg.manifest(), SECRET, null);
+        var replaced = CreatorStudioPipeline.publishToCatalog(catalog, entry2, zipBytes2, defPkg2.manifest(), SECRET, null);
         assertTrue(replaced.ok());
         assertEquals(1, replaced.catalog().size());
         assertEquals("1.1.0", replaced.catalog().get(0).version());

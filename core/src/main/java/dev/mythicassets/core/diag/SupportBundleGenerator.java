@@ -60,6 +60,9 @@ public final class SupportBundleGenerator {
         "(?i)([?&](?:token|sig|signature|key|secret|password|x-amz-signature|x-amz-credential)=)[^&\\s#]+"
     );
     private static final Pattern BEARER_HEADER = Pattern.compile("(?i)(Bearer\\s+)[A-Za-z0-9._\\-]+");
+    private static final Pattern SIGNING_KEY_SECRET = Pattern.compile(
+        "(?i)((?:studio[-_]?signing[-_]?key|signing[-_]?key|hmac[-_]?secret|secret[-_]?key)\\s*[:=]\\s*)[A-Fa-f0-9A-Za-z._/+=-]{12,}"
+    );
     private static final Pattern PRIVATE_IPV4 = Pattern.compile(
         "\\b(?:10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})\\b"
     );
@@ -75,6 +78,7 @@ public final class SupportBundleGenerator {
         }
         String out = SECRET_PARAM.matcher(raw).replaceAll("$1<redacted>");
         out = BEARER_HEADER.matcher(out).replaceAll("$1<redacted>");
+        out = SIGNING_KEY_SECRET.matcher(out).replaceAll("$1<redacted>");
         out = PRIVATE_IPV4.matcher(out).replaceAll("<private-ip>");
         out = UNIX_HOME.matcher(out).replaceAll("<home>");
         out = WIN_HOME.matcher(out).replaceAll("<home>");
