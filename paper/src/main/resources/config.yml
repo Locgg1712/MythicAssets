@@ -124,3 +124,17 @@ build:
     enabled: false
     max-entries: 8
     max-mb: 64
+
+crops:
+  # Enable display-backed custom crops stored in chunk PDC.
+  enabled: true
+  # Ticks between budgeted growth evaluations across loaded chunks.
+  tick-interval-ticks: 200
+  # Maximum crops checked per growth tick cycle.
+  max-checks-per-tick: 64
+
+worldgen:
+  # Enable deterministic custom worldgen populators (ORE, SURFACE, CAVE, TREE).
+  enabled: true
+  # Maximum custom block placements queued per chunk during population.
+  max-placements-per-chunk: 64

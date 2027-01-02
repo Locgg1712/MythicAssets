@@ -49,7 +49,7 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
     );
 
     private static final List<String> LIST_CATEGORIES = List.of(
-        "items", "blocks", "furniture", "fonts", "huds", "effects", "bosses", "emotes", "cosmetics",
+        "items", "blocks", "furniture", "fonts", "ttf_fonts", "crops", "worldgen", "huds", "effects", "bosses", "emotes", "cosmetics",
         "pets", "mounts", "models", "entities", "sounds", "recipes", "loots", "builds"
     );
 
@@ -396,6 +396,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             case "blocks" -> new ArrayList<>(snap.blocks().keySet());
             case "furniture" -> new ArrayList<>(snap.furniture().keySet());
             case "fonts" -> new ArrayList<>(snap.fontImages().keySet());
+            case "ttf_fonts" -> new ArrayList<>(snap.ttfFonts().keySet());
+            case "crops" -> new ArrayList<>(snap.crops().keySet());
+            case "worldgen" -> new ArrayList<>(snap.worldgen().keySet());
             case "huds" -> new ArrayList<>(snap.huds().keySet());
             case "effects" -> new ArrayList<>(snap.effects().keySet());
             case "bosses" -> new ArrayList<>(snap.bosses().keySet());
@@ -1398,8 +1401,11 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("Cú pháp: /ma studio audit <pack>");
                     return true;
                 }
-                var report = dev.mythicassets.core.studio.CreatorStudioPipeline.auditPack(packsDir, args[2]);
-                sender.sendMessage(report.formatSummary());
+                String packId = args[2];
+                runStudioAsyncOrInline(sender, () -> {
+                    var report = dev.mythicassets.core.studio.CreatorStudioPipeline.auditPack(packsDir, packId);
+                    replyStudio(sender, report.formatSummary());
+                });
             }
             case "package" -> {
                 if (args.length < 3) {
@@ -1410,34 +1416,59 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("[MythicAssets] Studio dist chưa sẵn sàng (dataFolder null).");
                     return true;
                 }
+                String packId = args[2];
                 String version = args.length >= 4 ? args[3] : "1.0.0";
-                try {
-                    byte[] secretKey = loadOrCreateStudioSigningKey(dataDir.resolve("studio-signing.key"));
-                    var pkg = dev.mythicassets.core.studio.CreatorStudioPipeline.packageAndSign(
-                        packsDir,
-                        dataDir.resolve("studio-dist"),
-                        args[2],
-                        version,
-                        "local-studio",
-                        secretKey,
-                        System.currentTimeMillis()
-                    );
-                    if (!pkg.ok()) {
-                        sender.sendMessage("[MythicAssets] " + pkg.message());
-                        return true;
+                runStudioAsyncOrInline(sender, () -> {
+                    try {
+                        byte[] secretKey = loadOrCreateStudioSigningKey(dataDir.resolve("studio-signing.key"));
+                        var pkg = dev.mythicassets.core.studio.CreatorStudioPipeline.packageAndSign(
+                            packsDir,
+                            dataDir.resolve("studio-dist"),
+                            packId,
+                            version,
+                            "local-studio",
+                            secretKey,
+                            System.currentTimeMillis()
+                        );
+                        if (!pkg.ok()) {
+                            replyStudio(sender, "[MythicAssets] " + pkg.message());
+                            return;
+                        }
+                        var verify = dev.mythicassets.core.studio.CreatorStudioPipeline.verifyArchive(
+                            pkg.archivePath(), pkg.manifestPath(), secretKey
+                        );
+                        replyStudio(sender, "[MythicAssets] " + pkg.message()
+                            + " | signed=" + pkg.manifest().algorithm() + " | verified=" + verify.ok());
+                    } catch (Exception ex) {
+                        replyStudio(sender, "[MythicAssets] Đóng gói thất bại: " + ex.getMessage());
                     }
-                    boolean verified = dev.mythicassets.core.catalog.CatalogBundleSigner.verify(
-                        pkg.manifest(), java.nio.file.Files.readAllBytes(pkg.archivePath()), secretKey
-                    );
-                    sender.sendMessage("[MythicAssets] " + pkg.message()
-                        + " | signed=" + pkg.manifest().algorithm() + " | verified=" + verified);
-                } catch (Exception ex) {
-                    sender.sendMessage("[MythicAssets] Đóng gói thất bại: " + ex.getMessage());
-                }
+                });
             }
             default -> sender.sendMessage("Cú pháp: /ma studio <status|audit <pack>|package <pack> [version]>");
         }
         return true;
+    }
+
+    private void runStudioAsyncOrInline(CommandSender sender, Runnable task) {
+        if (Bukkit.getServer() != null && Bukkit.getScheduler() != null) {
+            long gen = plugin.getLifecycleEpoch();
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                if (!plugin.isEpochActive(gen)) {
+                    return;
+                }
+                task.run();
+            });
+            return;
+        }
+        task.run();
+    }
+
+    private void replyStudio(CommandSender sender, String message) {
+        if (Bukkit.getServer() != null && Bukkit.getScheduler() != null) {
+            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
+            return;
+        }
+        sender.sendMessage(message);
     }
 
     private static byte[] loadOrCreateStudioSigningKey(Path keyFile) throws java.io.IOException {
@@ -1454,6 +1485,12 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             java.nio.file.Files.createDirectories(parent);
         }
         java.nio.file.Files.writeString(keyFile, java.util.HexFormat.of().formatHex(key), java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            java.nio.file.Files.setPosixFilePermissions(
+                keyFile, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")
+            );
+        } catch (UnsupportedOperationException | java.io.IOException ignored) {
+        }
         return key;
     }
 
@@ -1695,6 +1732,9 @@ public final class MaCommand implements CommandExecutor, TabCompleter {
             + " Furniture=" + snap.furniture().size()
             + " Recipes=" + snap.recipes().size()
             + " Loots=" + snap.loots().size()
+            + " Crops=" + snap.crops().size()
+            + " WorldGen=" + snap.worldgen().size()
+            + " TtfFonts=" + snap.ttfFonts().size()
             + "\n  Auto-Updater: " + (plugin.getItemAutoUpdater().isEnabled()
                 ? "ENABLED (" + plugin.getItemAutoUpdater().getEnchantmentMode() + ")" : "DISABLED")
             + "\n  Delivery Mode: " + plugin.getDeliveryManager().getDeliveryModeLabel()

@@ -125,7 +125,10 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
     private volatile dev.mythicassets.core.zip.PackBuildCache packBuildCache;
     private volatile boolean buildCacheEnabled = false;
     private final Object namespaceMutationLock = new Object();
+    private dev.mythicassets.paper.world.CustomCropManager customCropManager;
+    private dev.mythicassets.paper.world.WorldGenManager worldGenManager;
     private org.bukkit.scheduler.BukkitTask msptSamplerTask;
+    private org.bukkit.scheduler.BukkitTask cropGrowthTask;
 
     @Override
     public void onEnable() {
@@ -223,8 +226,11 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         applyEmojiConfig();
         this.protectionService = loadProtectionService();
         this.customBlockManager = new CustomBlockManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
+        this.customCropManager = new dev.mythicassets.paper.world.CustomCropManager(this, itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, protectionService);
+        this.worldGenManager = new dev.mythicassets.paper.world.WorldGenManager(this::getActiveSnapshot, customBlockManager);
         this.extendedLootListener = new ExtendedLootListener(this, itemFactory, customBlockManager, mythicMobsHook, this::getActiveSnapshot, this::getEmojiReplacer);
         applyBlockToolConfig();
+        applyCropAndWorldGenConfig();
         this.bossEncounterManager = new BossEncounterManager(
             this, itemFactory, customBlockManager, effectManager, betterModelHook, mythicMobsHook,
             rewardLedger, this::getActiveSnapshot, this::getEmojiReplacer,
@@ -289,6 +295,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         pm.registerEvents(bossEncounterManager, this);
         pm.registerEvents(new ItemBehaviorListener(itemFactory, this::getActiveSnapshot, this::getEmojiReplacer, effectManager), this);
         pm.registerEvents(customBlockManager, this);
+        pm.registerEvents(customCropManager, this);
+        pm.registerEvents(worldGenManager, this);
         pm.registerEvents(extendedLootListener, this);
         pm.registerEvents(furnitureManager, this);
         pm.registerEvents(hudManager, this);
@@ -311,6 +319,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         buildStore.loadActive().ifPresent(this::activateBuildOnMainThread);
         hudManager.start();
         startMsptSampler();
+        worldGenManager.attachToLoadedWorlds();
+        restartCropGrowthTicker();
 
         String serverMc = PaperRuntimeCompat.detectServerMinecraftVersion();
         PaperRuntimeCompat.SupportTier supportTier = PaperRuntimeCompat.classifyVersion(serverMc);
@@ -353,6 +363,13 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         if (msptSamplerTask != null) {
             msptSamplerTask.cancel();
             msptSamplerTask = null;
+        }
+        if (cropGrowthTask != null) {
+            cropGrowthTask.cancel();
+            cropGrowthTask = null;
+        }
+        if (worldGenManager != null) {
+            worldGenManager.detachFromLoadedWorlds();
         }
         if (bossEncounterManager != null) {
             bossEncounterManager.cancelAll();
@@ -407,6 +424,8 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         applyItemUpdaterConfig();
         applyEmojiConfig();
         applyBlockToolConfig();
+        applyCropAndWorldGenConfig();
+        restartCropGrowthTicker();
         applyBossAndWardrobeConfig();
         reloadProtectionService();
 
@@ -698,6 +717,44 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         if (extendedLootListener != null) {
             extendedLootListener.setFortuneBonusPerLevel(fortuneBonus);
         }
+    }
+
+    private void applyCropAndWorldGenConfig() {
+        double fortuneBonus = getConfig().getDouble("blocks.fortune-bonus-per-level", BlockLootCalculator.DEFAULT_FORTUNE_BONUS_PER_LEVEL);
+        if (customCropManager != null) {
+            customCropManager.reloadConfig(
+                getConfig().getBoolean("crops.enabled", true),
+                getConfig().getInt("crops.max-checks-per-tick", 64),
+                fortuneBonus
+            );
+        }
+        if (worldGenManager != null) {
+            worldGenManager.reloadConfig(
+                getConfig().getBoolean("worldgen.enabled", true),
+                getConfig().getInt("worldgen.max-placements-per-chunk", 64)
+            );
+        }
+    }
+
+    private void restartCropGrowthTicker() {
+        if (cropGrowthTask != null) {
+            cropGrowthTask.cancel();
+            cropGrowthTask = null;
+        }
+        if (customCropManager == null || !customCropManager.isEnabled() || Bukkit.getServer() == null) {
+            return;
+        }
+        long interval = Math.max(20L, getConfig().getLong("crops.tick-interval-ticks", 200L));
+        cropGrowthTask = Bukkit.getScheduler().runTaskTimer(
+            this,
+            () -> {
+                if (customCropManager != null && customCropManager.isEnabled()) {
+                    customCropManager.tickLoadedChunks(Bukkit.getWorlds());
+                }
+            },
+            interval,
+            interval
+        );
     }
 
     public long getMigrationChunkBudgetMs() {
@@ -1051,6 +1108,31 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
         return wardrobeManager == null ? 0 : wardrobeManager.activeGroupPoseCount();
     }
 
+    @Override
+    public Collection<AssetId> listCropIds() {
+        return activeSnapshot.crops().values().stream().map(dev.mythicassets.core.model.CropDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listWorldGenIds() {
+        return activeSnapshot.worldgen().values().stream().map(dev.mythicassets.core.model.WorldGenPopulatorDefinition::id).toList();
+    }
+
+    @Override
+    public Collection<AssetId> listTtfFontIds() {
+        return activeSnapshot.ttfFonts().values().stream().map(dev.mythicassets.core.model.TtfFontDefinition::id).toList();
+    }
+
+    @Override
+    public Optional<AssetId> getCropAt(org.bukkit.block.Block block) {
+        return customCropManager == null ? Optional.empty() : customCropManager.getCropAt(block);
+    }
+
+    @Override
+    public boolean plantCustomCrop(org.bukkit.Location location, AssetId cropId) {
+        return customCropManager != null && customCropManager.plantCrop(location, cropId);
+    }
+
     // --- Internal accessors ---
 
     public NamespacedKey getItemIdKey() {
@@ -1135,6 +1217,14 @@ public final class MythicAssetsPlugin extends JavaPlugin implements MythicAssets
 
     public CustomBlockManager getCustomBlockManager() {
         return customBlockManager;
+    }
+
+    public dev.mythicassets.paper.world.CustomCropManager getCustomCropManager() {
+        return customCropManager;
+    }
+
+    public dev.mythicassets.paper.world.WorldGenManager getWorldGenManager() {
+        return worldGenManager;
     }
 
     public ExtendedLootListener getExtendedLootListener() {

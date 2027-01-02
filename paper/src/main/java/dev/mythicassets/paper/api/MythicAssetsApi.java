@@ -193,7 +193,8 @@ public interface MythicAssetsApi {
             case "bettermodel" -> isBetterModelAvailable();
             case "mythicmobs" -> isMythicMobsAvailable();
             case "data_write" -> !isDataWriteLocked();
-            case "entities", "effects", "wardrobe", "pack_catalog", "i18n" -> true;
+            case "entities", "effects", "wardrobe", "pack_catalog", "i18n",
+                 "crops", "worldgen", "ttf_fonts" -> true;
             default -> false;
         };
     }
@@ -203,9 +204,11 @@ public interface MythicAssetsApi {
             return true;
         }
         return switch (operation.trim().toLowerCase(java.util.Locale.ROOT)) {
-            case "find", "list", "listitemids", "listmodelids", "listentityids", "replaceemojis",
-                 "findfontglyph", "registryversion", "activebuildid", "hascapability",
-                 "apiversion", "schemaversion", "dataformatversion", "isdatawritelocked" -> false;
+            case "find", "list", "listitemids", "listmodelids", "listentityids",
+                 "listcropids", "listworldgenids", "listttffontids",
+                 "replaceemojis", "findfontglyph", "registryversion", "activebuildid",
+                 "hascapability", "apiversion", "schemaversion", "dataformatversion",
+                 "isdatawritelocked" -> false;
             default -> true;
         };
     }
@@ -214,13 +217,34 @@ public interface MythicAssetsApi {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String cap : java.util.List.of(
             "standalone_models", "bettermodel", "mythicmobs", "data_write",
-            "entities", "effects", "wardrobe", "pack_catalog", "i18n"
+            "entities", "effects", "wardrobe", "pack_catalog", "i18n",
+            "crops", "worldgen", "ttf_fonts"
         )) {
             if (hasCapability(cap)) {
                 out.add(cap);
             }
         }
         return java.util.Collections.unmodifiableSet(out);
+    }
+
+    default Collection<AssetId> listCropIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listWorldGenIds() {
+        return java.util.List.of();
+    }
+
+    default Collection<AssetId> listTtfFontIds() {
+        return java.util.List.of();
+    }
+
+    default Optional<AssetId> getCropAt(org.bukkit.block.Block block) {
+        return Optional.empty();
+    }
+
+    default boolean plantCustomCrop(org.bukkit.Location location, AssetId cropId) {
+        return false;
     }
 
     default boolean canTriggerEffect(AssetId effectId) {

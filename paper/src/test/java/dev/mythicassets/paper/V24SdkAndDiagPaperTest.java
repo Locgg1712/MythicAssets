@@ -60,7 +60,7 @@ class V24SdkAndDiagPaperTest {
     @Test
     void c43C44C45ApiVersionCapabilitiesThreadSafetyAndNpcCancel() {
         MythicAssetsApi api = minimalApi(true, false, false);
-        assertEquals("4.0", api.apiVersion());
+        assertEquals("4.1", api.apiVersion());
         assertEquals(1, api.schemaVersion());
         assertEquals(3, api.dataFormatVersion());
 
