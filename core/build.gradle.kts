@@ -19,6 +19,14 @@ publishing {
         create<MavenPublication>("mavenCore") {
             from(components["java"])
             artifactId = "mythicassets-core"
+            pom {
+                licenses {
+                    license {
+                        name.set("MIT License")
+                        url.set("https://opensource.org/licenses/MIT")
+                    }
+                }
+            }
         }
     }
 }

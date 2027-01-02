@@ -180,6 +180,14 @@ publishing {
         create<MavenPublication>("mavenApi") {
             artifact(apiJar)
             artifactId = "mythicassets-api"
+            pom {
+                licenses {
+                    license {
+                        name.set("MIT License")
+                        url.set("https://opensource.org/licenses/MIT")
+                    }
+                }
+            }
         }
     }
 }

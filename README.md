@@ -1,5 +1,7 @@
 # MythicAssets
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Standalone **Paper 26.1–26.4.1** (+ **1.21.4–1.21.11** backwards compatibility) custom-assets plugin providing deterministic resource pack building, strict validation, multi-era `pack.mcmeta` generation, BetterModel/ZIP merging, atomic versioned rollbacks, custom items/armor/blocks/furniture/recipes/HUDs/emojis/sounds, embedded HTTP pack delivery, an in-game GUI browser, and an ItemsAdder dry-run migrator.
 
 > Clean-room original implementation (`:core` targets Java 21 bytecode; `:paper` targets Java 25 on Paper 26.x and Java 21 on Paper 1.21.4+). Zero hard dependencies on ItemsAdder, MythicMobs, BetterModel, or MythicExpansion.
@@ -156,3 +158,7 @@ Commercial or local-only plugin JARs (e.g., `target.jar`) **must never be commit
 ```
 
 When `local-libs/` is absent (CI), the build and all non-local tests pass cleanly.
+
+## License
+
+MythicAssets is licensed under the [MIT License](LICENSE).
