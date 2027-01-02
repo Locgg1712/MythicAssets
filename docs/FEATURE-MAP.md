@@ -135,3 +135,7 @@
 | Creator Editor GUI & Offline `.bbmodel` Validator | `docs/KE-HOACH-CAI-TIEN-V4.md` | `VisualEditorSession`, `BbModelExportValidator`, `CreatorEditorGui` (`/ma editor`, `/ma model audit`) | ✅ v3.3 (`909048a`) |
 | IA HUD Migration Expansion & SDK v4 Discovery | `docs/KE-HOACH-CAI-TIEN-V4.md` | `ItemsAdderImporter#convertHuds`, `formatMigrationChecklist`, `MythicAssetsApi`, `SampleAddonPlugin` | ✅ v3.4 (`ee70780`) |
 | Creator Studio & Signed Pack Catalog | `docs/KE-HOACH-CAI-TIEN-V4.md` | `CatalogBundleSigner`, `CreatorStudioPipeline`, `/ma studio` | ✅ v4.0.0 |
+| Custom `.ttf`/`.otf` Font Packaging | `docs/KE-HOACH-CAI-TIEN-V4.1.0.md` | `TtfFontDefinition`, `TtfFontPackager`, `DeterministicPackBuilder` | ✅ v4.1.0 |
+| Custom Crops (chunk PDC + `ItemDisplay`) | `docs/KE-HOACH-CAI-TIEN-V4.1.0.md` | `CropDefinition`, `CropGrowthEngine`, `CustomCropManager` | ✅ v4.1.0 |
+| WorldGen Populators (`ORE`/`SURFACE`/`CAVE`/`TREE`) | `docs/KE-HOACH-CAI-TIEN-V4.1.0.md` | `WorldGenPopulatorDefinition`, `WorldGenPlanner`, `WorldGenManager`, `MythicWorldGenPopulator` | ✅ v4.1.0 |
+| Creator Studio Hardening & API `4.1` | `docs/KE-HOACH-CAI-TIEN-V4.1.0.md` | `CreatorStudioPipeline#verifyArchive`, `MaCommand#handleStudio`, `SupportBundleGenerator`, `MythicAssetsApi` | ✅ v4.1.0 |

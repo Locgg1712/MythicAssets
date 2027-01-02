@@ -3,6 +3,16 @@
 Format: `## YYYY-MM-DD — Sprint X`
 Mỗi dòng: `- [feat/fix/refactor] (scope): mô tả ngắn`
 
+## 2027-01-02 — [v4.1.0](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.1.0)
+
+- [feat] (fonts,core): bổ sung `TtfFontDefinition` và `TtfFontPackager` đóng gói font `.ttf`/`.otf` (`ttf_fonts:` trong `pack.yml`), kiểm tra magic bytes SFNT/TTC (`0x00010000`, `OTTO`, `true`, `typ1`, `ttcf`), giới hạn 16 MiB, chặn path traversal và phát sinh tất định `assets/<ns>/font/<id>.json` kèm tùy chọn `skip` / `default_fallback`.
+- [feat] (crops,core,paper): bổ sung `CropDefinition`, `CropGrowthEngine` và `CustomCropManager` (`crops:` trong `pack.yml`) lưu trạng thái bằng chunk PDC (`ma_crops`), hiển thị nhiều giai đoạn qua `ItemDisplay`, kiểm tra đất/ánh sáng/world/vùng bảo vệ, bone meal, tăng trưởng theo tick có ngân sách (`crops.max-checks-per-tick`), thu hoạch/trồng lại bằng chuột phải, nhổ gốc khi phá block/đất dưới, chặn piston và xử lý nổ sạch display.
+- [feat] (worldgen,core,paper): bổ sung `WorldGenPopulatorDefinition`, `WorldGenPlanner` (`ORE`/`SURFACE`/`CAVE`/`TREE`, tất định theo seed/salt/chunk, giới hạn chặt trong ranh giới chunk `16x16`), `WorldGenManager` và `MythicWorldGenPopulator` lập lịch trong `LimitedRegion` rồi hiện thực hóa custom block an toàn trên luồng chính khi `ChunkLoadEvent`.
+- [fix] (studio,security,compat): gia cố `CreatorStudioPipeline` (`isSafeSegment` chặn traversal `packId`/`version`, containment trong `studio-dist`, bắt buộc khớp `entry.version()` với `manifest.version()`, bổ sung `verifyArchive(...)`), chạy `/ma studio audit|package` async kèm `lifecycleEpoch` guard khi server đang chạy (fallback inline trong test headless), cấp quyền POSIX `0600` cho `studio-signing.key`, redact signing key trong `SupportBundleGenerator`, và bảo vệ `ttf_fonts`/`crops`/`worldgen` trong `ItemsAdderImporter` (`ALL_REGISTRY_SECTIONS`).
+- [fix] (compat,paper): tạo `NamespacedKey` từ `plugin.getName()` trong `CustomCropManager` và kiểm tra trực tiếp `AIR`/`CAVE_AIR`/`VOID_AIR` thay vì `Material#isAir()` để tương thích ngược sạch từ Paper `1.21.4` đến `26.4.1-beta` và không kích hoạt `Registry.<clinit>` khi chạy headless.
+- [feat] (api,cli): nâng `PLUGIN_VERSION = "4.1.0"`, `API_VERSION = "4.1"` (giữ nguyên `SCHEMA_VERSION = 1`, `DATA_FORMAT_VERSION = 3`); bổ sung `default` methods `listCropIds()`, `listWorldGenIds()`, `listTtfFontIds()`, `getCropAt(Block)`, `plantCustomCrop(Location, AssetId)`, capabilities `"crops"`, `"worldgen"`, `"ttf_fonts"`, và mở rộng `/ma list` & `/ma status`.
+- [test] (core,paper): thêm `V41BacklogAndStudioHardeningCoreTest` và `V41CropsWorldGenAndStudioPaperTest`; cập nhật `V40CreatorStudioAndEcosystemCoreTest` ký lại manifest `1.1.0` đúng chuẩn. Xem [verification-v4.1.0.md](verification-v4.1.0.md).
+
 ## 2026-12-31 — [v4.0.2](https://github.com/Locgg1712/MythicAssets/releases/tag/v4.0.2)
 
 - [fix] (importer,IA-01): hỗ trợ từ điển phẳng ItemsAdder qua `info.dictionary-lang` (cherry-pick từ `409b1ac`), giữ nguyên số 0 ở đầu/dấu tiếng Việt/placeholder, không tự suy ngôn ngữ từ tên tệp, kiểm tra chặt mã locale & giá trị chuỗi cho cả dạng phẳng lẫn dạng lồng, giữ riêng biến thể `pt-br` và `pt_br` kèm cảnh báo.

@@ -50,13 +50,13 @@ Chỉ dùng khi bắt buộc:
 - KHÔNG support Folia (chưa test — TODO)
 - KHÔNG chạy với ProtocolLib cũ (không dùng, không xung đột)
 
-## Hợp đồng tương thích định dạng (`v4.0.2`)
+## Hợp đồng tương thích định dạng (`v4.1.0`)
 
 | Thành phần | Phiên bản | Đọc ngược | Ghi khi gặp bản mới hơn / lỗi |
 | --- | --- | --- | --- |
-| Plugin | `4.0.2` | — | — |
-| Public API (`MythicAssetsApi`) | `4.0` | Tương thích ngược với addon `v2.x`/`v3.x` qua `default` methods (`supportedCapabilities`, `canTriggerEffect`, `isModelReady`, `getLanguage`, `hasActiveBuild`, `isDataWriteLocked`) | — |
-| Pack Schema | `1` | Chỉ nhận `schema: 1` (đồng nhất `MythicAssetsCore.SCHEMA_VERSION`, `PackLoader`, `MythicAssetsApi`, `/ma diag`) | Báo `E_SCHEMA_INVALID` kèm giá trị nhận được và cách sửa |
+| Plugin | `4.1.0` | — | — |
+| Public API (`MythicAssetsApi`) | `4.1` | Tương thích ngược với addon `v2.x`/`v3.x`/`v4.0` qua `default` methods (`listCropIds`, `listWorldGenIds`, `listTtfFontIds`, `getCropAt`, `plantCustomCrop`, `supportedCapabilities`) | — |
+| Pack Schema | `1` | Chỉ nhận `schema: 1` (thêm các section tùy chọn `ttf_fonts`, `crops`, `worldgen`; giữ nguyên 100% pack `v1`–`v4.0.2`) | Báo `E_SCHEMA_INVALID` kèm giá trị nhận được và cách sửa |
 | Player Data (`wardrobe`, `pets`, `mounts`, `player-stats`, `boss-rewards` + `format-meta.json`) | `3` | Tự nâng cấp an toàn từ `v1`/`v2` kèm sao lưu `.migration-backups/run-<timestamp>/` + `manifest.json` và `.bak` | Fail-closed khóa ghi từ lúc boot; kiểm tra số nguyên chặt, `stores.<file>.formatVersion`, và chỉ mở khóa sau khi kiểm tra + nạp lại sạch cả 5 kho từ đĩa |
-| Signed Studio Bundle (`CreatorStudioPipeline`) | `HmacSHA256` | Manifest JSON kèm SHA-256 & `keyId` | Constant-time `MessageDigest.isEqual`; từ chối publish khi chữ ký/ZIP/phụ thuộc lỗi |
+| Signed Studio Bundle (`CreatorStudioPipeline`) | `HmacSHA256` | Manifest JSON kèm SHA-256 & `keyId`; `verifyArchive(...)` | Constant-time `MessageDigest.isEqual`; chặn traversal `packId`/`version`, bắt buộc khớp `entry.version()` với manifest đã ký |
 

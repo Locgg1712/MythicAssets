@@ -1,5 +1,12 @@
 # Roadmap
 
+## [v4.1.0 đã phát hành](KE-HOACH-CAI-TIEN-V4.1.0.md)
+
+- [x] Backlog P2: **Custom `.ttf`/`.otf` Font Packaging** (`TtfFontDefinition`, `TtfFontPackager`, kiểm tra magic bytes SFNT/TTC & giới hạn 16 MiB).
+- [x] Backlog P2: **Custom Crops** (`CropDefinition`, `CropGrowthEngine`, `CustomCropManager` lưu bằng chunk PDC, bảo vệ vùng, bone meal, growth ticker, thu hoạch/trồng lại, chặn piston/nổ).
+- [x] Backlog P2: **WorldGen Populators** (`WorldGenPopulatorDefinition`, `WorldGenPlanner` tất định trong ranh giới chunk `16x16`, `WorldGenManager` + `MythicWorldGenPopulator` hiện thực hóa khi `ChunkLoadEvent`).
+- [x] Gia cố Creator Studio & I/O: chặn traversal `packId`/`version`, ép khớp `entry.version()`, `verifyArchive(...)`, chạy async `audit`/`package` có `lifecycleEpoch` guard, quyền POSIX `0600` cho `studio-signing.key`, redact signing key trong `/ma diag`, API `4.1`.
+
 ## [v4.0.2 đã phát hành](KE-HOACH-CAI-TIEN-V4.0.2.md)
 
 - [x] Tích hợp `info.dictionary-lang` (`409b1ac`), tách riêng `pt-br`/`pt_br` kèm cảnh báo (`IA-01`), và đối chiếu mẫu tổng hợp 999 giá trị / 9 ngôn ngữ.
@@ -165,12 +172,12 @@ Các ước tính trước đây về độ phủ tính năng (~75–80% ItemsAd
 
 ## Backlog (P2 — tùy chọn tương lai)
 
-- [ ] WorldGen populators (ore, tree, cave, surface)
-- [ ] Custom crops
+- [x] WorldGen populators (ore, tree, cave, surface) — hoàn tất ở `v4.1.0`
+- [x] Custom crops — hoàn tất ở `v4.1.0`
 - [ ] Custom liquids
 - [x] Chest loot tables
 - [x] Player stats (storage + API)
-- [ ] Custom `.ttf` font packaging
+- [x] Custom `.ttf` font packaging — hoàn tất ở `v4.1.0`
 - [ ] Text effects (shader rung/cầu vồng) — nếu cần
 
 ## Không làm (out of scope)

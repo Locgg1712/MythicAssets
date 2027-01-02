@@ -21,6 +21,9 @@
 | `E_FURNITURE_INVALID` | Furniture hitbox dimensions are non-positive. |
 | `E_BBMODEL_INVALID` | Standalone Blockbench `.bbmodel` file is missing, malformed, has zero cubes, unsafe texture path, invalid renderer/scale, or triggers unsupported-feature warnings (`mesh`, `locator`, Molang). |
 | `E_ENTITY_INVALID` | Entity definition has invalid `role`, missing/invalid `model` or `fallback_entity_type`, non-positive `hitbox`/`interact_range`/`lod_distance`, or invalid equipment item reference. |
+| `E_TTF_FONT_INVALID` | Custom `.ttf`/`.otf` font path is unsafe, wrong extension, missing, empty, exceeds size limit, fails SFNT magic header validation, or declares invalid `size`/`oversample`/`shift`. |
+| `E_CROP_INVALID` | Custom crop definition lacks `seed_item`, has fewer than 2 valid `stages`, invalid light/interval/chance/bone-meal/replant settings, or references missing items. |
+| `E_WORLDGEN_INVALID` | WorldGen populator declares invalid `kind`, Y range, `vein_size`, `attempts_per_chunk`, `chance`, or references missing custom blocks. |
 | `E_CONFLICT_PATH` | Two pack sources provide different bytes for the same archive path. |
 | `E_CASE_CONFLICT` | Two archive paths collide case-insensitively. |
 | `E_ZIP_UNSAFE` | Imported ZIP contains unsafe path, duplicate entry, or exceeds byte/file/ratio limits. |
